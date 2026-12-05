@@ -20,6 +20,10 @@ describe('MetricsCharts color mapping', () => {
 
     // Query events must be data-query
     expect(colorFor('QUERY')).toBe('var(--data-query)')
+    expect(colorFor('CREATE')).toBe('var(--data-query)')
+    expect(colorFor('ALTER')).toBe('var(--data-query)')
+    expect(colorFor('DROP')).toBe('var(--data-delete)')
+    expect(colorFor('TRUNCATE')).toBe('var(--data-update)')
 
     // Others fall back to neutral muted-foreground
     expect(colorFor('ROTATE')).toBe('var(--muted-foreground)')

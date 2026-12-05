@@ -275,7 +275,7 @@ export default function SettingsView(props: SettingsViewProps) {
             className="min-h-0 items-start sm:flex-row"
             onValueChange={(v) => setActive((v as SectionId) ?? 'decoding')}
           >
-            <TabsList className="w-full h-fit shrink-0 rounded-none bg-transparent p-0 sm:w-48 sm:flex-col sm:items-stretch">
+            <TabsList className="settings-nav w-full h-fit shrink-0 rounded-none bg-transparent p-0 sm:w-48 sm:flex-col sm:items-stretch">
                 {SECTIONS.map((s) => (
                   <TabsTab key={s.id} value={s.id} className="rounded-md">
                     {s.label}
@@ -287,7 +287,7 @@ export default function SettingsView(props: SettingsViewProps) {
             <TabsPanel value="decoding" className="settings-panel min-w-0">
               <div className="flex flex-col gap-4">
                 <div className="space-y-3">
-                  <div className="mb-2">Adapters</div>
+                  <h3 className="panel-heading mb-2">Adapters</h3>
                   <p className="mb-3">
                     Decoders available to the viewer and what each can do. Hover a capability for a one-line definition,
                     or{' '}
@@ -334,7 +334,7 @@ export default function SettingsView(props: SettingsViewProps) {
                 </div>
 
                 <div className="space-y-3">
-                  <div className="mb-2">Roles</div>
+                  <h3 className="panel-heading mb-2">Roles</h3>
                   <p className="mb-3">Which adapter handles indexing, the detail drawer, and the diff oracle.</p>
                   <div className="flex flex-col gap-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
@@ -407,7 +407,7 @@ export default function SettingsView(props: SettingsViewProps) {
             <TabsPanel value="display" className="settings-panel min-w-0">
               <div className="flex flex-col gap-4">
                 <div className="space-y-3">
-                  <div className="mb-2">Theme & Appearance</div>
+                  <h3 className="panel-heading mb-2">Theme & appearance</h3>
                   <p className="mb-3">Choose interface appearance or sync with system preferences.</p>
                   <Tabs
                     value={preference}
@@ -429,7 +429,7 @@ export default function SettingsView(props: SettingsViewProps) {
                 </div>
 
                 <div className="space-y-3">
-                  <div className="mb-2">Display</div>
+                  <h3 className="panel-heading mb-2">Display</h3>
                   <p className="mb-3">Pagination and timestamp display.</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div className="flex flex-col gap-1.5 w-full">
@@ -471,7 +471,7 @@ export default function SettingsView(props: SettingsViewProps) {
             {/* Anomalies */}
             <TabsPanel value="anomalies" className="settings-panel min-w-0">
               <div className="space-y-3">
-                <div className="mb-2">Anomaly thresholds</div>
+                <h3 className="panel-heading mb-2">Anomaly thresholds</h3>
                 <p className="mb-3">
                   Limits that flag oversized/long transactions. Saving re-runs anomaly detection on all indexed files.
                 </p>
@@ -555,7 +555,7 @@ export default function SettingsView(props: SettingsViewProps) {
             {/* Remote streaming */}
             <TabsPanel value="streaming" className="settings-panel min-w-0">
               <div className="space-y-3">
-                <div className="mb-2">Remote streaming</div>
+                <h3 className="panel-heading mb-2">Remote streaming</h3>
                 <p className="mb-3">Stream events directly from a MySQL/MariaDB server via the binlog protocol.</p>
                 <div className="flex flex-col gap-3">
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -713,7 +713,7 @@ export default function SettingsView(props: SettingsViewProps) {
             {/* Watch */}
             <TabsPanel value="watch" className="settings-panel min-w-0">
               <div className="space-y-3">
-                <div className="mb-2">Watch</div>
+                <h3 className="panel-heading mb-2">Watch</h3>
                 <p className="mb-3">Local directory scanned for binlog files.</p>
                 <p className="mb-3">
                   watching: <code>{settings.watch_dir}</code>
@@ -749,7 +749,7 @@ export default function SettingsView(props: SettingsViewProps) {
             <TabsPanel value="advanced" className="settings-panel min-w-0">
               <div className="flex flex-col gap-4">
                 <div className="space-y-3">
-                  <div className="mb-2">Backup & Configuration Transfer</div>
+                  <h3 className="panel-heading mb-2">Backup & configuration transfer</h3>
                   <p className="mb-3.5">
                     Export your active settings as a JSON file or restore configuration from a previously saved JSON
                     file.

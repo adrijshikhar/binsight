@@ -391,6 +391,12 @@ export default function App() {
   return (
     <SSEContext.Provider value={lastIndexEvent}>
       <div className="app-prose flex h-dvh w-full flex-col overflow-hidden bg-background">
+        <a className="skip-link" href="#main-content" onClick={(event) => {
+          event.preventDefault()
+          document.getElementById('main-content')?.focus()
+        }}>
+          Skip to main content
+        </a>
         <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-4">
           {/* Left side: Brand + Active File breadcrumb */}
           <div className="flex items-center gap-3 min-w-0">
@@ -417,10 +423,11 @@ export default function App() {
 
           {/* Right side: Settings button */}
           <div className="flex items-center gap-2">
-            <Button variant="ghost" onClick={() => setArchitectureOpen(true)} aria-label="Architecture">
+            <Button className="command-action" variant="ghost" onClick={() => setArchitectureOpen(true)} aria-label="Architecture">
               Architecture
             </Button>
             <Button
+              className="command-action"
               variant="ghost"
               onClick={() => {
                 setSettingsSection('decoding')
@@ -486,7 +493,7 @@ export default function App() {
             </nav>
           )}
 
-          <main className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+          <main id="main-content" tabIndex={-1} className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
             {filesErr && !FULL_PAGE_TABS.has(tab) && (
               <Alert variant="error">
                 <IconAlertTriangle size={16} />
