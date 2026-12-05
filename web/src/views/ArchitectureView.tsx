@@ -78,7 +78,7 @@ function CapGlossary() {
       <div className="architecture-box-title">What each capability means</div>
       {CAP_GLOSSARY.map(({ cap, what, unlocks }) => (
         <div key={cap} className="architecture-glossary-row">
-          <Badge variant="secondary" size="sm" className="architecture-glossary-badge">
+          <Badge variant="outline" size="sm" className="architecture-glossary-badge">
             {cap}
           </Badge>
           <div>
@@ -128,11 +128,11 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
       </div>
 
       {/* Event Sources */}
-      <Layer label="Event Sources">
+      <Layer label="Event sources">
         <div className="architecture-row">
           <Box>
             <div className="mb-1">Directory watch</div>
-            <div>
+            <div className="architecture-box-copy">
               Scan dir / <code>binlog.index</code> · magic-byte check · fsnotify tail of growing file (live mode A)
             </div>
           </Box>
@@ -143,7 +143,7 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
                 shipped
               </Badge>
             </div>
-            <div>
+            <div className="architecture-box-copy">
               Direct TCP connection to source MySQL/MariaDB server using replication protocol (live mode B). Spools to
               temp binlog file, indexer processes identical code path. Exposes local port, browser interacts with stream
               as a normal file. GTID-set resume (else file+pos), always txn-boundary aligned; cap + prune retention.
@@ -155,7 +155,7 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
       <Arrow note="file path + offset" />
 
       {/* Interface */}
-      <Layer id="architecture-contract" label="The Only Contract Core Knows" className="architecture-interface">
+      <Layer id="architecture-contract" label="The only contract core knows" className="architecture-interface">
         <div className="architecture-cols">
           <Box>
             <pre className="architecture-pre">{`type Decoder interface {
@@ -192,17 +192,17 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
                   builtin · in-process
                 </Badge>
               </div>
-              <div>Default indexer + detail + stream. Compiled in, but holds no special status - just adapter #1.</div>
+              <div className="architecture-box-copy">Default indexer + detail + stream. Compiled in, but holds no special status - just adapter #1.</div>
               <CapBadges caps={['FullScan', 'SeekDecode', 'ResumeDecode', 'RemoteStream', 'RowImages']} />
             </Box>
             <Box className="architecture-exec">
               <div className="flex items-center gap-1.5 mb-1">
                 <span>mysqlbinlog</span>
-                <Badge size="sm" variant="warning">
+                <Badge size="sm" variant="secondary">
                   exec · subprocess
                 </Badge>
               </div>
-              <div>
+              <div className="architecture-box-copy">
                 Wraps the official CLI, parses its text → JSON-lines. Output marked{' '}
                 <code>decode_confidence: partial</code> where text is lossy.
               </div>
@@ -211,14 +211,14 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
             <Box className="architecture-exec architecture-planned">
               <div className="flex items-center gap-1.5 mb-1">
                 <span>connector-java</span>
-                <Badge size="sm" variant="warning">
+                <Badge size="sm" variant="secondary">
                   exec · subprocess
                 </Badge>
                 <Badge size="sm" variant="secondary">
                   planned
                 </Badge>
               </div>
-              <div>
+              <div className="architecture-box-copy">
                 Planned: ~200-line CLI wrapping mysql-binlog-connector-java (Debezium family) → JSON-lines. Drop-in:
                 register in config, zero core changes. Not yet implemented.
               </div>
@@ -248,18 +248,18 @@ roles:
               <div className="architecture-schema-layers">
                 <Box>
                   <div className="mb-1">header</div>
-                  <div>
+                  <div className="architecture-box-copy">
                     19-byte common header. Mandatory. Byte-identical across correct adapters - disagreement = broken
                     adapter.
                   </div>
                 </Box>
                 <Box>
                   <div className="mb-1">decoded</div>
-                  <div>Best-effort canonical decode: tables, row values, SQL. Adapters fill what they can.</div>
+                  <div className="architecture-box-copy">Best-effort canonical decode: tables, row values, SQL. Adapters fill what they can.</div>
                 </Box>
                 <Box>
                   <div className="mb-1">native</div>
-                  <div>
+                  <div className="architecture-box-copy">
                     Adapter-specific rendering, opaque. Preserved verbatim - this is what the diff view compares.
                   </div>
                 </Box>
@@ -276,7 +276,7 @@ roles:
         <div className="architecture-row">
           <Box>
             <div className="mb-1">Indexer</div>
-            <div>
+            <div className="architecture-box-copy">
               Streams events from the <code>indexer</code>-role adapter. Metadata only - no row values. On growth it{' '}
               <strong>true-seeks from the committed boundary</strong> (<code>last_indexed_offset</code>) and appends
               only the new tail. Positions come from a running byte accumulator, so &gt; 4 GiB files (uint32{' '}
@@ -294,14 +294,14 @@ roles:
           </Box>
           <Box>
             <div className="mb-1">Diff engine</div>
-            <div>
+            <div className="architecture-box-copy">
               Lazy, per-event, at click time: runs all <code>diff</code>-role adapters at one offset, aligns by schema
               layer, flags disagreements.
             </div>
           </Box>
           <Box>
             <div className="mb-1">Hex service</div>
-            <div>
+            <div className="architecture-box-copy">
               Adapter-independent. Raw bytes read straight from the file via offset, header fields annotated + CRC32
               checked.
             </div>
@@ -316,21 +316,21 @@ roles:
         <div className="architecture-row">
           <Box>
             <div className="mb-1">Event list</div>
-            <div>
+            <div className="architecture-box-copy">
               Cursor-paginated on <code>pos</code>; filters compose: type / db / table / txn / position. Txn-grouped.
             </div>
           </Box>
           <Box>
             <div className="mb-1">Detail drawer</div>
-            <div>Type-aware: row before/after, TABLE_MAP mapping, GTID/XID, diff, hex, raw JSON.</div>
+            <div className="architecture-box-copy">Type-aware: row before/after, TABLE_MAP mapping, GTID/XID, diff, hex, raw JSON.</div>
           </Box>
           <Box>
             <div className="mb-1">Transactions</div>
-            <div>GTID → BEGIN → rows → Xid grouped; rows in/up/del, duration, incomplete flagged.</div>
+            <div className="architecture-box-copy">GTID → BEGIN → rows → Xid grouped; rows in/up/del, duration, incomplete flagged.</div>
           </Box>
           <Box>
             <div className="mb-1">Tables</div>
-            <div>Per-table column types, op counts, row counts, byte share.</div>
+            <div className="architecture-box-copy">Per-table column types, op counts, row counts, byte share.</div>
           </Box>
         </div>
       </Layer>

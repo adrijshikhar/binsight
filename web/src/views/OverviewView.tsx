@@ -274,7 +274,7 @@ export default function OverviewView({
         <>
           <div className="section-heading">Metrics</div>
           <div className="flex flex-wrap gap-3">
-            <Card className="min-w-40 flex-1 basis-40">
+            <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
                 <CardDescription>event size (avg)</CardDescription>
                 <CardTitle className="metric-value">{fmtBytes(metrics.event_size.avg)}</CardTitle>
@@ -284,7 +284,7 @@ export default function OverviewView({
                 </CardDescription>
               </CardHeader>
             </Card>
-            <Card className="min-w-40 flex-1 basis-40">
+            <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
                 <CardDescription>events</CardDescription>
                 <CardTitle className="metric-value">{metrics.events.toLocaleString()}</CardTitle>
@@ -293,14 +293,14 @@ export default function OverviewView({
                 </CardDescription>
               </CardHeader>
             </Card>
-            <Card className="min-w-40 flex-1 basis-40">
+            <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
                 <CardDescription>time span</CardDescription>
                 <CardTitle className="metric-value">{fmtDuration(metrics.span_sec)}</CardTitle>
                 <CardDescription>{metrics.txns.count.toLocaleString()} txns</CardDescription>
               </CardHeader>
             </Card>
-            <Card className="min-w-40 flex-1 basis-40">
+            <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
                 <CardDescription>decode</CardDescription>
                 <CardTitle className="metric-value">{metrics.decode.full.toLocaleString()} full</CardTitle>

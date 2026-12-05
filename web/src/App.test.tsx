@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within, fireEvent, waitFor, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import App from './App'
 import { ColorSchemeProvider } from './lib/colorScheme'
 import { api } from './lib/api'
@@ -102,6 +103,20 @@ describe('App - AppShell + tab routing', () => {
   afterEach(() => {
     // Reset URL so tests don't pollute each other via readUrlState().
     window.history.replaceState(null, '', '/')
+  })
+
+  it('lets the first keyboard tab skip to the main content', async () => {
+    const user = userEvent.setup()
+    await renderApp()
+    await user.tab()
+    const skip = screen.getByRole('link', { name: /skip to main content/i })
+    expect(document.activeElement).toBe(skip)
+    const url = window.location.href
+    const historyLength = window.history.length
+    await user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+    expect(window.location.href).toBe(url)
+    expect(window.history.length).toBe(historyLength)
   })
 
   it('connects the actual EventSource to the configured API base', async () => {

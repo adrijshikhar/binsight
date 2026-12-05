@@ -100,6 +100,7 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
           return (
             <Card
               key={t.id}
+              data-density="compact"
               className="cursor-pointer"
               {...clickable(() => props.onOpenTable(t.db_name, t.table_name))}
             >
