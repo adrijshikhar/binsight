@@ -102,7 +102,17 @@ func parseBool(v string) (value, ok bool) {
 // Load applies: defaults ← persisted settings ← env vars.
 // getenv is injected for testability (pass os.Getenv in production).
 func Load(s *store.Store, getenv func(string) string) (*Config, error) {
+	return load(s, getenv, "/data")
+}
+
+// LoadCLI uses the CLI's historical current-directory watch fallback.
+func LoadCLI(s *store.Store, getenv func(string) string) (*Config, error) {
+	return load(s, getenv, ".")
+}
+
+func load(s *store.Store, getenv func(string) string, watchDefault string) (*Config, error) {
 	c := defaults()
+	c.WatchDir = watchDefault
 	raw, err := s.GetSetting("config")
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("load config setting: %w", err) // a real DB error must not be masked as "use defaults"

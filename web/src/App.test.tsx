@@ -27,7 +27,9 @@ Object.defineProperty(window, 'matchMedia', {
 }
 
 // Stub EventSource - not available in jsdom
+const eventSourceUrls: string[] = []
 class MockEventSource {
+  constructor(url: string) { eventSourceUrls.push(url) }
   onmessage: ((e: MessageEvent) => void) | null = null
   onerror: ((e: Event) => void) | null = null
   close() {}
@@ -35,7 +37,8 @@ class MockEventSource {
 vi.stubGlobal('EventSource', MockEventSource)
 
 // Mock the api module so EventsView (wired in the events tab) doesn't fire real fetches.
-vi.mock('./lib/api', () => ({
+vi.mock('./lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./lib/api')>()),
   api: {
     files: vi.fn(() => Promise.resolve([])),
     events: vi.fn(() => Promise.resolve({ events: [], next_cursor: 0, total: 0 })),
@@ -99,6 +102,13 @@ describe('App - AppShell + tab routing', () => {
   afterEach(() => {
     // Reset URL so tests don't pollute each other via readUrlState().
     window.history.replaceState(null, '', '/')
+  })
+
+  it('connects the actual EventSource to the configured API base', async () => {
+    vi.stubEnv('VITE_API_BASE', 'https://example.test/')
+    await renderApp()
+    expect(eventSourceUrls[eventSourceUrls.length - 1]).toBe('https://example.test/api/stream')
+    vi.unstubAllEnvs()
   })
 
   it('renders the 6 data tabs', async () => {

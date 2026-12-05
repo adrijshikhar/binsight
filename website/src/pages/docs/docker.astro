@@ -29,7 +29,7 @@ const headings = [
   -p 8080:8080 \\
   -v /var/log/mysql:/binlogs:ro \\
   -v binsight-state:/var/lib/binsight \\
-  ghcr.io/adrijshikhar/binsight:latest /binlogs`}
+  ghcr.io/adrijshikhar/binsight:latest serve /binlogs`}
     lang="bash"
     title="Terminal"
   />
@@ -57,7 +57,7 @@ services:
       - /data/mysql-binlogs:/binlogs:ro
       # Persist SQLite index cache across container restarts
       - binsight-state:/var/lib/binsight
-    command: ["/binlogs"]
+    command: ["serve", "/binlogs"]
 
 volumes:
   binsight-state:`}
@@ -87,7 +87,7 @@ volumes:
   -p 127.0.0.1:8080:8080 \\
   -v /data/binlogs:/binlogs:ro \\
   -v /tmp/binsight-state:/var/lib/binsight \\
-  ghcr.io/adrijshikhar/binsight:latest /binlogs`}
+  ghcr.io/adrijshikhar/binsight:latest serve /binlogs`}
     lang="bash"
     title="Hardened Execution"
   />

@@ -14,7 +14,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /app/web/dist internal/server/dist
-RUN CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /binsight ./cmd/binsight
+RUN CGO_ENABLED=0 go build -tags embed_ui -ldflags "-s -w -X main.version=${VERSION}" -o /binsight ./cmd/binsight
 
 # stage 3: runtime with mysqlbinlog bundled
 FROM debian:bookworm-slim
