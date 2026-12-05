@@ -105,8 +105,10 @@ docker run --rm -p 8080:8080 -v /path/to/binlogs:/data \
 ```
 
 ### Go Toolchain
+With the independent API build available in this source tree, a bare Go install builds the API and an informational landing page without the UI. Older releases may behave differently.
+Use a packaged installation above, a prebuilt release, or `make build` for the embedded UI.
 ```bash
-go install github.com/adrijshikhar/binsight/cmd/binsight@v0.2.0
+go install github.com/adrijshikhar/binsight/cmd/binsight@latest
 ```
 
 ### Prebuilt Standalone Binaries
@@ -209,15 +211,17 @@ Tested against official database engines in automated CI test matrices:
 
 ## Configuration
 
-All parameters can be configured via environment variables or CLI flags:
+The `serve` command accepts `--bind`, `--port`, `--data-dir`, `--ui-dir`, and `--api-only` before an optional file or directory. Flags override environment values; environment values override saved settings and defaults where applicable. A supplied `--ui-dir` must contain `index.html`; `--api-only` takes precedence and disables the UI. A tagless build without a UI directory serves an informational landing page. `/api/health` reports `ui_mode` as `api-only`, `dir`, or `embedded`.
+
+Configuration also supports these environment variables:
 
 | Environment Variable | Default | Description |
 |---|---|---|
 | `BINSIGHT_PORT` | `8080` | HTTP listen port for the web console |
 | `BINSIGHT_BIND` | `127.0.0.1` | Bind address. Defaults to loopback for security. Set `0.0.0.0` to expose externally |
-| `BINSIGHT_DATA_DIR` | `/var/lib/binsight` | Location for SQLite metadata index and spool files (`~/.binsight` locally) |
-| `BINSIGHT_WATCH_DIR` | `/data` | Binlog directory to scan (overridden by `binsight serve <dir>`) |
-| `BINSIGHT_WATCH` | `true` | Enable live filesystem watching (`fsnotify`) for incoming events |
+| `BINSIGHT_DATA_DIR` | `~/.binsight` | Location for SQLite metadata index and spool files (`/var/lib/binsight` in Docker) |
+| `BINSIGHT_WATCH_DIR` | `.` | Binlog directory to scan (`/data` in Docker; overridden by `binsight serve <dir>`) |
+| `BINSIGHT_WATCH` | `false` | Enable live filesystem watching (`fsnotify`) for incoming events |
 | `BINSIGHT_MYSQLBINLOG_PATH` | `mysqlbinlog` | Path to `mysqlbinlog` executable (required for Diff comparison adapter) |
 | `BINSIGHT_STREAM_ENABLED` | `false` | Enable live remote replication streaming from a database host |
 | `BINSIGHT_STREAM_HOST` | _(unset)_ | Remote MySQL/MariaDB server host |
@@ -267,18 +271,14 @@ For more details on adapter interfaces and capability negotiation, see [docs/plu
 Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflows, testing guidelines, and environment setup.
 
 ```bash
-# Clone and build the full binary with embedded web UI
-git clone https://github.com/adrijshikhar/binsight.git
-cd binsight
-
-# Build web frontend
-make ui
+# From the repository root, build the binary with the embedded web UI
+make build
 
 # Run tests with race detector
 go test -race ./...
 
-# Start development server
-go run ./cmd/binsight serve samples/
+# Start the API and Vite development servers
+make dev DIR=samples
 ```
 
 ---

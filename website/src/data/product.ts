@@ -72,8 +72,8 @@ export const INSTALL_OPTIONS: InstallOption[] = [
   {
     id: 'go',
     label: 'go install',
-    command: 'go install github.com/adrijshikhar/binsight/cmd/binsight@v0.2.1',
-    description: 'Compile directly with zero CGO dependencies.',
+    command: 'go install github.com/adrijshikhar/binsight/cmd/binsight@latest',
+    description: 'Current source builds the API and landing page; older releases may differ.',
   },
 ];
 

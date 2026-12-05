@@ -7,6 +7,7 @@ builds:
   - id: binsight
     main: ./cmd/binsight
     binary: binsight
+    tags: [embed_ui]
     env:
       - CGO_ENABLED=0
     goos: [darwin, linux]

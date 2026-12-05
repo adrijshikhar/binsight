@@ -8,25 +8,41 @@ Small fixes, docs, and tests: just send a PR.
 
 ## Setup
 
-You need **Go 1.26+**, **[bun](https://bun.sh)** for the web UI, and **Docker**
+You need **Go 1.26.7+**, **[bun](https://bun.sh)** for the web UI, and **Docker**
 for the version-matrix fixtures.
 
+From the repository root:
+
 ```sh
-git clone https://github.com/adrijshikhar/binsight
-cd binsight
-make ui        # build the web UI into internal/server/dist
-go build ./...
+make build     # build and stage the UI, then build bin/binsight with embedded assets
+make build-api # build bin/binsight-api with the API and informational landing page
 ```
 
-`make ui` matters: `internal/server/dist` is an embedded build artifact. A bare
-`go build` without it embeds an empty UI and serves a blank page.
+A bare `go build` or `go install` is also tagless and does not require UI assets.
+Use `--ui-dir` to serve an external built UI, or use `make build` for the
+packaged UI. `make ui` remains an alias for building and staging the UI.
 
 ## Running it
 
 ```sh
-export BINSIGHT_DATA_DIR=$(mktemp -d)   # the default /var/lib/binsight isn't writable on a dev box
+export BINSIGHT_DATA_DIR=$(mktemp -d)   # isolate development data
 make dev DIR=samples              # Go API on :8080 + Vite hot reload on :5173
 ```
+
+Vite proxies `/api` to `http://127.0.0.1:8080` by default, including SSE.
+Set `VITE_API_TARGET` when the API listens elsewhere. For a direct cross-origin
+frontend connection instead, set `VITE_API_BASE` when starting Vite and allow
+its exact origin on the API. For example, in separate terminals from the
+repository root:
+
+```sh
+BINSIGHT_DEV_CORS_ORIGINS=http://localhost:5173 make dev-api DIR=samples
+VITE_API_BASE=http://127.0.0.1:8080 make dev-web
+```
+
+Open `http://localhost:5173` for that example. `BINSIGHT_DEV_CORS_ORIGINS`
+accepts a comma-separated list of exact HTTP or HTTPS origins, including ports;
+it rejects wildcards. Leave `VITE_API_BASE` unset to use the default proxy.
 
 `make sample` generates a synthetic demo binlog (needs Docker).
 
@@ -34,8 +50,8 @@ make dev DIR=samples              # Go API on :8080 + Vite hot reload on :5173
 
 ```sh
 go test -race ./...        # always use -race
-cd web && bun run test     # web tests
-cd web && bunx tsc --noEmit
+make test-web              # web tests
+make typecheck-web         # web typecheck
 ```
 
 CI runs the Go suite and the web tests; both must pass before a PR can merge.

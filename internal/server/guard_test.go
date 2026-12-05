@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/adrijshikhar/binsight/internal/config"
@@ -20,6 +21,7 @@ func TestGuardBrowser(t *testing.T) {
 	}{
 		{"loopback ip", "127.0.0.1:8080", nil, http.StatusTeapot},
 		{"localhost", "localhost:8080", nil, http.StatusTeapot},
+		{"uppercase localhost", "LOCALHOST:8080", nil, http.StatusTeapot},
 		{"ipv6 loopback", "[::1]:8080", nil, http.StatusTeapot},
 		// DNS rebinding: the page is same-origin with us, so only Host betrays it.
 		{"rebound hostname", "evil.com:8080", map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusForbidden},
@@ -51,6 +53,80 @@ func TestGuardBrowser(t *testing.T) {
 				t.Fatalf("status = %d, want %d", rec.Code, tt.want)
 			}
 		})
+	}
+}
+
+func TestDevCORS(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	protected, err := guardDevCORS(ok, "LOCALHOST", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badHost := httptest.NewRequest("GET", "/api/health", nil)
+	badHost.Host = "evil.test"
+	badResponse := httptest.NewRecorder()
+	protected.ServeHTTP(badResponse, badHost)
+	if badResponse.Code != http.StatusForbidden {
+		t.Fatal("uppercase loopback bind did not protect Host")
+	}
+	protected, err = guardDevCORS(ok, "localhost.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badResponse = httptest.NewRecorder()
+	protected.ServeHTTP(badResponse, badHost)
+	if badResponse.Code != http.StatusForbidden {
+		t.Fatal("rooted loopback bind did not protect Host")
+	}
+	h, err := guardDevCORS(ok, "", []string{"http://localhost:5173"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, host, path, origin, site, method string
+		want                                   int
+		cors                                   bool
+	}{
+		{"allowed cross-site", "localhost:8080", "/api/health", "http://localhost:5173", "cross-site", "GET", 418, true},
+		{"allowed same-site", "localhost:8080", "/api/events", "http://localhost:5173", "same-site", "GET", 418, true},
+		{"preflight", "localhost:8080", "/api/settings", "http://localhost:5173", "cross-site", "OPTIONS", 204, true},
+		{"unlisted", "localhost:8080", "/api/health", "http://evil.test", "cross-site", "GET", 403, false},
+		{"static", "localhost:8080", "/", "http://localhost:5173", "cross-site", "GET", 403, false},
+		{"encoded slash static", "localhost:8080", "/api%2fhealth", "http://localhost:5173", "cross-site", "GET", 403, false},
+		{"bad host", "evil.test", "/api/health", "http://localhost:5173", "cross-site", "GET", 403, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(tt.method, tt.path, nil)
+			r.Host = tt.host
+			r.Header.Set("Origin", tt.origin)
+			r.Header.Set("Sec-Fetch-Site", tt.site)
+			if tt.method == "OPTIONS" {
+				r.Header.Set("Access-Control-Request-Method", "PUT")
+				r.Header.Set("Access-Control-Request-Headers", "content-type")
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tt.want {
+				t.Fatalf("status = %d, want %d", w.Code, tt.want)
+			}
+			if (w.Header().Get("Access-Control-Allow-Origin") == tt.origin) != tt.cors {
+				t.Fatalf("CORS headers: %v", w.Header())
+			}
+			if tt.cors && !strings.Contains(w.Header().Get("Vary"), "Origin") {
+				t.Fatal("missing Vary: Origin")
+			}
+			if w.Header().Get("Access-Control-Allow-Credentials") != "" {
+				t.Fatal("credentials allowed")
+			}
+			if tt.name == "preflight" && (w.Header().Get("Access-Control-Allow-Methods") != "GET, HEAD, POST, PUT" || w.Header().Get("Access-Control-Allow-Headers") != "Content-Type") {
+				t.Fatalf("preflight headers: %v", w.Header())
+			}
+		})
+	}
+	for _, origin := range []string{"*", "null", "http://example.com/path", "not-an-origin", "http://user@example.com", "https://*.example.com", "http://localhost:", "http://localhost:65536", "http://[bad]"} {
+		if _, err := guardDevCORS(ok, "", []string{origin}); err == nil {
+			t.Errorf("accepted %q", origin)
+		}
 	}
 }
 

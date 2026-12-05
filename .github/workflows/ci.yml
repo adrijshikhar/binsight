@@ -1,15 +1,36 @@
-# .github/workflows/ci.yml
 name: ci
 on: [push, pull_request]
 jobs:
-  test:
+  backend:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+      - run: go test -race ./...
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+        working-directory: web
+      - run: bun run test
+        working-directory: web
+      - run: bun run build
+        working-directory: web
+  artifacts:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
-      - run: make ui
-      - run: go test -race ./...
-      - run: cd web && bun install && bun run test
+      - run: make build
+      - run: go test -tags embed_ui ./internal/server
+      - run: python3 scripts/smoke-artifact.py binary ./bin/binsight
+      - run: docker build --build-arg VERSION=ci -t binsight:ci .
+      - run: python3 scripts/smoke-artifact.py docker binsight:ci

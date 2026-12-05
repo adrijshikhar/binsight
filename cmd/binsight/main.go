@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/adrijshikhar/binsight/internal/adapter"
@@ -64,12 +68,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: binsight serve <dir-or-file>")
 		os.Exit(2)
 	}
-	watch := "."
-	if len(os.Args) > 2 {
-		watch = os.Args[2]
+	opts, err := parseServeArgs(os.Args[2:])
+	if err != nil {
+		log.Fatal(err)
 	}
-
-	dataDir := os.Getenv("BINSIGHT_DATA_DIR")
+	dataDir := opts.dataDir
+	if dataDir == "" {
+		dataDir = os.Getenv("BINSIGHT_DATA_DIR")
+	}
 	if dataDir == "" {
 		home, _ := os.UserHomeDir()
 		dataDir = filepath.Join(home, ".binsight")
@@ -84,12 +90,18 @@ func main() {
 	}
 	defer st.Close()
 
-	cfg, err := config.Load(st, os.Getenv)
+	cfg, err := loadServeConfig(st, opts, dataDir, os.Getenv)
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
-	cfg.WatchDir = watch
-	cfg.DataDir = dataDir
+
+	bind := opts.bind
+	if bind == "" {
+		bind = os.Getenv("BINSIGHT_BIND")
+	}
+	if bind == "" {
+		bind = "127.0.0.1"
+	}
 
 	reg := adapter.NewRegistry()
 	reg.Register(gomysql.New())
@@ -119,6 +131,14 @@ func main() {
 	}
 
 	srv := server.New(st, reg, cfg)
+	var origins []string
+	if raw := os.Getenv("BINSIGHT_DEV_CORS_ORIGINS"); raw != "" {
+		origins = strings.Split(raw, ",")
+	}
+	handler, err := srv.HandlerWithOptions(server.Options{APIOnly: opts.apiOnly, UIDir: opts.uiDir, Version: currentVersion(), Bind: bind, DevCORSOrigins: origins})
+	if err != nil {
+		log.Fatalf("configure handler: %v", err)
+	}
 	go func() {
 		if err := srv.ScanAndIndex(); err != nil {
 			log.Printf("initial scan: %v", err)
@@ -130,23 +150,79 @@ func main() {
 	srv.StartWatch(context.Background())
 	srv.StartStream(context.Background())
 
-	// Bind loopback by default — the UI surfaces decoded binlog row data and
-	// has no authentication. Set BINSIGHT_BIND=0.0.0.0 to deliberately expose it
-	// (only behind a trusted network / reverse proxy).
-	bind := os.Getenv("BINSIGHT_BIND")
-	if bind == "" {
-		bind = "127.0.0.1"
-	}
-	addr := fmt.Sprintf("%s:%d", bind, cfg.Port)
-	log.Printf("binsight listening on http://%s (watching %s)", addr, watch)
+	addr := net.JoinHostPort(bind, strconv.Itoa(cfg.Port))
+	log.Printf("binsight listening on http://%s (watching %s)", addr, cfg.WatchDir)
 	// No WriteTimeout: the SSE endpoint holds connections open indefinitely.
 	// ReadHeaderTimeout guards against slowloris-style header stalls.
 	srv2 := &http.Server{
 		Addr:              addr,
-		Handler:           srv.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Fatal(srv2.ListenAndServe())
+}
+
+type serveOptions struct {
+	port                        int
+	portSet                     bool
+	bind, dataDir, uiDir, watch string
+	apiOnly                     bool
+}
+
+func loadServeConfig(st *store.Store, opts serveOptions, dataDir string, getenv func(string) string) (*config.Config, error) {
+	if opts.portSet {
+		original := getenv
+		getenv = func(key string) string {
+			if key == "BINSIGHT_PORT" {
+				return strconv.Itoa(opts.port)
+			}
+			return original(key)
+		}
+	}
+	cfg, err := config.LoadCLI(st, getenv)
+	if err != nil {
+		return nil, err
+	}
+	if opts.watch != "" {
+		cfg.WatchDir = opts.watch
+	}
+	cfg.DataDir = dataDir
+	return cfg, nil
+}
+
+func parseServeArgs(args []string) (serveOptions, error) {
+	var opts serveOptions
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	flags.IntVar(&opts.port, "port", 0, "listen port")
+	flags.StringVar(&opts.bind, "bind", "", "listen address")
+	flags.StringVar(&opts.dataDir, "data-dir", "", "data directory")
+	flags.StringVar(&opts.uiDir, "ui-dir", "", "UI directory")
+	flags.BoolVar(&opts.apiOnly, "api-only", false, "disable UI")
+	if err := flags.Parse(args); err != nil {
+		return opts, err
+	}
+	uiDirSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			opts.portSet = true
+		}
+		if f.Name == "ui-dir" {
+			uiDirSet = true
+		}
+	})
+	if uiDirSet && opts.uiDir == "" && !opts.apiOnly {
+		return opts, fmt.Errorf("ui-dir must not be empty")
+	}
+	if opts.portSet && (opts.port < 1 || opts.port > 65535) {
+		return opts, fmt.Errorf("port must be between 1 and 65535")
+	}
+	if flags.NArg() > 1 {
+		return opts, fmt.Errorf("serve accepts at most one path")
+	}
+	if flags.NArg() == 1 {
+		opts.watch = flags.Arg(0)
+	}
+	return opts, nil
 }
 
 // registerExecAdapters registers JSON-lines sidecar adapters declared via

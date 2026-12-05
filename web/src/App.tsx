@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogPopup, DialogTitle, DialogHeader, DialogPanel } from '@/components/ui/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { IconAlertTriangle, IconArrowLeft, IconBinary, IconDatabase, IconSettings } from '@tabler/icons-react'
-import { api } from './lib/api'
+import { api, apiUrl } from './lib/api'
 import type { Anomaly, BinlogFile, EventRow, Severity, StreamStatus } from './lib/types'
 import Sidebar from './components/Sidebar'
 import { readUrlState, writeUrlState, pushUrlState } from './lib/url'
@@ -207,7 +207,7 @@ export default function App() {
 
   useEffect(() => {
     refreshFiles()
-    const es = new EventSource('/api/stream')
+    const es = new EventSource(apiUrl('/api/stream'))
     // Trailing-edge debounce: refresh 750ms after the last SSE message,
     // coalescing bursts to avoid a refresh storm during active indexing.
     let sseTimer: ReturnType<typeof setTimeout> | undefined

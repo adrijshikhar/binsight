@@ -244,9 +244,9 @@ zone.
   is gitignored — never commit private or production binlog data.
 - Conformance corpus fixtures live under `internal/testdata/corpus/<version>/`
   (e.g. `8.0/mysql-8.0.binlog`, `maria-11.4/mysql-maria-11.4.binlog`).
-- `internal/server/dist` is a gitignored build artifact (`make ui` regenerates;
-  only `index.html` is tracked). A bare `go build` without a prior `make ui`
-  embeds a stale/empty UI → blank page.
+- `internal/server/dist` is a gitignored build artifact. `make ui` stages fresh
+  web assets; `make build` embeds them in `bin/binsight`. A tagless `go build`
+  or `go install` serves the API and an informational landing page without UI assets.
 - Planning docs (specs + plans) live ONLY in a SEPARATE repo:
   `~/Projects/my-projects/projects/binsight/` (`ROADMAP.md` =
   sequencing). They are NOT committed to this code repo — `docs/superpowers/`
@@ -257,8 +257,8 @@ zone.
 - **Web tooling: `bun`.** `make dev DIR=/path/to/binlogs` runs the Go API
   (:8080) + Vite hot-reload UI (:5173, proxies `/api`). `make ui` builds dist.
   `make run` builds + serves. `make fmt` = gofmt + prettier (via bun).
-- Set `BINSIGHT_DATA_DIR` to a writable path when running ad-hoc (default
-  `/var/lib/binsight` is not writable on a dev box).
+- CLI data defaults to `~/.binsight`; Docker sets `/var/lib/binsight`. Set
+  `BINSIGHT_DATA_DIR` to isolate development data.
 - Tests: `go test -race ./...`; web `bun run test`. Pre-commit hook runs gofmt +
   prettier; install once with `make hooks`.
 - Workflow norms: brainstorm → spec → plan → subagent-driven dev (two-stage

@@ -35,8 +35,8 @@ jobs:
             TAG="${{ github.ref_name }}"
           fi
           VERSION="${TAG#v}"
-          echo "ref=$TAG" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "ref=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Checkout target ref
         uses: actions/checkout@v7
@@ -44,28 +44,34 @@ jobs:
           ref: ${{ steps.target.outputs.ref }}
           fetch-depth: 0
 
-      - name: Setup Bun (Web UI)
-        uses: oven-sh/setup-bun@v2
-
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
           cache: true
 
-      - name: Build Web UI
-        run: make ui
-
       - name: Run Go Tests (Race Detector)
         run: go test -race ./...
 
-      - name: Run Web Tests
-        run: cd web && bun install --frozen-lockfile && bun run test
+  web-test:
+    runs-on: ubuntu-latest
+    needs: test-and-verify
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.test-and-verify.outputs.tag }}
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+        working-directory: web
+      - run: bun run test
+        working-directory: web
+      - run: bun run build
+        working-directory: web
 
   goreleaser:
     name: Build & Publish Release Assets
     runs-on: ubuntu-latest
-    needs: test-and-verify
+    needs: [test-and-verify, web-test]
     outputs:
       tag: ${{ needs.test-and-verify.outputs.tag }}
       version: ${{ needs.test-and-verify.outputs.version }}
@@ -84,6 +90,19 @@ jobs:
         with:
           go-version-file: 'go.mod'
           cache: false
+
+      - name: Build host artifact for smoke test
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: build --single-target --clean
+
+      - name: Smoke test host artifact
+        run: |
+          BINARY=$(find dist -type f -name binsight -perm -111 -print -quit)
+          test -n "$BINARY"
+          python3 scripts/smoke-artifact.py binary "$BINARY" "${{ needs.test-and-verify.outputs.version }}"
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
@@ -107,6 +126,10 @@ jobs:
       sha_linux_arm64: ${{ steps.checksum.outputs.sha_linux_arm64 }}
       sha_linux_amd64: ${{ steps.checksum.outputs.sha_linux_amd64 }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.goreleaser.outputs.tag }}
+
       - name: Download & Verify Release Checksums
         id: checksum
         run: |
@@ -177,6 +200,7 @@ jobs:
             exit 1
           fi
           echo "✓ Binary probe verification PASSED: $PROBE_VERSION"
+          python3 scripts/smoke-artifact.py binary ./binsight "$VERSION"
 
   publish-homebrew:
     name: Gated Homebrew Tap Release & Audit
@@ -259,15 +283,14 @@ jobs:
 
       - name: Commit and Push to Tap
         run: |
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add Casks/binsight.rb
-          if git diff --cached --quiet; then
+          git -C tap config user.name "github-actions[bot]"
+          git -C tap config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C tap add Casks/binsight.rb
+          if git -C tap diff --cached --quiet; then
             echo "No changes detected in tap definition, skipping push."
           else
-            git commit -m "feat(binsight): update to ${{ needs.verify-asset.outputs.version }} (verified & audited)"
-            git push origin main
+            git -C tap commit -m "feat(binsight): update to ${{ needs.verify-asset.outputs.version }} (verified & audited)"
+            git -C tap push origin main
           fi
 
   publish-docker:
@@ -289,6 +312,11 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+
+      - name: Build and smoke test release image
+        run: |
+          docker build --build-arg VERSION="${{ needs.verify-asset.outputs.version }}" -t binsight:release-smoke .
+          python3 scripts/smoke-artifact.py docker binsight:release-smoke "${{ needs.verify-asset.outputs.version }}"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4

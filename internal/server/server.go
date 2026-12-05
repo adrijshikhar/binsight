@@ -426,9 +426,39 @@ func (srv *Server) startSpoolWatch(ctx context.Context, dir string) {
 	})
 }
 
-// Handler returns the full HTTP mux.
+// Options configures the HTTP handler at startup.
+type Options struct {
+	APIOnly              bool
+	UIDir, Version, Bind string
+	DevCORSOrigins       []string
+}
+
+// Handler returns the full HTTP mux with environment-compatible browser protection.
 func (srv *Server) Handler() http.Handler {
+	h, err := srv.HandlerWithOptions(Options{Bind: os.Getenv("BINSIGHT_BIND")})
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
+// HandlerWithOptions constructs the HTTP handler and validates startup options.
+func (srv *Server) HandlerWithOptions(opts Options) (http.Handler, error) {
+	ui, mode, err := selectUI(opts)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Version == "" {
+		opts.Version = "dev"
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		respondJSON(w, http.StatusOK, struct {
+			Status  string `json:"status"`
+			Version string `json:"version"`
+			UIMode  string `json:"ui_mode"`
+		}{"ok", opts.Version, mode})
+	})
 	mux.HandleFunc("GET /api/files", srv.handleListFiles)
 	mux.HandleFunc("POST /api/files/{id}/reindex", srv.handleReindex)
 	mux.HandleFunc("POST /api/files/{id}/detect", srv.handleDetect)
@@ -449,9 +479,15 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", srv.handleSSE)
 	mux.HandleFunc("GET /api/stream/status", srv.handleStreamStatus)
 	mux.HandleFunc("POST /api/stream/restart-from-current", srv.handleStreamRestart)
-	mux.Handle("/", uiHandler())
-	// guardBrowser inside logRequests so refused requests are still logged.
-	return logRequests(guardBrowser(mux))
+	mux.HandleFunc("/api", func(w http.ResponseWriter, r *http.Request) { respondError(w, http.StatusNotFound, "not found") })
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { respondError(w, http.StatusNotFound, "not found") })
+	mux.Handle("/", ui)
+
+	guarded, err := guardDevCORS(mux, opts.Bind, opts.DevCORSOrigins)
+	if err != nil {
+		return nil, err
+	}
+	return logRequests(guarded), nil
 }
 
 // statusRecorder wraps http.ResponseWriter to capture the status code and
