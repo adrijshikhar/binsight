@@ -1,11 +1,16 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "last-release-sha": "d9d5fd6e16cab11561f310c1aa0b29937a687cfa",
   "packages": {
     ".": {
       "release-type": "go",
       "package-name": "binsight",
       "include-component-in-tag": false,
-      "bump-minor-pre-major": false
+      "bump-minor-pre-major": false,
+      "exclude-paths": [
+        "website",
+        "docs"
+      ]
     }
   }
 }
