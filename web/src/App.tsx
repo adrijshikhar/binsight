@@ -29,6 +29,18 @@ import ArchitectureView from './views/ArchitectureView'
 import Drawer from './components/Drawer'
 import { Agentation } from 'agentation'
 
+function agentationStorageAvailable() {
+  try {
+    const key = `binsight-agentation-probe-${Math.random()}`
+    const storage = window.localStorage
+    storage.setItem(key, key)
+    storage.removeItem(key)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export type MainTab =
   'overview' | 'events' | 'txns' | 'tables' | 'anomalies' | 'schema' | 'settings' | 'architecture' | 'how-it-works'
 
@@ -57,6 +69,10 @@ function normalizeTab(s: string | undefined): MainTab {
 }
 
 export default function App() {
+  const [agentationAvailable, setAgentationAvailable] = useState(false)
+  useEffect(() => {
+    if (showAgentation) setAgentationAvailable(agentationStorageAvailable())
+  }, [])
   // Restore file/tab from URL on first mount
   const [initialUrl] = useState(readUrlState)
   const [files, setFiles] = useState<BinlogFile[]>([])
@@ -656,7 +672,7 @@ export default function App() {
           </DialogPanel>
         </DialogPopup>
       </Dialog>
-      {showAgentation && <Agentation endpoint="http://localhost:4747" />}
+      {agentationAvailable && <Agentation endpoint="http://localhost:4747" />}
     </SSEContext.Provider>
   )
 }

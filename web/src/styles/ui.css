@@ -86,6 +86,7 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 @theme inline {
+  --font-heading: var(--font-sans);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-background: var(--background);
@@ -127,13 +128,13 @@
   --font-brand: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   --card: var(--surface-1);
   --card-foreground: var(--foreground);
-  --popover: var(--surface-1);
+  --popover: var(--surface-3);
   --popover-foreground: var(--foreground);
   --secondary: var(--surface-2);
   --secondary-foreground: var(--foreground);
   --muted: var(--surface-2);
-  --accent: var(--surface-3);
-  --accent-foreground: var(--foreground);
+  --accent: var(--selection);
+  --accent-foreground: var(--brand-foreground);
   --primary-foreground: #ffffff;
   --info: var(--selection);
   --info-foreground: var(--brand-foreground);
@@ -190,7 +191,7 @@
   --surface-4: #27282b;
   --border: #34363b;
   --border-strong: #45484f;
-  --input: #34363b;
+  --input: #777c85;
   --segmented-active: var(--surface-4);
   --tabs-active: var(--surface-4);
   --foreground: #f7f8f8;
@@ -255,6 +256,86 @@
   background-color: var(--primary-hover);
 }
 
+[data-slot='button'].bg-destructive:is(:hover, :active, [data-pressed]):not(:disabled) {
+  background-color: var(--destructive-hover);
+}
+
+[data-slot='button'][class~='hover:bg-accent']:active:not(:disabled) {
+  background-color: var(--accent);
+}
+
+[data-slot='button'].bg-secondary:active:not(:disabled) {
+  background-color: var(--surface-4);
+}
+
+[data-slot='input']::placeholder,
+[data-slot='combobox-input']::placeholder,
+[data-slot='combobox-chips-input']::placeholder {
+  color: var(--foreground-secondary);
+  opacity: 1;
+}
+
+[data-slot='input-control']:has([data-slot='input'][aria-invalid='true']) {
+  border-color: var(--destructive-foreground);
+}
+
+[data-slot='input-control']:has([data-slot='input'][aria-invalid='true']:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[role='radio'][class~='data-checked:bg-background'] {
+  color: var(--foreground-secondary);
+}
+
+[role='radio'][class~='data-checked:bg-background'][data-checked] {
+  color: var(--foreground);
+  background-color: var(--segmented-active);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+
+[data-slot='tab-indicator'].bg-background {
+  background-color: var(--tabs-active);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+
+[data-slot='combobox-item'][data-highlighted],
+[data-slot='select-item'][data-highlighted] {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+
+[data-slot='table-row']:focus-visible,
+[role='separator']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='tab-indicator'],
+  [data-slot='switch-thumb'],
+  [data-slot='dialog-popup'],
+  [data-slot='sheet-popup'],
+  [data-slot='combobox-positioner'] > :has(> [data-slot='combobox-popup']),
+  [data-slot='tooltip-positioner'],
+  [data-slot='tooltip-popup'],
+  [data-slot='toast-viewport'] > *,
+  [data-slot='toast-popup'] {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+  }
+
+  [data-slot='switch-thumb'] {
+    scale: 1;
+    border-radius: 50%;
+  }
+
+  [data-slot='skeleton'],
+  [class*='animate-toast-success-'],
+  [class*='animate-toast-error-'] {
+    animation: none;
+  }
+}
+
 /* Toast icons use semantic ink tokens because their stock classes otherwise inherit fill tokens. */
 [data-type='info'] [data-slot='toast-icon'] {
   --info: var(--info-foreground);
@@ -274,35 +355,42 @@
 
 .app-prose {
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 0.8125rem;
+  line-height: 1.5384615385;
   letter-spacing: 0;
 }
 
 .view-heading {
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: 600;
-  line-height: 26px;
+  line-height: 1.3;
   letter-spacing: 0;
 }
 
 .section-heading {
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
-  line-height: 22px;
+  line-height: 1.375;
+  letter-spacing: 0;
+}
+
+.panel-heading {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.5384615385;
   letter-spacing: 0;
 }
 
 .metric-value {
   font-family: var(--font-mono);
-  font-size: 24px;
+  font-size: 1.5rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  line-height: 30px;
+  line-height: 1.25;
   letter-spacing: 0;
 }
 
-.tabular-nums {
+.tabular-nums:not(th) {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
@@ -403,10 +491,6 @@ td.tabular-nums {
 
 .events-toolbar-secondary {
   order: 3;
-}
-
-.events-jump-control {
-  opacity: 0.84;
 }
 
 .architecture-header {
@@ -647,6 +731,8 @@ td.tabular-nums {
   body {
     @apply bg-background text-foreground;
     font-family: var(--font-sans);
+    font-size: 0.8125rem;
+    line-height: 1.5384615385;
   }
   code,
   kbd,

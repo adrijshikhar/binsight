@@ -13,7 +13,11 @@ const LEGACY_STORAGE_KEY = 'mantine-color-scheme-value'
 
 export function getSystemScheme(): 'dark' | 'light' {
   if (typeof window === 'undefined' || !window.matchMedia) return 'dark'
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  try {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  } catch {
+    return 'dark'
+  }
 }
 
 export function getStoredPreference(): ThemePreference {
@@ -35,6 +39,8 @@ export function applySchemeToDOM(resolved: 'dark' | 'light') {
   if (typeof document === 'undefined') return
   const root = document.documentElement
   root.setAttribute('data-theme', resolved)
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', resolved)
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#141516' : '#ffffff')
   if (resolved === 'dark') {
     root.classList.add('dark')
   } else {
@@ -80,7 +86,12 @@ export function ColorSchemeProvider({ children }: { children: React.ReactNode })
   // Listen to matchMedia changes for auto mode
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    let mq: MediaQueryList
+    try {
+      mq = window.matchMedia('(prefers-color-scheme: dark)')
+    } catch {
+      return
+    }
     const handler = (e: MediaQueryListEvent) => {
       setSystemScheme(e.matches ? 'dark' : 'light')
     }
@@ -96,11 +107,7 @@ export function ColorSchemeProvider({ children }: { children: React.ReactNode })
   // Listen to cross-tab storage changes
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY && e.newValue) {
-        if (e.newValue === 'dark' || e.newValue === 'light' || e.newValue === 'auto') {
-          setPrefState(e.newValue)
-        }
-      }
+      if (e.key === STORAGE_KEY || e.key === LEGACY_STORAGE_KEY || e.key === null) setPrefState(getStoredPreference())
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   clampWidth,
   clampDrawerWidth,
@@ -9,7 +9,32 @@ import {
   DRAWER_MIN_WIDTH,
   DRAWER_MAX_WIDTH,
   DRAWER_DEFAULT_WIDTH,
+  loadPrefs,
+  savePrefs,
+  loadDrawerWidth,
+  saveDrawerWidth,
 } from './sidebarPrefs'
+
+it('uses defaults and ignores writes when storage is blocked', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  try {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw new Error('blocked') } })
+    expect(loadPrefs()).toEqual({ collapsed: false, width: SIDEBAR_DEFAULT_WIDTH })
+    expect(loadDrawerWidth()).toBe(DRAWER_DEFAULT_WIDTH)
+    expect(() => savePrefs({ collapsed: true, width: 250 })).not.toThrow()
+    expect(() => saveDrawerWidth(600)).not.toThrow()
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: vi.fn(() => { throw new Error('blocked') }),
+      setItem: vi.fn(() => { throw new Error('blocked') }),
+    } })
+    expect(loadPrefs()).toEqual({ collapsed: false, width: SIDEBAR_DEFAULT_WIDTH })
+    expect(loadDrawerWidth()).toBe(DRAWER_DEFAULT_WIDTH)
+    expect(() => savePrefs({ collapsed: true, width: 250 })).not.toThrow()
+    expect(() => saveDrawerWidth(600)).not.toThrow()
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+  }
+})
 
 describe('clampWidth', () => {
   it('keeps in-range widths (rounded)', () => {

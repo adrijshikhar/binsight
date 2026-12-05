@@ -9,13 +9,19 @@ description: A dense forensic workbench with neutral surfaces, blue interaction,
 
 Binsight is a desktop operational tool for inspecting binlog events, transactions, schema changes, anomalies, and decoder differences. Preserve API/SSE behavior, URL navigation, persisted preferences, virtualized rendering, forensic identifiers, and the original logo.
 
+Design for an investigator moving from a warning to an event, SQL, and bytes. Keep file and event identity visible, exact evidence recoverable, and selection and keyboard focus clear. Use familiar, consistent controls and restrained hierarchy so dense data remains easy to scan. Errors and loading states must communicate their meaning without relying on color alone.
+
 `web/src/styles/ui.css` is the sole executable application style and token source. Components may select semantic roles and layout utilities but must not add literal colors, inline appearance styles, local appearance recipes, or CSS Modules. Inline styles are reserved for dynamic runtime geometry such as virtual offsets and dragged widths. Never use imperative JavaScript hover styling.
 
 The approved charcoal dark palette is: `#141516` background; `#1b1c1e`, `#212224`, `#252629`, and `#27282b` surface levels; and `#34363b` / `#45484f` separators. Light tokens, blue interaction tokens, semantic data tokens, and logo tokens remain unchanged.
 
+Theme preferences are dark, light, or auto. Absent, invalid, or inaccessible preferences resolve to dark; auto follows the operating system. Apply the resolved scheme to the document before first paint so the application and portals share it. Blue denotes interaction and selection; insert, update, delete, and schema/query data retain their established green, amber, red, and violet meanings. Adapter agreement is neutral. Preserve the original mark and wordmark.
+
 Typography is approved without a new font dependency. Centralize the existing system sans and mono stacks in `ui.css`; apply view headings `20px/26px`, section headings `16px/22px`, metrics `24px/30px`, and application prose `13px/20px`, with zero letter spacing. Numeric data uses tabular monospace and right alignment. Stock Coss controls and badges retain their own type recipes and geometry.
 
 Ordinary Coss controls use stock default props and the stock 32px desktop size. Do not add 28px filter controls or CSS size overrides. Mobile sheets, mobile-specific controls, and mobile acceptance checks are out of scope. Event rows are the approved density exception: grouped and ungrouped event rows remain 32px with synchronized virtualization. Radii, shapes, shadows, and elevation remain deferred rather than mandatory.
+
+Shared control states use theme tokens for readable placeholder and segment text, selection, and keyboard focus in both themes. Reduced motion removes spatial transitions and decorative toast and skeleton animation while preserving final positions, checked and selected states, and legible loading indicators. Measure rendered contrast and control geometry rather than assuming token values alone prove them.
 
 The verified stock checkpoint in `web/coss-stock-lock.json` pins upstream Coss component and helper sources. Do not format or modify those files except for import-path changes; verify them with `rtk bun scripts/verify-coss-source.mjs` from `web/`. The archived neutral palette is checkpoint evidence, not the active palette.
 
