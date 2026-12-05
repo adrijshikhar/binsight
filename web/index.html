@@ -3,6 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#141516" />
+    <script>
+      (() => {
+        let preference = 'dark'
+        try {
+          const saved = localStorage.getItem('binsight-theme') ?? localStorage.getItem('mantine-color-scheme-value')
+          if (saved === 'dark' || saved === 'light' || saved === 'auto') preference = saved
+        } catch {}
+        let resolved = preference
+        if (preference === 'auto') {
+          try {
+            resolved = window.matchMedia ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : 'dark'
+          } catch {
+            resolved = 'dark'
+          }
+        }
+        const root = document.documentElement
+        root.dataset.theme = resolved
+        root.classList.toggle('dark', resolved === 'dark')
+        document.querySelector('meta[name="color-scheme"]').content = resolved
+        document.querySelector('meta[name="theme-color"]').content = resolved === 'dark' ? '#141516' : '#ffffff'
+      })()
+    </script>
     <link rel="icon" href="data:," />
     <title>binsight</title>
   </head>

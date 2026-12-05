@@ -1,7 +1,8 @@
 import { render, screen, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
-import { ColorSchemeProvider, useColorScheme, ThemePreference } from './colorScheme'
+import { ColorSchemeProvider, useColorScheme } from './colorScheme'
+import indexHtml from '../../index.html?raw'
 
 function TestConsumer() {
   const { preference, resolved, setPreference } = useColorScheme()
@@ -49,6 +50,7 @@ describe('colorScheme', () => {
 
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.classList.remove('dark')
+    document.head.innerHTML = '<meta name="theme-color" content="#141516"><meta name="color-scheme" content="dark light">'
   })
 
   it('defaults to dark when preference is absent or invalid', () => {
@@ -128,5 +130,67 @@ describe('colorScheme', () => {
     expect(screen.getByTestId('resolved').textContent).toBe('light')
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     expect(document.documentElement.classList.contains('dark')).toBe(false)
+  })
+
+  it.each([
+    [{}, false, 'dark'],
+    [{ 'binsight-theme': 'light' }, true, 'light'],
+    [{ 'binsight-theme': 'dark' }, false, 'dark'],
+    [{ 'mantine-color-scheme-value': 'light' }, true, 'light'],
+    [{ 'binsight-theme': 'invalid', 'mantine-color-scheme-value': 'light' }, false, 'dark'],
+    [{ 'binsight-theme': 'auto' }, false, 'light'],
+    [{ 'binsight-theme': 'auto' }, true, 'dark'],
+  ])('applies the HTML bootstrap before the module for %o', (saved, systemDark, expected) => {
+    Object.assign(store, saved)
+    window.matchMedia = vi.fn().mockReturnValue({ matches: systemDark })
+    document.head.innerHTML = '<meta name="theme-color" content="#141516"><meta name="color-scheme" content="dark light">'
+    const script = indexHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+    expect(script).toBeTruthy()
+    window.eval(script!)
+    expect(document.documentElement.dataset.theme).toBe(expected)
+    expect(document.documentElement.classList.contains('dark')).toBe(expected === 'dark')
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(expected)
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
+      expected === 'dark' ? '#141516' : '#ffffff',
+    )
+  })
+
+  it('falls back to dark when storage or matchMedia is unavailable', () => {
+    const script = indexHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+    expect(script).toBeTruthy()
+    vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    window.eval(script!)
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    vi.restoreAllMocks()
+    store['binsight-theme'] = 'auto'
+    window.matchMedia = undefined as unknown as typeof window.matchMedia
+    window.eval(script!)
+    expect(document.documentElement.dataset.theme).toBe('dark')
+  })
+
+  it('updates browser surfaces when the preference changes', async () => {
+    document.head.innerHTML = '<meta name="theme-color" content="#141516"><meta name="color-scheme" content="dark light">'
+    render(<ColorSchemeProvider><TestConsumer /></ColorSchemeProvider>)
+    await userEvent.click(screen.getByText('Set Light'))
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe('light')
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#ffffff')
+  })
+
+  it('follows system changes in auto and cross-tab preference changes', () => {
+    let onChange: (event: { matches: boolean }) => void = () => {}
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: (_: string, handler: typeof onChange) => { onChange = handler },
+      removeEventListener: vi.fn(),
+    })
+    store['binsight-theme'] = 'auto'
+    render(<ColorSchemeProvider><TestConsumer /></ColorSchemeProvider>)
+    expect(screen.getByTestId('resolved').textContent).toBe('light')
+    act(() => onChange({ matches: true }))
+    expect(screen.getByTestId('resolved').textContent).toBe('dark')
+    store['binsight-theme'] = 'light'
+    act(() => window.dispatchEvent(new StorageEvent('storage', { key: 'binsight-theme', newValue: 'light' })))
+    expect(screen.getByTestId('preference').textContent).toBe('light')
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe('light')
   })
 })

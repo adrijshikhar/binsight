@@ -2,6 +2,42 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { chromium, webkit } from 'playwright'
 
+// Canvas performs CSS color conversion and alpha compositing against actual ancestor fills.
+async function renderedContrast(locator, pseudo = null, cue = false) {
+  return locator.evaluate((element, { pseudo, cue }) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const paint = (color) => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1) }
+    const pixel = () => [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3)
+    const layers = []
+    for (let node = element; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor)
+    paint('white')
+    for (const layer of layers) paint(layer)
+    if (element.hasAttribute('data-active') && element.closest('[data-slot="tabs-list"]')) {
+      const indicator = element.closest('[data-slot="tabs-list"]').querySelector('[data-slot="tab-indicator"]')
+      if (indicator) paint(getComputedStyle(indicator).backgroundColor)
+    }
+    const background = pixel()
+    const style = getComputedStyle(element, pseudo)
+    const candidates = cue === 'border' ? [style.borderTopColor] : cue === 'outline'
+      ? (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2 ? [style.outlineColor] : [])
+      : cue ? (style.boxShadow.match(/(?:rgba?|color)\([^)]*\)/g) || []) : [style.color]
+    const luminance = (rgb) => rgb.map((value) => {
+      const x = value / 255
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+    }).reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0)
+    const base = luminance(background)
+    return Math.max(0, ...candidates.map((color) => {
+      ctx.clearRect(0, 0, 1, 1)
+      paint(`rgb(${background.join(' ')})`)
+      paint(color)
+      const foreground = luminance(pixel())
+      return (Math.max(base, foreground) + 0.05) / (Math.min(base, foreground) + 0.05)
+    }))
+  }, { pseudo, cue })
+}
+
 const url = process.env.BINSIGHT_URL || 'http://localhost:5174'
 const engine = process.env.BROWSER === 'webkit' ? webkit : chromium
 const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {})
@@ -15,6 +51,80 @@ try {
     }
     return route.continue()
   })
+  // Hold the application module so these assertions observe the styled document before React runs.
+  for (const test of [
+    { name: 'default', os: 'light', expected: 'dark' },
+    { name: 'explicit dark', current: 'dark', os: 'light', expected: 'dark' },
+    { name: 'explicit light', current: 'light', os: 'dark', expected: 'light' },
+    { name: 'auto light', current: 'auto', os: 'light', expected: 'light' },
+    { name: 'auto dark', current: 'auto', os: 'dark', expected: 'dark' },
+    { name: 'legacy', legacy: 'light', os: 'dark', expected: 'light' },
+    { name: 'current wins', current: 'dark', legacy: 'light', os: 'light', expected: 'dark' },
+    { name: 'invalid current', current: 'invalid', legacy: 'light', os: 'light', expected: 'dark' },
+    { name: 'blocked storage', blocked: true, os: 'light', expected: 'dark' },
+    { name: 'blocked storage writes', blockedWrites: true, os: 'light', expected: 'dark' },
+  ]) {
+    const firstPaint = await context.newPage()
+    await firstPaint.emulateMedia({ colorScheme: test.os })
+    const mountErrors = []
+    firstPaint.on('console', (message) => { if (message.type() === 'error') mountErrors.push(message.text()) })
+    firstPaint.on('pageerror', (error) => mountErrors.push(error.stack || error.message))
+    await firstPaint.addInitScript(({ current, legacy, blocked, blockedWrites }) => {
+      localStorage.clear()
+      if (current) localStorage.setItem('binsight-theme', current)
+      if (legacy) localStorage.setItem('mantine-color-scheme-value', legacy)
+      if (blocked) Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked') } })
+      if (blockedWrites) Storage.prototype.setItem = () => { throw new Error('blocked write') }
+    }, test)
+    let release
+    const held = new Promise((resolve) => { release = resolve })
+    let moduleRequested
+    const requested = new Promise((resolve) => { moduleRequested = resolve })
+    await firstPaint.route('**/*', async (route) => {
+      if (route.request().resourceType() === 'script') {
+        moduleRequested()
+        await held
+      }
+      await route.continue()
+    })
+    try {
+      await firstPaint.goto(url, { waitUntil: 'commit' })
+      await Promise.race([requested, new Promise((_, reject) => setTimeout(() => reject(new Error('application module was not requested')), 10000))])
+      await firstPaint.waitForFunction(() => [...document.styleSheets].some((sheet) => sheet.href))
+      const before = await firstPaint.evaluate(() => ({
+        theme: document.documentElement.dataset.theme,
+        dark: document.documentElement.classList.contains('dark'),
+        scheme: getComputedStyle(document.documentElement).colorScheme,
+        canvas: getComputedStyle(document.body).backgroundColor,
+        themeColor: document.querySelector('meta[name="theme-color"]')?.content,
+        mounted: document.querySelector('#root')?.childElementCount,
+      }))
+      assert.equal(before.mounted, 0, `${test.name}: module must remain held`)
+      assert.equal(before.theme, test.expected, `${test.name}: root theme before mount`)
+      assert.equal(before.dark, test.expected === 'dark', `${test.name}: dark class before mount`)
+      assert.equal(before.scheme, test.expected, `${test.name}: color-scheme before mount`)
+      assert.equal(before.canvas, test.expected === 'dark' ? 'rgb(20, 21, 22)' : 'rgb(255, 255, 255)', `${test.name}: canvas before mount`)
+      assert.equal(before.themeColor?.toLowerCase(), test.expected === 'dark' ? '#141516' : '#ffffff', `${test.name}: browser theme color before mount`)
+      release()
+      await firstPaint.getByRole('button', { name: 'Settings', exact: true }).waitFor({ timeout: 5000 }).catch(async () => { throw new Error(`${test.name}: application did not mount Settings; body: ${await firstPaint.locator('body').innerText()}; errors: ${mountErrors.join(' | ')}`) })
+      if (test.blocked || test.blockedWrites) {
+        await firstPaint.getByRole('button', { name: 'Settings', exact: true }).click()
+        const dialog = firstPaint.getByRole('dialog')
+        await dialog.getByRole('tab', { name: 'Display', exact: true }).click()
+        await dialog.getByRole('tab', { name: 'Light', exact: true }).click()
+        await firstPaint.waitForFunction(() => document.documentElement.dataset.theme === 'light')
+      }
+      assert.deepEqual(mountErrors, [], `${test.name}: no mount or theme-change errors`)
+      if (test.current === 'auto') {
+        const next = test.os === 'dark' ? 'light' : 'dark'
+        await firstPaint.emulateMedia({ colorScheme: next })
+        await firstPaint.waitForFunction((scheme) => document.documentElement.dataset.theme === scheme, next)
+      }
+    } finally {
+      release()
+      await firstPaint.close()
+    }
+  }
   const response = await context.request.get(`${url}/api/files`)
   assert.ok(response.ok(), 'files API must succeed')
   const files = await response.json()
@@ -51,6 +161,18 @@ try {
       }
     })
     assert.doesNotMatch(foundation.font, /Times/)
+    const brand = await page.locator('.app-brand').evaluate((element) => {
+      const icon = element.querySelector('.app-brand-icon').getBoundingClientRect()
+      const mark = element.querySelector('.app-brand-mark').getBoundingClientRect()
+      const css = getComputedStyle(element)
+      return { icon: [icon.width, icon.height], mark: [mark.width, mark.height], size: css.fontSize, weight: css.fontWeight, family: css.fontFamily }
+    })
+    assert.deepEqual(brand.icon, [28, 28], 'original brand tile dimensions')
+    assert.deepEqual(brand.mark, [14, 14], 'original mark dimensions')
+    assert.equal(brand.size, '18px')
+    assert.equal(brand.weight, '700')
+    assert.match(brand.family, /monospace/)
+
     const palette = await page.evaluate(() => {
       const css = getComputedStyle(document.documentElement)
       return Object.fromEntries(['background', 'primary', 'data-insert', 'data-query', 'success', 'surface-2'].map(
@@ -70,6 +192,74 @@ try {
     assert.equal(foundation.rowHeight, 32, 'event and group rows must remain 32px')
     assert.ok(foundation.buttonPadding > 0, 'stock button padding must survive the cascade')
     assert.ok(foundation.badgePadding > 0, 'stock badge padding must survive the cascade')
+    for (const label of ['Search event summary', 'Jump to byte position', 'Go to position']) {
+      const control = page.getByLabel(label, { exact: true })
+      const bounds = await (label === 'Go to position' ? control : control.locator('..')).boundingBox()
+      assert.equal(bounds?.height, 32, `${label} must retain stock 32px height`)
+    }
+    const placeholder = await renderedContrast(page.getByLabel('Search event summary', { exact: true }), '::placeholder')
+    assert.ok(placeholder >= 4.5, `${theme} placeholder contrast: ${placeholder}`)
+    for (const mode of ['Flat', 'Grouped']) {
+      const active = page.getByRole('radio', { name: mode, exact: true })
+      await active.click()
+      await page.locator('tr[data-index]').first().waitFor()
+      assert.equal(await page.locator('tr[data-index]').first().evaluate((row) => row.getBoundingClientRect().height), 32, `${mode} rows must remain 32px`)
+      assert.equal(await active.getAttribute('aria-checked'), 'true')
+      await active.evaluate((element) => element.blur())
+      await page.mouse.move(0, 0)
+      const cue = await renderedContrast(active, null, true)
+      assert.ok(cue >= 3, `${theme} ${mode} selected boundary contrast: ${cue}`)
+      console.log(`${theme} ${mode} selected boundary contrast: ${cue.toFixed(2)}:1`)
+      for (const name of ['Flat', 'Grouped']) {
+        const segment = page.getByRole('radio', { name, exact: true })
+        for (const state of ['normal', 'hover', 'focus']) {
+          await segment.evaluate((element) => element.blur())
+          await page.mouse.move(0, 0)
+          if (state === 'hover') await segment.hover()
+          if (state === 'focus') { await page.keyboard.press('Tab'); await segment.focus() }
+          const ratio = await renderedContrast(segment)
+          assert.ok(ratio >= 4.5, `${theme} ${mode} selected, ${name} ${state} text contrast: ${ratio}`)
+        }
+      }
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.keyboard.press('Tab')
+    await page.getByRole('radio', { name: 'Flat', exact: true }).focus()
+    assert.equal(await page.getByRole('radio', { name: 'Flat', exact: true }).evaluate((e) => e.matches(':focus-visible')), true, 'keyboard focus remains visible with reduced motion')
+    const focused = page.getByRole('radio', { name: 'Flat', exact: true })
+    const focusCue = await renderedContrast(focused, null, 'outline')
+    assert.ok(focusCue >= 3, `${theme} focus cue contrast: ${focusCue}`)
+    const live = page.getByRole('switch', { name: 'Follow new events as they are indexed' })
+    await live.click()
+    assert.equal(await live.getAttribute('aria-checked'), 'true')
+    const duration = await live.evaluate((element) => getComputedStyle(element.querySelector('[data-slot="switch-thumb"]') || element).transitionDuration)
+    assert.ok(duration.split(',').every((value) => parseFloat(value) === 0), `${theme} reduced motion switch transition: ${duration}`)
+    await live.click()
+    assert.equal(await live.getAttribute('aria-checked'), 'false')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    const jump = page.getByLabel('Jump to byte position', { exact: true })
+    await jump.fill('invalid')
+    await jump.press('Enter')
+    assert.equal(await jump.getAttribute('aria-invalid'), 'true')
+    await jump.evaluate((element) => element.blur())
+    const invalidControl = jump.locator('..')
+    const invalidCue = await renderedContrast(invalidControl, null, 'border')
+    assert.ok(invalidCue >= 3, `${theme} invalid jump boundary: ${invalidCue}`)
+    await page.keyboard.press('Tab')
+    await jump.focus()
+    const invalidFocus = await renderedContrast(invalidControl, null, 'outline')
+    assert.ok(invalidFocus >= 3, `${theme} invalid jump focus outline: ${invalidFocus}`)
+    await jump.fill('')
+    const typeFilter = page.getByRole('combobox', { name: 'Type', exact: true })
+    await typeFilter.fill('QUERY')
+    await page.keyboard.press('ArrowDown')
+    const highlighted = page.getByRole('option', { name: 'QUERY', exact: true })
+    await highlighted.waitFor()
+    assert.equal(await highlighted.getAttribute('data-highlighted'), '')
+    const highlightCue = await renderedContrast(highlighted, null, true)
+    assert.ok(highlightCue >= 3, `${theme} portaled highlighted option boundary: ${highlightCue}`)
+    await page.keyboard.press('Escape')
+    await typeFilter.fill('')
     for (const width of [1440, 1024]) {
       await page.setViewportSize({ width, height: 900 })
       for (const label of ['Search event summary', 'Jump to byte position', 'Go to position']) {
@@ -86,6 +276,17 @@ try {
     for (const name of ['Overview', 'Transactions', 'Tables', 'Anomalies', 'Schema/DDL']) {
       await page.getByRole('tab', { name, exact: true }).click()
       await page.getByRole('tabpanel').waitFor()
+      if (name === 'Overview') {
+        for (const [selector, size, line] of [['.view-heading', '20px', '26px'], ['.section-heading', '16px', '22px'], ['.metric-value', '24px', '30px'], ['.app-prose', '13px', '20px']]) {
+          const role = page.locator(selector).first()
+          await role.waitFor()
+          const computed = await role.evaluate((e) => {
+            const css = getComputedStyle(e)
+            return [css.fontSize, css.lineHeight, css.letterSpacing === 'normal' ? '0px' : css.letterSpacing]
+          })
+          assert.deepEqual(computed, [size, line, '0px'], `${selector} must use its approved type role`)
+        }
+      }
       await page.screenshot({
         path: `${out}/${engine.name()}-${theme}-${name.replace('/', '-')}.png`,
         animations: 'disabled',
@@ -94,6 +295,23 @@ try {
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('tab', { name: 'Display', exact: true }).click()
+    const selectedTab = dialog.getByRole('tab', { name: theme === 'dark' ? 'Dark' : 'Light', exact: true })
+    const indicator = selectedTab.locator('..').locator('[data-slot="tab-indicator"]')
+    const indicatorBounds = await indicator.boundingBox()
+    const tabBounds = await selectedTab.boundingBox()
+    assert.ok(indicatorBounds && tabBounds && Math.abs(indicatorBounds.x - tabBounds.x) < 2 && Math.abs(indicatorBounds.width - tabBounds.width) < 2, 'selected tab indicator covers its label')
+    assert.ok(await renderedContrast(selectedTab) >= 4.5, `${theme} selected theme tab text contrast`)
+    assert.ok(await renderedContrast(indicator, null, true) >= 3, `${theme} selected tab boundary contrast`)
+    const portalBefore = await dialog.evaluate((element) => getComputedStyle(element).backgroundColor)
+    const otherTheme = theme === 'dark' ? 'light' : 'dark'
+    await dialog.getByRole('tab', { name: otherTheme === 'dark' ? 'Dark' : 'Light', exact: true }).click()
+    await page.waitForFunction((scheme) => document.documentElement.dataset.theme === scheme, otherTheme)
+    const portalAfter = await dialog.evaluate((element) => getComputedStyle(element).backgroundColor)
+    assert.notEqual(portalAfter, portalBefore, 'portaled dialog follows a live theme switch')
+    assert.ok(await renderedContrast(dialog) >= 4.5, `${otherTheme} portaled dialog text contrast`)
+    await dialog.getByRole('tab', { name: theme === 'dark' ? 'Dark' : 'Light', exact: true }).click()
+    await page.waitForFunction((scheme) => document.documentElement.dataset.theme === scheme, theme)
+    assert.equal(await dialog.evaluate((element) => getComputedStyle(element).backgroundColor), portalBefore, 'portaled dialog returns to its original scheme')
     const number = dialog.getByRole('textbox', { name: 'page size', exact: true })
     await number.waitFor()
     assert.ok(Number(await number.inputValue()) > 0)
