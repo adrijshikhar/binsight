@@ -36,11 +36,11 @@ its exact origin on the API. For example, in separate terminals from the
 repository root:
 
 ```sh
-BINSIGHT_DEV_CORS_ORIGINS=http://127.0.0.1:5173 make dev-api DIR=samples
+BINSIGHT_DEV_CORS_ORIGINS=http://localhost:5173 make dev-api DIR=samples
 VITE_API_BASE=http://127.0.0.1:8080 make dev-web
 ```
 
-Open `http://127.0.0.1:5173` for that example. `BINSIGHT_DEV_CORS_ORIGINS`
+Open `http://localhost:5173` for that example. `BINSIGHT_DEV_CORS_ORIGINS`
 accepts a comma-separated list of exact HTTP or HTTPS origins, including ports;
 it rejects wildcards. Leave `VITE_API_BASE` unset to use the default proxy.
 
