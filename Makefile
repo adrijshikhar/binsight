@@ -48,7 +48,7 @@ dev:
 	  go build -o "$$tmp/binsight" ./cmd/binsight || exit $$?; \
 	  bun install --cwd web || exit $$?; \
 	  BINSIGHT_PORT=$(BINSIGHT_PORT) "$$tmp/binsight" serve "$(DIR)" & api=$$!; \
-	  VITE_API_TARGET=$${VITE_API_TARGET:-http://127.0.0.1:$(BINSIGHT_PORT)} bun run --no-orphans --cwd web dev & web=$$!; \
+	  BINSIGHT_PORT=$(BINSIGHT_PORT) bun run --no-orphans --cwd web dev & web=$$!; \
 	  while kill -0 $$api 2>/dev/null && kill -0 $$web 2>/dev/null; do sleep 1; done; \
 	  if kill -0 $$api 2>/dev/null; then wait $$web; else wait $$api; fi
 

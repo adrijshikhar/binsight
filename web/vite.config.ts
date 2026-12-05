@@ -12,7 +12,9 @@ export default defineConfig(({ mode }) => ({
     },
   },
   server: {
-    proxy: { '/api': loadEnv(mode, process.cwd()).VITE_API_TARGET || 'http://127.0.0.1:8080' },
+    proxy: {
+      '/api': loadEnv(mode, process.cwd()).VITE_API_TARGET || `http://127.0.0.1:${process.env.BINSIGHT_PORT || '8080'}`,
+    },
   },
   build: { outDir: 'dist' },
   test: {
