@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type React from 'react'
 import KindBadge from './KindBadge'
 import FilterMultiSelect from './FilterMultiSelect'
@@ -57,31 +57,16 @@ export interface FilterBarProps {
 
 export default function FilterBar(props: FilterBarProps) {
   const { filters, txnIds } = props
+  const liveId = useId()
   const [jump, setJump] = useState('')
   const [jumpInvalid, setJumpInvalid] = useState(false)
   const internalRef = useRef<HTMLInputElement>(null)
   const qRef = props.searchRef ?? internalRef
 
-  // Keyboard shortcut: '/' focuses the search input when not typing inside an input/textarea
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === '/') {
-        const target = e.target as HTMLElement | null
-        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-          return
-        }
-        e.preventDefault()
-        qRef.current?.focus()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [qRef])
-
   const handleJump = () => {
     if (jump.trim() === '') return
-    const p = parseInt(jump, 10)
-    if (Number.isNaN(p) || p < 0) {
+    const p = Number(jump)
+    if (!/^\d+$/.test(jump) || !Number.isSafeInteger(p)) {
       setJumpInvalid(true)
       return
     }
@@ -90,7 +75,15 @@ export default function FilterBar(props: FilterBarProps) {
   }
 
   const hasActiveFilters =
+    filters.q !== '' || filters.from_pos !== 0 || filters.to_pos !== 0 ||
     filters.types.length > 0 || filters.dbs.length > 0 || filters.tables.length > 0 || txnIds.length > 0
+
+  const focusAfterRemoval = (button: HTMLElement) => {
+    const buttons = Array.from(button.parentElement!.querySelectorAll<HTMLElement>('[data-filter-remove]'))
+    const index = buttons.indexOf(button)
+    const neighbor = buttons[index + 1] ?? buttons[index - 1]
+    setTimeout(() => (neighbor?.isConnected ? neighbor : qRef.current)?.focus(), 0)
+  }
 
   return (
     <div className="flex flex-col">
@@ -125,7 +118,7 @@ export default function FilterBar(props: FilterBarProps) {
           <Input
             ref={qRef as React.Ref<HTMLInputElement>}
             aria-label="Search event summary"
-            placeholder="Search summary..."
+          placeholder="Search summary…"
             value={filters.q}
             onChange={(e) => props.onChange({ ...filters, q: e.target.value })}
             className="w-full"
@@ -137,14 +130,15 @@ export default function FilterBar(props: FilterBarProps) {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <div className="flex items-center gap-1.5 cursor-pointer">
+                  <label htmlFor={liveId} className="flex items-center gap-1.5 cursor-pointer">
                     <Switch
+                      id={liveId}
                       checked={props.live ?? false}
                       onCheckedChange={(checked) => props.onToggleLive?.(checked)}
                       aria-label="Follow new events as they are indexed"
                     />
                     <span>Live</span>
-                  </div>
+                  </label>
                 }
               />
               <TooltipPopup>Tail new events incrementally as they arrive</TooltipPopup>
@@ -156,7 +150,7 @@ export default function FilterBar(props: FilterBarProps) {
               aria-label="Jump to byte position"
               aria-invalid={jumpInvalid}
               aria-describedby={jumpInvalid ? 'jump-err' : undefined}
-              placeholder="Jump to position..."
+          placeholder="Jump to position…"
               value={jump}
               onChange={(e) => {
                 setJump(e.target.value)
@@ -228,13 +222,9 @@ export default function FilterBar(props: FilterBarProps) {
             data-filter-remove
             key={`type-${t}`}
             aria-label={`Remove ${t} filter`}
-            onClick={() => {
+            onClick={(e) => {
+              focusAfterRemoval(e.currentTarget)
               props.onChange({ ...filters, types: filters.types.filter((x) => x !== t) })
-              setTimeout(() => {
-                const next = document.querySelector('[data-filter-remove]') as HTMLElement | null
-                if (next) next.focus()
-                else qRef.current?.focus()
-              }, 0)
             }}
           >
             <KindBadge typeName={t} size="sm" />
@@ -247,13 +237,9 @@ export default function FilterBar(props: FilterBarProps) {
             data-filter-remove
             key={`db-${db}`}
             aria-label={`Remove database ${db} filter`}
-            onClick={() => {
+            onClick={(e) => {
+              focusAfterRemoval(e.currentTarget)
               props.onChange({ ...filters, dbs: filters.dbs.filter((x) => x !== db) })
-              setTimeout(() => {
-                const next = document.querySelector('[data-filter-remove]') as HTMLElement | null
-                if (next) next.focus()
-                else qRef.current?.focus()
-              }, 0)
             }}
           >
             db: {db}
@@ -266,13 +252,9 @@ export default function FilterBar(props: FilterBarProps) {
             data-filter-remove
             key={`tbl-${tbl}`}
             aria-label={`Remove table ${tbl} filter`}
-            onClick={() => {
+            onClick={(e) => {
+              focusAfterRemoval(e.currentTarget)
               props.onChange({ ...filters, tables: filters.tables.filter((x) => x !== tbl) })
-              setTimeout(() => {
-                const next = document.querySelector('[data-filter-remove]') as HTMLElement | null
-                if (next) next.focus()
-                else qRef.current?.focus()
-              }, 0)
             }}
           >
             table: {tbl}
@@ -287,13 +269,9 @@ export default function FilterBar(props: FilterBarProps) {
             data-filter-remove
             key={`tx-${id}`}
             aria-label={`Remove txn ${id} filter`}
-            onClick={() => {
+            onClick={(e) => {
+              focusAfterRemoval(e.currentTarget)
               props.onRemoveTxn(id)
-              setTimeout(() => {
-                const next = document.querySelector('[data-filter-remove]') as HTMLElement | null
-                if (next) next.focus()
-                else qRef.current?.focus()
-              }, 0)
             }}
           >
             txn #{id}
@@ -307,8 +285,9 @@ export default function FilterBar(props: FilterBarProps) {
             variant="ghost"
             type="button"
             onClick={() => {
-              props.onChange({ ...filters, types: [], dbs: [], tables: [] })
+              props.onChange({ ...emptyFilters })
               txnIds.forEach((id) => props.onRemoveTxn(id))
+              qRef.current?.focus()
             }}
           >
             Clear filters

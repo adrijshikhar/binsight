@@ -53,6 +53,7 @@ export interface EventsViewProps {
   onFiltersChange: (filters: Filters) => void
   selectedPos: number
   onSelect: (e: EventRow) => void
+  onCloseInspector?: () => void
   posSeverity: Map<number, Severity>
   onRemoveTxn: (id: number) => void
   live: boolean
@@ -338,10 +339,15 @@ export default function EventsView(props: EventsViewProps) {
   // Global keyboard shortcuts: j/k navigation, t toggle, / focus search
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement
-      if (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA') return
+      const target = e.target instanceof HTMLElement ? e.target : null
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return
+      if (target?.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="dialog"]:not([aria-modal="false"]), [role="menu"], [role="listbox"]')) return
+      if (document.querySelector('[role="dialog"]:not([aria-modal="false"]), [role="menu"], [role="listbox"], [data-slot$="popup"][data-open]')) return
 
-      if (e.key === 'j' || e.key === 'k') {
+      if (e.key === 'Escape' && props.selectedPos >= 0 && props.onCloseInspector) {
+        e.preventDefault()
+        props.onCloseInspector()
+      } else if (e.key === 'j' || e.key === 'k') {
         if (flatEvents.length === 0) return
         const currentIdx = flatEvents.findIndex((ev) => ev.pos === props.selectedPos)
         let nextIdx: number
@@ -363,7 +369,7 @@ export default function EventsView(props: EventsViewProps) {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [flatEvents, props.selectedPos, props.onSelect, posToVisualIndex])
+  }, [flatEvents, props.selectedPos, props.onSelect, props.onCloseInspector, posToVisualIndex])
 
   // ── Row renderers ──────────────────────────────────────────────────────────
 
@@ -377,16 +383,16 @@ export default function EventsView(props: EventsViewProps) {
         key={g.rowId}
         data-index={index}
         ref={measureRef}
-
-        {...clickableRow(groupRow.getToggleExpandedHandler())}
+        aria-rowindex={index + 2}
       >
         <TableCell colSpan={COL_COUNT}>
-          <span className="inline-flex items-center gap-2">
-            <IconChevronRight size={12} className={!isCollapsed ? 'shrink-0 rotate-90' : 'shrink-0'} />
+          <button type="button" className="inline-flex items-center gap-2" aria-expanded={!isCollapsed}
+            onClick={groupRow.getToggleExpandedHandler()}>
+            <IconChevronRight size={12} aria-hidden="true" className={!isCollapsed ? 'shrink-0 rotate-90' : 'shrink-0'} />
             <span>
               <span className="gtid">{label}</span> · {g.events.length} events · {rows} rows
             </span>
-          </span>
+          </button>
         </TableCell>
       </TableRow>
     )
@@ -405,6 +411,7 @@ export default function EventsView(props: EventsViewProps) {
         data-index={index}
         ref={measureRef}
         data-event-pos={e.pos}
+        aria-rowindex={index + 2}
         data-state={e.pos === props.selectedPos ? 'selected' : undefined}
         {...clickableRow(() => props.onSelect(e))}
       >
@@ -440,7 +447,7 @@ export default function EventsView(props: EventsViewProps) {
           )}
         </TableCell>
         <TableCell className="text-right tabular-nums">{e.pos}</TableCell>
-        <TableCell className="data-text">{fmtTimestamp(e.ts, timezone)}</TableCell>
+        <TruncCell className="data-text" label={fmtTimestamp(e.ts, timezone)} />
         <TableCell>
           <KindBadge typeName={e.type_name} size="sm" />
         </TableCell>
@@ -473,22 +480,22 @@ export default function EventsView(props: EventsViewProps) {
   const colgroup = (
     <colgroup>
       <col className="w-7" />
-      <col className="w-36" />
-      <col className="w-36" />
+      <col className="w-28" />
       <col className="w-44" />
       <col className="w-32" />
+      <col className="w-26" />
       <col />
       <col className="w-24" />
       <col className="w-24" />
-      <col className="w-24" />
+      <col className="w-30" />
     </colgroup>
   )
 
   const thead = (
     <TableHeader>
-      <TableRow>
-        <TableHead scope="col"></TableHead>
-        <TableHead scope="col" aria-sort={ariaSort('pos')}>
+      <TableRow aria-rowindex={1}>
+        <TableHead scope="col"><span className="sr-only">Status</span></TableHead>
+        <TableHead scope="col" className="text-right" aria-sort={ariaSort('pos')}>
           <Button variant="ghost" onClick={table.getColumn('pos')?.getToggleSortingHandler()}>
             start pos{sortIndicator('pos')}
           </Button>
@@ -501,12 +508,12 @@ export default function EventsView(props: EventsViewProps) {
         <TableHead scope="col">type</TableHead>
         <TableHead scope="col">db.table</TableHead>
         <TableHead scope="col">summary</TableHead>
-        <TableHead scope="col" aria-sort={ariaSort('rows')}>
+        <TableHead scope="col" className="text-right" aria-sort={ariaSort('rows')}>
           <Button variant="ghost" onClick={table.getColumn('rows')?.getToggleSortingHandler()}>
             rows{sortIndicator('rows')}
           </Button>
         </TableHead>
-        <TableHead scope="col" aria-sort={ariaSort('size')}>
+        <TableHead scope="col" className="text-right" aria-sort={ariaSort('size')}>
           <Button variant="ghost" onClick={table.getColumn('size')?.getToggleSortingHandler()}>
             size{sortIndicator('size')}
           </Button>
@@ -539,6 +546,7 @@ export default function EventsView(props: EventsViewProps) {
 
   return (
     <>
+      <h1 className="sr-only">Events</h1>
       <div className="events-toolbar">
         <FilterBar
           filters={filters}
@@ -570,7 +578,7 @@ export default function EventsView(props: EventsViewProps) {
         colgroup={colgroup}
         thead={thead}
         colCount={COL_COUNT}
-        emptyState={emptyState}
+        emptyState={err ? null : emptyState}
         loading={loading}
         virtualizerRef={virtualizerRef}
         scrollRef={scrollRef}

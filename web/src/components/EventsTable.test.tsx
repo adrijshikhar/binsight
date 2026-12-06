@@ -40,6 +40,7 @@ describe('EventsTable', () => {
     expect(capturedOptions).toBeTruthy()
     const estimateFn = capturedOptions?.estimateSize as () => number
     expect(estimateFn()).toBe(32)
+    expect(capturedOptions?.useAnimationFrameWithResizeObserver).toBe(true)
   })
 
   it('honors explicit estimateSize override', () => {
@@ -85,6 +86,9 @@ describe('EventsTable', () => {
     // Spacer rows: top spacer height = 64px, bottom spacer height = 640 - (96 + 32) = 512px
     const spacers = container.querySelectorAll('tr[style*="height"]')
     expect(spacers).toHaveLength(2)
+    expect(spacers[0].getAttribute('aria-hidden')).toBe('true')
+    expect(spacers[1].getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelector('table')?.getAttribute('aria-rowcount')).toBe('-1')
     expect((spacers[0] as HTMLElement).style.height).toBe('64px')
     expect((spacers[1] as HTMLElement).style.height).toBe('512px')
   })

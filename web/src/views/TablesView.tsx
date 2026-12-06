@@ -4,13 +4,14 @@ import { fmtBytes, fmtInt } from '../lib/format'
 import { useIndexEvents } from '../lib/sse'
 import { clickable } from '../lib/a11y'
 import type { TableStat } from '../lib/types'
-import { Alert } from '@/components/ui/alert'
+import ViewLoading from '../components/ViewLoading'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardDescription, CardPanel } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@/components/ui/empty'
 
-export default function TablesView(props: { fileId: number; onOpenTable: (db: string, table: string) => void }) {
+export default function TablesView(props: { fileId: number; onOpenTable: (db: string, table: string) => void; onViewEvents?: () => void }) {
   const [tables, setTables] = useState<TableStat[]>([])
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
@@ -53,15 +54,14 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
 
   return (
     <div className="flex flex-col gap-4 p-4 h-full overflow-y-auto overflow-auto">
+      <h1 className="sr-only">Tables</h1>
       {err && (
         <Alert variant="error" role="alert" className="flex items-center justify-between">
-          <span>{err}</span>
-          <Button variant="outline" className="ml-2" onClick={() => setFetchKey((k) => k + 1)}>
-            retry
-          </Button>
+          <AlertDescription>{err}</AlertDescription>
+          <AlertAction><Button variant="outline" onClick={() => setFetchKey((k) => k + 1)}>Retry tables</Button></AlertAction>
         </Alert>
       )}
-      {loading && tables.length === 0 && <p className="py-2">loading tables...</p>}
+      {loading && tables.length === 0 && <ViewLoading label="Loading tables…" />}
       {!loading && !err && tables.length === 0 && (
         <Empty role="status">
           <EmptyHeader>
@@ -70,16 +70,17 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
               Tables appear once TABLE_MAP events are indexed. Try re-indexing the file if you expect data.
             </EmptyDescription>
           </EmptyHeader>
+          {props.onViewEvents && <Button variant="outline" onClick={props.onViewEvents}>View events</Button>}
         </Empty>
       )}
       {tables.length > 0 && (
         <div className="flex items-center justify-between gap-4 pb-2 border-b border-border shrink-0">
           <div className="flex items-center gap-3">
             <span>
-              {tables.length} {tables.length === 1 ? 'Table' : 'Tables'} Indexed
+              {tables.length} {tables.length === 1 ? 'table' : 'tables'} indexed
             </span>
             <span>·</span>
-            <span>{fmtInt(totalRows)} mutations</span>
+            <span>{fmtInt(totalRows)} {totalRows === 1 ? 'mutation' : 'mutations'}</span>
             <span>·</span>
             <span>{fmtBytes(totalBytes)} payload</span>
           </div>
@@ -105,15 +106,10 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
             /* tolerate bad json */
           }
           return (
-            <Card
-              key={t.id}
-              data-density="compact"
-              className="cursor-pointer"
-              {...clickable(() => props.onOpenTable(t.db_name, t.table_name))}
-            >
+            <Card key={t.id} data-density="compact">
               <CardHeader>
-                <CardTitle className="wrap-anywhere">
-                  {t.db_name}.{t.table_name}
+                <CardTitle className="wrap-anywhere" translate="no">
+                  <Button variant="link" className="whitespace-normal wrap-anywhere text-left" onClick={() => props.onOpenTable(t.db_name, t.table_name)}>{t.db_name}.{t.table_name}</Button>
                 </CardTitle>
                 <CardDescription>{cols.length > 0 ? cols.join(', ') : 'no TABLE_MAP seen'}</CardDescription>
               </CardHeader>
@@ -130,7 +126,7 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
                   </Badge>
                 </div>
                 <CardDescription>
-                  {fmtInt(t.rows_total)} rows · {fmtBytes(t.bytes_total)} ·{' '}
+                  {fmtInt(t.rows_total)} {t.rows_total === 1 ? 'row' : 'rows'} · {fmtBytes(t.bytes_total)} ·{' '}
                   {(totalBytes ? (t.bytes_total / totalBytes) * 100 : 0).toFixed(1)}% of table bytes
                 </CardDescription>
               </CardPanel>

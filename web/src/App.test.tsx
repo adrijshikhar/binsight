@@ -371,6 +371,44 @@ describe('App - AppShell + tab routing', () => {
     }
   })
 
+  it('links every data tab to an existing panel and shows one empty prompt', async () => {
+    await renderApp()
+    for (const tab of screen.getAllByRole('tab')) {
+      const panel = document.getElementById(tab.getAttribute('aria-controls') || '')
+      expect(panel?.getAttribute('role')).toBe('tabpanel')
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id)
+    }
+    await waitFor(() => expect(screen.getAllByText('No binlog files found.')).toHaveLength(1))
+    expect(screen.queryByText('no file selected')).toBeNull()
+  })
+
+  it('distinguishes loading and a failed file list, and retries it', async () => {
+    let reject!: (error: Error) => void
+    vi.mocked(api.files).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail })).mockResolvedValueOnce([])
+    await renderApp()
+    expect(screen.queryByText('No binlog files found.')).toBeNull()
+    await act(async () => reject(new Error('offline')))
+    expect(await screen.findByText('File list unavailable: offline')).toBeTruthy()
+    expect(screen.queryByText('No binlog files found.')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry file list' }))
+    expect(await screen.findByText('No binlog files found.')).toBeTruthy()
+  })
+
+  it('moves keyboard focus to Events after a cross-view action without stealing pointer focus', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.files).mockResolvedValueOnce([{ id: 1, path: '/sample.binlog', state: 'ready', size: 10 } as Awaited<ReturnType<typeof api.files>>[number]])
+    window.history.replaceState(null, '', '/?file=1&tab=anomalies')
+    await renderApp()
+    const action = await screen.findByRole('button', { name: 'View events' })
+    action.focus()
+    await user.keyboard('{Enter}')
+    const events = screen.getByRole('tab', { name: 'Events' })
+    await waitFor(() => expect(document.activeElement).toBe(events))
+    fireEvent.click(screen.getByRole('tab', { name: 'Anomalies' }))
+    await user.click(await screen.findByRole('button', { name: 'View events' }))
+    expect(document.activeElement).not.toBe(events)
+  })
+
   it('renders the 6 data tabs', async () => {
     await renderApp()
     const tabs = screen.getAllByRole('tab')
@@ -443,6 +481,7 @@ describe('App - AppShell + tab routing', () => {
   })
 
   it('renders Live switch on FilterBar only when Events tab is active', async () => {
+    vi.mocked(api.files).mockResolvedValueOnce([{ id: 1, path: '/sample.binlog', state: 'ready', size: 10 } as Awaited<ReturnType<typeof api.files>>[number]])
     await renderApp()
     // Overview tab is active by default; Live switch must not be present
     expect(screen.queryByRole('switch', { name: /follow new events as they are indexed/i })).toBeNull()

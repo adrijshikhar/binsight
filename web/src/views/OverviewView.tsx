@@ -4,10 +4,11 @@ import { fmtBytes, fmtDuration, fmtInt } from '../lib/format'
 import { useIndexEvents } from '../lib/sse'
 import { clickable, clickableRow } from '../lib/a11y'
 import type { Anomaly, BinlogFile, FileMetrics, TypeCount } from '../lib/types'
-import { Alert } from '@/components/ui/alert'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyContent } from '@/components/ui/empty'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
@@ -15,6 +16,19 @@ import { IconArrowRight, IconCheck, IconRefresh } from '@tabler/icons-react'
 import KindBadge from '../components/KindBadge'
 
 const MetricsCharts = lazy(() => import('../components/MetricsCharts'))
+
+function ChartLoading() {
+  return (
+    <div className="flex w-full flex-col gap-4 p-4" aria-busy="true" aria-label="Loading charts">
+      <div className="flex flex-wrap gap-4">
+        {['events over time', 'bytes per time bucket', 'bytes by type'].map((title) => (
+          <div key={title} className="min-w-0 flex-1 basis-64"><div className="mb-2">{title}</div><Skeleton className="h-[300px] w-full" aria-label="loading chart" /></div>
+        ))}
+      </div>
+      <div className="min-w-0 w-full"><div className="mb-2">event types over time</div><Skeleton className="h-[300px] w-full" aria-label="loading chart" /></div>
+    </div>
+  )
+}
 
 const ROW_TYPES = new Set([
   'WRITE_ROWS_V2',
@@ -46,13 +60,12 @@ export default function OverviewView({
   anomalies,
   onShowAnomalies,
 }: OverviewViewProps) {
-  const [counts, setCounts] = useState<TypeCount[]>([])
-  const [metrics, setMetrics] = useState<FileMetrics | null>(null)
+  const [data, setData] = useState<{ fileId: number; counts: TypeCount[]; metrics: FileMetrics | null } | null>(null)
+  const counts = data?.fileId === file.id ? data.counts : []
+  const metrics = data?.fileId === file.id ? data.metrics : null
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
   const [retryKey, setRetryKey] = useState(0)
-  const [reindexErr, setReindexErr] = useState('')
-  const previousFile = useRef(file.id)
   const onOpenTypeRef = useRef(onOpenType)
   onOpenTypeRef.current = onOpenType
   const openType = useCallback((type: string) => onOpenTypeRef.current(type), [])
@@ -60,30 +73,43 @@ export default function OverviewView({
   useIndexEvents(file.id, (event) => {
     if (event.type === 'index_done' || event.type === 'reconcile') retry()
   })
+  const [reindexErr, setReindexErr] = useState<{ fileId: number; message: string } | null>(null)
+  const pendingReindex = useRef(new Set<number>())
+  const [pendingIds, setPendingIds] = useState<Set<number>>(new Set())
 
   // Re-decode + re-index this file: rebuilds the event index, parsed schema, and
   // anomalies. The file transitions to "indexing" (reflected via SSE in file.state)
   // and back to "ready"; the metrics effect re-runs on that state change.
-  const reindexing = file.state === 'indexing'
+  const reindexing = file.state === 'indexing' || pendingIds.has(file.id)
   const doReindex = () => {
-    setReindexErr('')
-    api.reindex(file.id).catch((e: unknown) => setReindexErr(e instanceof Error ? e.message : String(e)))
+    if (pendingReindex.current.has(file.id)) return
+    const id = file.id
+    pendingReindex.current.add(id)
+    setPendingIds(new Set(pendingReindex.current))
+    setReindexErr(null)
+    api.reindex(id).catch((e: unknown) => setReindexErr({ fileId: id, message: e instanceof Error ? e.message : String(e) })).finally(() => {
+      pendingReindex.current.delete(id)
+      setPendingIds(new Set(pendingReindex.current))
+    })
   }
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    if (previousFile.current !== file.id) {
-      previousFile.current = file.id
-      setCounts([])
-      setMetrics(null)
-    }
     setErr('')
-    Promise.all([api.typeCounts(file.id), api.metrics(file.id)])
+    const countsRequest = api.typeCounts(file.id).then((counts) => {
+      if (!cancelled) setData((previous) => previous?.fileId === file.id && JSON.stringify(previous.counts) === JSON.stringify(counts) ? previous : { fileId: file.id, counts, metrics: previous?.fileId === file.id ? previous.metrics : null })
+      return counts
+    })
+    Promise.all([countsRequest, api.metrics(file.id)])
       .then(([c, m]) => {
         if (cancelled) return
-        setCounts((previous) => JSON.stringify(previous) === JSON.stringify(c) ? previous : c)
-        setMetrics((previous) => JSON.stringify(previous) === JSON.stringify(m) ? previous : m)
+        setData((previous) => {
+          if (previous?.fileId !== file.id) return { fileId: file.id, counts: c, metrics: m }
+          const counts = JSON.stringify(previous.counts) === JSON.stringify(c) ? previous.counts : c
+          const metrics = JSON.stringify(previous.metrics) === JSON.stringify(m) ? previous.metrics : m
+          return counts === previous.counts && metrics === previous.metrics ? previous : { fileId: file.id, counts, metrics }
+        })
         setErr('')
       })
       .catch((e: unknown) => {
@@ -121,39 +147,43 @@ export default function OverviewView({
   ).sort((a, b) => b[1] - a[1])
 
   const mutationCounts = counts.filter((c) => ROW_TYPES.has(c.type_name) && c.count > 0)
+  const mutationRows = mutationCounts.reduce((n, c) => n + c.rows_total, 0)
 
   return (
-    <div className="p-4 flex flex-col gap-4 w-full overflow-auto">
+    <div className="overview-view p-4 flex flex-col gap-6 w-full overflow-auto">
       <div className="flex items-start justify-between gap-2">
-        <h2 className="view-heading wrap-anywhere">{file.path.split('/').pop()}</h2>
+        <h1 className="view-heading wrap-anywhere" translate="no">{file.path.split('/').pop() || file.path}</h1>
         <Button
           variant="outline"
           onClick={doReindex}
           disabled={reindexing}
+          aria-busy={reindexing}
           title="Re-decode and re-index this file (rebuilds the event index, parsed schema, and anomalies)"
         >
           <IconRefresh size={14} />
-          {reindexing ? 'Indexing...' : 'Re-index'}
+          Re-index
+          {reindexing && <span className="sr-only"> in progress</span>}
         </Button>
       </div>
 
-      {reindexErr && (
+      {reindexErr?.fileId === file.id && (
         <Alert variant="error" role="alert">
-          {reindexErr}
+          <AlertDescription>{reindexErr.message}</AlertDescription>
+          <AlertAction><Button variant="outline" onClick={doReindex} disabled={reindexing}>Retry re-index</Button></AlertAction>
         </Alert>
       )}
 
       {/* Balanced 2-column top grid: File Specifications + Health & Row Mutations */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {/* Left column: File Specifications */}
-        <div className="py-3 flex h-full flex-col">
-          <div className="section-heading mb-2">File Specifications</div>
+        <div className="p-4 flex h-full flex-col">
+          <div className="section-heading mb-2">File specifications</div>
           <Table className="table-fixed">
             <TableBody>
               {meta.map(([k, v]) => (
                 <TableRow key={k}>
                   <TableCell className="w-[110px]">{k}</TableCell>
-                  <TableCell className="break-all">{v}</TableCell>
+                  <TableCell className="whitespace-normal break-all" translate={k === 'Path' ? 'no' : undefined}>{v}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -161,9 +191,9 @@ export default function OverviewView({
         </div>
 
         {/* Right column: Health & Row Mutations */}
-        <div className="py-3 flex h-full flex-col">
+        <div className="p-4 flex h-full flex-col">
           <div className="flex items-center justify-between mb-2">
-            <div className="section-heading">Health & Data Mutations</div>
+            <div className="section-heading">Health and data mutations</div>
             {total > 0 && (
               <Button variant="ghost" onClick={onShowAnomalies}>
                 View all
@@ -188,7 +218,7 @@ export default function OverviewView({
                 <span>Anomalies: {total}</span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {byDetector.map(([det, n]) => (
-                    <Badge key={det} variant="secondary" size="sm" className="cursor-pointer" onClick={onShowAnomalies}>
+                    <Badge key={det} variant="secondary" size="sm">
                       {det} <strong className="ml-1">{n}</strong>
                     </Badge>
                   ))}
@@ -196,14 +226,19 @@ export default function OverviewView({
               </div>
             )}
           </Alert>
+          {anomalies.filter((a) => a.event_pos != null || a.txn_id != null).slice(0, 1).map((a) => (
+            <Button key={a.id} variant="link" className="justify-start" onClick={() => a.event_pos != null ? onOpenEvent(a.event_pos) : onOpenTxn(a.txn_id!)}>
+              <span translate="no">{a.detector}</span>: {a.event_pos != null ? `event @ ${a.event_pos}` : `transaction #${a.txn_id}`}
+            </Button>
+          ))}
 
           {/* Row mutations breakdown table (relocated from sidebar) */}
           <div className="flex flex-col gap-1 flex-1">
             <div className="flex items-center justify-between mt-1">
-              <span className="section-heading">Row Mutations</span>
+              <span className="section-heading">Row mutations</span>
               <span>
                 {mutationCounts.length > 0
-                  ? `${fmtInt(mutationCounts.reduce((n, c) => n + c.rows_total, 0))} rows affected`
+                  ? `${fmtInt(mutationRows)} ${mutationRows === 1 ? 'row' : 'rows'} affected`
                   : '0 rows'}
               </span>
             </div>
@@ -276,10 +311,18 @@ export default function OverviewView({
         </Empty>
       )}
 
+      {loading && !metrics && (
+        <>
+          <div className="section-heading">Metrics</div>
+          <div aria-busy="true" aria-label="Loading metrics" className="flex flex-wrap gap-3">{[0, 1, 2, 3].map((n) => <Skeleton key={n} className="h-32 min-w-40 flex-1 basis-40" />)}</div>
+          <div className="section-heading">Event activity</div>
+          <ChartLoading />
+        </>
+      )}
       {metrics && (
         <>
           <div className="section-heading">Metrics</div>
-          <div className="flex flex-wrap gap-3">
+          <div className="overview-metrics flex flex-wrap gap-3">
             <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
                 <CardDescription>event size (avg)</CardDescription>
@@ -303,7 +346,7 @@ export default function OverviewView({
               <CardHeader>
                 <CardDescription>time span</CardDescription>
                 <CardTitle className="metric-value">{fmtDuration(metrics.span_sec)}</CardTitle>
-                <CardDescription>{fmtInt(metrics.txns.count)} txns</CardDescription>
+                <CardDescription>{fmtInt(metrics.txns.count)} {metrics.txns.count === 1 ? 'transaction' : 'transactions'}</CardDescription>
               </CardHeader>
             </Card>
             <Card data-density="compact" className="min-w-40 flex-1 basis-40">
@@ -319,7 +362,7 @@ export default function OverviewView({
           </div>
 
           <div className="section-heading">Event activity</div>
-          <Suspense fallback={<div role="status">Loading charts...</div>}><MetricsCharts
+          <Suspense fallback={<ChartLoading />}><MetricsCharts
             series={metrics.series}
             byType={metrics.by_type}
             onOpenType={openType}
@@ -330,7 +373,7 @@ export default function OverviewView({
       <div className="section-heading">Breakdown</div>
       <div className="flex flex-wrap items-stretch gap-4">
         {metrics && metrics.largest_events.length > 0 && (
-          <div className="py-3 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
+          <div className="p-4 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
             <div className="section-heading mb-2">Largest events by size</div>
             <div className="min-h-0 flex-1 overflow-auto">
               <Table className="w-full table-fixed">
@@ -362,7 +405,7 @@ export default function OverviewView({
         )}
 
         {metrics && metrics.largest_txns.length > 0 && (
-          <div className="py-3 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
+          <div className="p-4 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
             <div className="section-heading mb-2">Largest transactions by event count</div>
             <div className="min-h-0 flex-1 overflow-auto">
               <Table className="w-full table-fixed">
@@ -376,7 +419,7 @@ export default function OverviewView({
                 <TableBody>
                   {metrics.largest_txns.map((t) => (
                     <TableRow key={t.id} {...clickableRow(() => onOpenTxn(t.id))} className="cursor-pointer">
-                      <TableCell className="break-all">
+                      <TableCell className="whitespace-normal break-all" translate="no">
                         {t.gtid && t.gtid !== 'ANONYMOUS' ? (
                           <Tooltip>
                             <TooltipTrigger render={<span>{t.gtid}</span>} />
@@ -398,7 +441,7 @@ export default function OverviewView({
           </div>
         )}
 
-        <div className="py-3 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
+        <div className="p-4 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
           <div className="section-heading mb-2">Event types</div>
           {loading && counts.length === 0 ? (
             <div className="p-2">loading...</div>

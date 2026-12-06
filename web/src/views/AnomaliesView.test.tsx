@@ -66,6 +66,25 @@ describe('AnomaliesView', () => {
     act(() => bus.reconcile())
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
   })
+  it('hides empty state on failure and retries after switching files', async () => {
+    vi.spyOn(apiModule.api, 'anomalies').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(MOCK_ANOMALIES)
+    const view = wrap(<AnomaliesView {...makeProps()} />)
+    await screen.findByRole('alert')
+    expect(screen.queryByText(/No anomalies detected/i)).toBeNull()
+    view.rerender(<AnomaliesView {...makeProps({ fileId: 2 })} />)
+    expect(await screen.findByText('huge_txn_rows')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('retries a failed detection instead of retrying the list', async () => {
+    const detect = vi.spyOn(apiModule.api, 'detect').mockRejectedValueOnce(new Error('detection failed')).mockResolvedValueOnce()
+    wrap(<AnomaliesView {...makeProps()} />)
+    await screen.findByText('huge_txn_rows')
+    await userEvent.click(screen.getByRole('button', { name: /re-run detection/i }))
+    await screen.findByRole('alert')
+    await userEvent.click(screen.getByRole('button', { name: /retry detection/i }))
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(2))
+  })
   it('shows loading text initially', () => {
     wrap(<AnomaliesView {...makeProps()} />)
     expect(screen.getByText(/loading anomalies/i)).toBeTruthy()

@@ -4,7 +4,7 @@ import { Tabs, TabsList, TabsTab } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { Dialog, DialogPopup, DialogTitle, DialogHeader, DialogPanel } from '@/components/ui/dialog'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { IconAlertTriangle, IconArrowLeft, IconBinary, IconDatabase, IconSettings } from '@tabler/icons-react'
 import { api, apiUrl } from './lib/api'
 import type { Anomaly, BinlogFile, EventRow, Severity, StreamStatus } from './lib/types'
@@ -106,6 +106,28 @@ export default function App() {
     return 'decoding'
   })
   const activePanelRef = useRef<HTMLDivElement | null>(null)
+  const keyboardNavigation = useRef(false)
+  const focusEventsTab = useRef(false)
+  useEffect(() => {
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Enter' || event.key === ' ') keyboardNavigation.current = true
+    }
+    const pointer = () => { keyboardNavigation.current = false }
+    window.addEventListener('keydown', keyboard, true)
+    window.addEventListener('pointerdown', pointer, true)
+    return () => {
+      window.removeEventListener('keydown', keyboard, true)
+      window.removeEventListener('pointerdown', pointer, true)
+    }
+  }, [])
+  useEffect(() => {
+    if (tab !== 'events' || !focusEventsTab.current) return
+    focusEventsTab.current = false
+    if (!document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) {
+      document.getElementById('tab-events')?.focus()
+    }
+  }, [tab])
+
   const [selected, setSelected] = useState<EventRow | null>(null)
   const selectedRef = useRef(selected)
   selectedRef.current = selected
@@ -118,6 +140,7 @@ export default function App() {
   const [navAction, setNavAction] = useState(0)
   const navigate = () => { pushNext.current = true; setNavAction((n) => n + 1) }
   const [filesErr, setFilesErr] = useState<string>('')
+  const [filesResolved, setFilesResolved] = useState(false)
   const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null)
   const [transportStatus, setTransportStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting')
   const [anomalies, setAnomalies] = useState<Anomaly[]>([])
@@ -233,6 +256,7 @@ export default function App() {
       .files()
       .then((fs) => {
         if (request !== filesRequest.current) return
+        setFilesResolved(true)
         setFiles((previous) => JSON.stringify(previous) === JSON.stringify(fs) ? previous : fs)
         setFilesErr('')
         const fid = fileIdRef.current
@@ -249,7 +273,7 @@ export default function App() {
           setTxnIds([])
         }
       })
-      .catch((e: unknown) => { if (request === filesRequest.current) setFilesErr(e instanceof Error ? e.message : String(e)) })
+      .catch((e: unknown) => { if (request === filesRequest.current) { setFilesResolved(true); setFilesErr(e instanceof Error ? e.message : String(e)) } })
   }, [])
 
   useEffect(() => {
@@ -389,16 +413,22 @@ export default function App() {
     return { txnSeverity: txn, posSeverity: pos }
   }, [anomalies])
 
+  const showEvents = () => {
+    focusEventsTab.current = tab !== 'events' && keyboardNavigation.current &&
+      !!activePanelRef.current?.contains(document.activeElement)
+    setTab('events')
+  }
+
   const openEvent = (pos: number) => {
     navigate()
-    setTab('events')
+    showEvents()
     setSelectedPos(pos)
   }
 
   const openTxn = (id: number) => {
     navigate()
     setTxnIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
-    setTab('events')
+    showEvents()
   }
 
   const tabs: MainTab[] = ['overview', 'events', 'txns', 'tables', 'anomalies', 'schema']
@@ -429,7 +459,7 @@ export default function App() {
         <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-4">
           {/* Left side: Brand + Active File breadcrumb */}
           <div className="flex items-center gap-3 min-w-0">
-            <span className="app-brand shrink-0">
+            <span className="app-brand shrink-0" translate="no">
               <span className="app-brand-icon">
                 <svg className="app-brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <path d="M4 6h16M4 12h10M4 18h14" strokeLinecap="round" />
@@ -442,12 +472,12 @@ export default function App() {
               <div className="flex items-center gap-1 min-w-0">
                 <span />
                 <Tooltip>
-                  <TooltipTrigger render={<span className="truncate" tabIndex={0} />}>
+                  <TooltipTrigger render={<span className="truncate" tabIndex={0} translate="no" />}>
                     {file.path.split('/').slice(0, -1).join('/') || '/'}
                     <span className="mx-1">/</span>
                     <span>{file.path.split('/').pop()}</span>
                   </TooltipTrigger>
-                  <TooltipPopup className="trunc-popup">{file.path}</TooltipPopup>
+                  <TooltipPopup className="trunc-popup" translate="no">{file.path}</TooltipPopup>
                 </Tooltip>
               </div>
             )}
@@ -536,15 +566,11 @@ export default function App() {
           )}
 
           <main id="main-content" tabIndex={-1} className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
-            {filesErr && true && (
+            {filesErr && (
               <Alert variant="error">
                 <IconAlertTriangle size={16} />
-                <AlertDescription className="flex items-center justify-between">
-                  <span>file list unavailable: {filesErr}</span>
-                  <Button variant="outline" onClick={refreshFiles}>
-                    retry
-                  </Button>
-                </AlertDescription>
+                <AlertDescription>File list unavailable: {filesErr}</AlertDescription>
+                <AlertAction><Button variant="outline" onClick={refreshFiles} aria-label="Retry file list">Retry</Button></AlertAction>
               </Alert>
             )}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -567,12 +593,15 @@ export default function App() {
                   </TabsList>
                 </Tabs>
               )}
-              {files.length === 0 && !filesErr && true && (
+              {filesResolved && files.length === 0 && !filesErr && (
                 <div role="status" className="p-6">
                   No binlog files found.
                 </div>
               )}
 
+              {tabs.filter((item) => item !== tab).map((item) => (
+                <div key={item} id={`tabpanel-${item}`} role="tabpanel" aria-labelledby={`tab-${item}`} hidden />
+              ))}
               {/* Tab content - animated on tab switch */}
               <div ref={activePanelRef} className="flex min-h-0 flex-1 flex-col overflow-auto">
                 <Suspense fallback={<div role="status" className="p-6">Loading...</div>}>
@@ -590,20 +619,18 @@ export default function App() {
                         onOpenType={(type) => {
                           navigate()
                           setFilters({ ...emptyFilters, types: [type] })
-                          setTab('events')
+                          showEvents()
                         }}
                         onOpenEvent={openEvent}
                         onOpenTxn={(id) => {
                           navigate()
                           setTxnIds([id])
-                          setTab('events')
+                          showEvents()
                         }}
                         anomalies={anomalies}
                         onShowAnomalies={() => { navigate(); setTab('anomalies') }}
                       />
-                    ) : (
-                      <div className="p-6">no file selected</div>
-                    )}
+                    ) : null}
                   </div>
                 )}
                 {tab === 'events' && (
@@ -614,7 +641,7 @@ export default function App() {
                     tabIndex={0}
                     className="flex min-h-0 flex-1 flex-col overflow-auto"
                   >
-                    <EventsView
+                    {fileId > 0 && <EventsView
                       fileId={fileId}
                       txnIds={txnIds}
                       filters={filters}
@@ -625,7 +652,7 @@ export default function App() {
                       onRemoveTxn={(id) => setTxnIds((ids) => ids.filter((i) => i !== id))}
                       live={live}
                       onToggleLive={setLive}
-                    />
+                    />}
                   </div>
                 )}
                 {tab === 'txns' && (
@@ -636,7 +663,7 @@ export default function App() {
                     tabIndex={0}
                     className="flex min-h-0 flex-1 flex-col overflow-auto"
                   >
-                    {fileId > 0 && <TxnsView fileId={fileId} onOpenTxn={openTxn} txnSeverity={txnSeverity} />}
+                    {fileId > 0 && <TxnsView fileId={fileId} onOpenTxn={openTxn} txnSeverity={txnSeverity} onViewEvents={showEvents} />}
                   </div>
                 )}
                 {tab === 'tables' && (
@@ -650,10 +677,11 @@ export default function App() {
                     {fileId > 0 && (
                       <TablesView
                         fileId={fileId}
+                        onViewEvents={showEvents}
                         onOpenTable={(db, table) => {
                           navigate()
                           setFilters({ ...emptyFilters, dbs: [db], tables: [table] })
-                          setTab('events')
+                          showEvents()
                         }}
                       />
                     )}
@@ -667,7 +695,7 @@ export default function App() {
                     tabIndex={0}
                     className="flex min-h-0 flex-1 flex-col overflow-auto"
                   >
-                    {fileId > 0 && <AnomaliesView fileId={fileId} onOpenTxn={openTxn} onOpenEvent={openEvent} />}
+                    {fileId > 0 && <AnomaliesView fileId={fileId} onOpenTxn={openTxn} onOpenEvent={openEvent} onViewEvents={showEvents} />}
                   </div>
                 )}
                 {tab === 'schema' && (
@@ -678,7 +706,7 @@ export default function App() {
                     tabIndex={0}
                     className="flex min-h-0 flex-1 flex-col overflow-auto"
                   >
-                    {fileId > 0 && <SchemaView fileId={fileId} onOpenEvent={openEvent} />}
+                    {fileId > 0 && <SchemaView fileId={fileId} onOpenEvent={openEvent} onViewEvents={showEvents} />}
                   </div>
                 )}
                 </Suspense>

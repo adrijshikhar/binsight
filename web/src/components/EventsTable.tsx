@@ -89,9 +89,11 @@ export default function EventsTable<G, E>({
   const paddingBottom = lastItem ? totalSize - (lastItem.start + lastItem.size) : 0
 
   return (
-    <div className="events-viewport min-h-0 flex-1 overflow-auto" ref={internalScrollRef} tabIndex={-1}>
+    <div className="events-viewport min-h-0 flex-1 overflow-auto" ref={internalScrollRef} aria-busy={loading} tabIndex={0} aria-label="Events table">
+      {loading && <span role="status" className="sr-only">Loading events…</span>}
       <Table
-        className="min-w-[960px] table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap"
+        aria-rowcount={-1}
+        className="events-table min-w-[1040px] table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap"
         data-density="compact"
         render={<div className="contents" />}
       >
@@ -100,7 +102,7 @@ export default function EventsTable<G, E>({
         <TableBody>
           {loading ? (
             Array.from({ length: SKELETON_COUNT }).map((_, i) => (
-              <TableRow key={i}>
+              <TableRow key={i} aria-hidden="true">
                 <TableCell colSpan={colCount}>
                   <span>loading events…</span>
                 </TableCell>
@@ -115,7 +117,7 @@ export default function EventsTable<G, E>({
           ) : (
             <>
               {paddingTop > 0 && (
-                <tr className="[&>td]:border-0 [&>td]:p-0" style={{ height: paddingTop }}>
+                <tr aria-hidden="true" className="[&>td]:border-0 [&>td]:p-0" style={{ height: paddingTop }}>
                   <td colSpan={colCount} />
                 </tr>
               )}
@@ -127,7 +129,7 @@ export default function EventsTable<G, E>({
                 return renderEventRow(r.e, vi.index, measureRef)
               })}
               {paddingBottom > 0 && (
-                <tr className="[&>td]:border-0 [&>td]:p-0" style={{ height: paddingBottom }}>
+                <tr aria-hidden="true" className="[&>td]:border-0 [&>td]:p-0" style={{ height: paddingBottom }}>
                   <td colSpan={colCount} />
                 </tr>
               )}

@@ -236,6 +236,22 @@
 }
 
 /* Semantic data roles do not change stock component geometry. */
+.overview-view [data-slot='breakdown-panel'] thead {
+  background: var(--background);
+}
+
+.overview-view > .section-heading {
+  margin-bottom: -1rem;
+}
+
+.overview-metrics > [data-slot='card'] {
+  min-height: 8rem;
+}
+
+.metrics-stacked-chart button[aria-pressed='false'] [data-slot='badge'] {
+  text-decoration: line-through;
+}
+
 .metrics-stacked-chart .recharts-legend-item.inactive .recharts-legend-item-text {
   text-decoration: line-through;
 }
@@ -261,7 +277,8 @@
 
 [data-kind='QUERY'],
 [data-kind='CREATE'],
-[data-kind='ALTER'] {
+[data-kind='ALTER'],
+[data-kind='RENAME'] {
   --data-ink: var(--data-query);
   --data-wash: var(--data-query-bg);
 }
@@ -455,6 +472,10 @@
   transform: translateY(-200%);
 }
 
+[data-clickable] {
+  cursor: pointer;
+}
+
 .skip-link:focus {
   transform: none;
 }
@@ -467,6 +488,8 @@
 }
 
 .sidebar-file:focus-visible,
+.sidebar-stream:focus-visible,
+[role='region'][aria-label='Files']:focus-visible,
 .settings-nav [role='tab']:focus-visible,
 #main-content:focus-visible,
 [role='tabpanel']:focus-visible,
@@ -599,6 +622,30 @@ td.tabular-nums {
   line-height: 1.5384615385;
 }
 
+.settings-nav {
+  position: sticky;
+  top: 0;
+}
+
+.settings-theme {
+  flex-direction: row;
+  gap: 0;
+}
+
+.settings-theme label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--input);
+  cursor: pointer;
+}
+
+.settings-theme label:has([data-checked]) {
+  background: var(--selection);
+  color: var(--brand-foreground);
+}
+
 .settings-panel {
   color: var(--foreground-secondary);
   font-size: 0.8125rem;
@@ -710,6 +757,7 @@ td.tabular-nums {
 }
 
 .architecture-layer {
+  scroll-margin-block: 1rem;
   min-width: 0;
   padding: 1rem;
   border: 1px solid var(--border);
@@ -792,9 +840,14 @@ td.tabular-nums {
   padding: 0.08em 0.28em;
 }
 
-.architecture-box > [data-slot='card-panel'] pre.architecture-pre {
-  background: transparent;
-  padding: 0;
+.architecture-box > [data-slot='card-panel'] pre.architecture-pre:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.architecture-pre {
+  background: var(--background);
+  padding: 0.75rem;
 }
 
 .architecture-box-title {
@@ -848,14 +901,20 @@ td.tabular-nums {
   color: var(--brand-foreground);
 }
 
+.architecture-pre:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .architecture-pre {
+  padding: 0.75rem;
+  background: var(--background);
   max-width: 100%;
-  overflow: hidden;
-  overflow-wrap: anywhere;
+  overflow-x: auto;
   color: var(--foreground);
   font-size: 0.75rem;
   line-height: 1.55;
-  white-space: pre-wrap;
+  white-space: pre;
 }
 
 .architecture-glossary-panel,
@@ -882,7 +941,7 @@ td.tabular-nums {
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;
@@ -941,4 +1000,42 @@ td.tabular-nums {
 .hex-annotation:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
+}
+
+.events-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--background);
+}
+
+.filter-multiselect [data-slot='combobox-chips'] {
+  flex-wrap: nowrap;
+}
+
+.filter-multiselect [data-slot='combobox-chip'] {
+  min-width: 0;
+}
+
+.filter-multiselect [data-slot='combobox-chip'] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.anomalies-table tr[data-severity] > td:first-child {
+  border-left: 3px solid var(--muted-foreground);
+}
+
+.anomalies-table tr:is([data-severity='critical'], [data-severity='high']) > td:first-child {
+  border-left-color: var(--data-delete);
+}
+
+.anomalies-table tr[data-severity='medium'] > td:first-child {
+  border-left-color: var(--data-update);
+}
+
+.tables-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
 }

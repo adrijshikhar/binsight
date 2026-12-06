@@ -13,8 +13,9 @@ import { useIndexEvents } from '../lib/sse'
 import { clickableRow } from '../lib/a11y'
 import type { Severity, Txn } from '../lib/types'
 import { Warning } from '../components/icons'
+import ViewLoading from '../components/ViewLoading'
 import { IconChevronDown, IconChevronUp } from '@tabler/icons-react'
-import { Alert } from '@/components/ui/alert'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,6 +26,7 @@ export default function TxnsView(props: {
   fileId: number
   onOpenTxn: (id: number) => void
   txnSeverity: Map<number, Severity>
+  onViewEvents?: () => void
 }) {
   const { timezone } = useDisplayPreferences()
   const [txns, setTxns] = useState<Txn[]>([])
@@ -33,6 +35,7 @@ export default function TxnsView(props: {
   const [loading, setLoading] = useState(true)
 
   const [fetchKey, setFetchKey] = useState(0)
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const loadedFile = useRef(props.fileId)
   useIndexEvents(props.fileId, (event) => {
     if (event.type === 'index_done' || event.type === 'reconcile') setFetchKey((key) => key + 1)
@@ -108,23 +111,23 @@ export default function TxnsView(props: {
 
   return (
     <div className="flex flex-col gap-0 h-full min-h-0 overflow-hidden">
+      <h1 ref={headingRef} tabIndex={-1} className="sr-only">Transactions</h1>
       {err && (
         <Alert variant="error" role="alert" className="flex items-center justify-between mb-0">
-          <span>{err}</span>
-          <Button variant="outline" className="ml-2" onClick={() => setFetchKey((k) => k + 1)}>
-            retry
-          </Button>
+          <AlertDescription>{err}</AlertDescription>
+          <AlertAction><Button variant="outline" onClick={() => { headingRef.current?.focus(); setFetchKey((k) => k + 1) }}>Retry transactions</Button></AlertAction>
         </Alert>
       )}
-      {loading && txns.length === 0 && <p className="p-4">loading transactions...</p>}
+      {loading && txns.length === 0 && <ViewLoading label="Loading transactions…" />}
       {!loading && txns.length === 0 && !err && (
         <Empty role="status">
           <EmptyHeader>
             <EmptyTitle>No transactions in this file.</EmptyTitle>
           </EmptyHeader>
+          {props.onViewEvents && <Button variant="outline" onClick={props.onViewEvents}>View events</Button>}
         </Empty>
       )}
-      {(!loading || txns.length > 0) && (
+      {!err && txns.length > 0 && (
         <div className="min-h-0 flex-1 overflow-auto">
           <Table>
             <TableHeader>
@@ -136,18 +139,18 @@ export default function TxnsView(props: {
                   </Button>
                 </TableHead>
                 <TableHead>start</TableHead>
-                <TableHead aria-sort={ariaSort('duration')}>
-                  <Button variant="ghost" onClick={table.getColumn('duration')?.getToggleSortingHandler()}>
+                <TableHead className="text-right" aria-sort={ariaSort('duration')}>
+                  <Button variant="ghost" className="ml-auto -mr-2.5" onClick={table.getColumn('duration')?.getToggleSortingHandler()}>
                     duration{sortIndicator('duration')}
                   </Button>
                 </TableHead>
-                <TableHead aria-sort={ariaSort('event_count')}>
-                  <Button variant="ghost" onClick={table.getColumn('event_count')?.getToggleSortingHandler()}>
+                <TableHead className="text-right" aria-sort={ariaSort('event_count')}>
+                  <Button variant="ghost" className="ml-auto -mr-2.5" onClick={table.getColumn('event_count')?.getToggleSortingHandler()}>
                     events{sortIndicator('event_count')}
                   </Button>
                 </TableHead>
-                <TableHead aria-sort={ariaSort('rows')}>
-                  <Button variant="ghost" onClick={table.getColumn('rows')?.getToggleSortingHandler()}>
+                <TableHead className="text-right" aria-sort={ariaSort('rows')}>
+                  <Button variant="ghost" className="ml-auto -mr-2.5" onClick={table.getColumn('rows')?.getToggleSortingHandler()}>
                     I / U / D{sortIndicator('rows')}
                   </Button>
                 </TableHead>
@@ -156,7 +159,7 @@ export default function TxnsView(props: {
             </TableHeader>
             <TableBody>
               {table.getRowModel().rows.map(({ original: t }) => (
-                <TableRow key={t.id} {...clickableRow(() => props.onOpenTxn(t.id))} className="cursor-pointer">
+                <TableRow key={t.id}>
                   <TableCell className="text-center w-6">
                     {props.txnSeverity.has(t.id) && (
                       <Tooltip>
@@ -176,8 +179,8 @@ export default function TxnsView(props: {
                       </Tooltip>
                     )}
                   </TableCell>
-                  <TableCell className="data-text">
-                    <span>txn {ordinalById.get(t.id)}</span>
+                  <TableCell className="data-text wrap-anywhere" translate="no">
+                    <Button variant="link" onClick={() => props.onOpenTxn(t.id)}>txn {ordinalById.get(t.id)}</Button>
                     <span className="ml-1.5">{t.gtid && t.gtid !== 'ANONYMOUS' ? t.gtid : `@ ${t.start_pos}`}</span>
                   </TableCell>
                   <TableCell className="data-text">

@@ -12,6 +12,7 @@ export function kindToDataAttr(typeName: string): string {
   if (typeName.includes('GTID')) return 'GTID'
   if (typeName === 'CREATE') return 'CREATE'
   if (typeName === 'ALTER') return 'ALTER'
+  if (typeName === 'RENAME') return 'RENAME'
   if (typeName === 'DROP') return 'DROP'
   if (typeName === 'TRUNCATE') return 'TRUNCATE'
   return 'default'

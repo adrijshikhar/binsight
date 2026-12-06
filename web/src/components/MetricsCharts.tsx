@@ -1,15 +1,15 @@
 import { memo, useState, type ReactElement } from 'react'
-import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, Legend, Label } from 'recharts'
+import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, Label } from 'recharts'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardPanel, CardDescription } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Table, TableBody, TableRow, TableCell } from '@/components/ui/table'
+import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from '@/components/ui/table'
 import { fmtBytes, fmtInt, fmtTimestamp } from '../lib/format'
 import { useDisplayPreferences } from '../lib/displayPreferences'
 import type { Bucket, TypeBytes } from '../lib/types'
-import { kindToDataAttr } from './KindBadge'
+import KindBadge, { kindToDataAttr } from './KindBadge'
 
 // Scheme-aware chrome: semantic CSS vars flip automatically between
 // light/dark. Recharts renders SVG, where `fill`/`stroke="var(--x)"` resolve
@@ -150,13 +150,13 @@ function MetricsCharts({ series, byType, onOpenType, loading, error, onRetry }: 
           {(['events over time', 'bytes per time bucket', 'bytes by type'] as const).map((title) => (
             <div key={title} className="min-w-0 flex-1 basis-64" aria-busy="true">
               <div className="mb-2">{title}</div>
-              <Skeleton className="h-60 w-full" aria-label="loading chart" />
+              <Skeleton className="h-[300px] w-full" aria-label="loading chart" />
             </div>
           ))}
         </div>
         <div className="min-w-0 w-full" aria-busy="true">
           <div className="mb-2">event types over time</div>
-          <Skeleton className="h-60 w-full" aria-label="loading chart" />
+          <Skeleton className="h-[300px] w-full" aria-label="loading chart" />
         </div>
       </div>
     )
@@ -228,32 +228,32 @@ function MetricsCharts({ series, byType, onOpenType, loading, error, onRetry }: 
       </table>
 
       <div className="flex flex-wrap gap-4">
-        <Panel title="events over time" summary={`Event count across ${series.length} time buckets`}>
-          <BarChart data={series} margin={{ top: 4, right: 8, bottom: 20, left: 0 }}>
+        <Panel title="events over time" summary={`Event count across ${series.length} time ${series.length === 1 ? 'bucket' : 'buckets'}`}>
+          <BarChart accessibilityLayer={false} data={series} margin={{ top: 4, right: 8, bottom: 20, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
             <XAxis dataKey="t" tickFormatter={fmtTime} minTickGap={32} {...AXIS}>
               <Label value="time" offset={-4} position="insideBottom" fill={MUTED} />
             </XAxis>
             <YAxis width="auto" padding={{ top: 12 }} {...AXIS} />
             <Tooltip content={<ChartTooltip time timezone={timezone} />} />
-            <Bar isAnimationActive={false} dataKey="count" fill="var(--primary)" />
+            <Bar dataKey="count" fill="var(--primary)" maxBarSize={48} isAnimationActive={false} />
           </BarChart>
         </Panel>
 
         <Panel title="bytes per time bucket" summary="Bytes per time bucket">
-          <BarChart data={series} margin={{ top: 4, right: 8, bottom: 20, left: 0 }}>
+          <BarChart accessibilityLayer={false} data={series} margin={{ top: 4, right: 8, bottom: 20, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
             <XAxis dataKey="t" tickFormatter={fmtTime} minTickGap={32} {...AXIS}>
               <Label value="time" offset={-4} position="insideBottom" fill={MUTED} />
             </XAxis>
             <YAxis tickFormatter={(v) => fmtBytes(Number(v))} width="auto" padding={{ top: 12 }} {...AXIS} />
             <Tooltip content={<ChartTooltip time bytes timezone={timezone} />} />
-            <Bar isAnimationActive={false} dataKey="bytes" fill="var(--primary)" />
+            <Bar dataKey="bytes" fill="var(--primary)" maxBarSize={48} isAnimationActive={false} />
           </BarChart>
         </Panel>
 
         <Panel title="bytes by type" summary="Total bytes per event type">
-          <BarChart data={topTypes} layout="vertical" margin={{ top: 4, right: 12, bottom: 20, left: 4 }}>
+          <BarChart accessibilityLayer={false} data={topTypes} layout="vertical" margin={{ top: 4, right: 12, bottom: 20, left: 4 }}>
             <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
             <XAxis type="number" tickFormatter={(v) => fmtBytes(Number(v))} {...AXIS}>
               <Label value="bytes" offset={-4} position="insideBottom" fill={MUTED} />
@@ -285,15 +285,20 @@ function MetricsCharts({ series, byType, onOpenType, loading, error, onRetry }: 
       </div>
 
       <div className="metrics-stacked-chart">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Event type series">
+        {allTypes.map((ty) => (
+          <Button key={ty} variant="outline" aria-label={`${ty} series`} aria-pressed={!hidden[ty]} onClick={() => toggle(ty)} translate="no">
+            <KindBadge typeName={ty} />
+          </Button>
+        ))}
+      </div>
       <Panel
         title="event types over time"
         summary="Counts of every event type stacked over time. WRITE_ROWS shown in green, DELETE_ROWS in red."
         wide
       >
-        <BarChart data={stacked} margin={{ top: 4, right: 8, bottom: 24, left: 0 }}>
+        <BarChart accessibilityLayer={false} data={stacked} margin={{ top: 4, right: 8, bottom: 24, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
-          {/* Legend at top so it doesn't collide with the bottom "time" axis label. */}
-          <Legend verticalAlign="top" inactiveColor={MUTED} onClick={(o) => toggle(String(o.dataKey))} />
           <XAxis dataKey="t" tickFormatter={fmtTime} minTickGap={48} {...AXIS}>
             <Label value="time" offset={-2} position="insideBottom" fill={MUTED} />
           </XAxis>
@@ -307,11 +312,33 @@ function MetricsCharts({ series, byType, onOpenType, loading, error, onRetry }: 
               return rank(a) - rank(b)
             })
             .map((ty) => (
-              <Bar isAnimationActive={false} key={ty} dataKey={ty} name={ty} stackId="a" fill={colorFor(ty)} stroke="var(--background)" hide={hidden[ty]} />
+              <Bar key={ty} dataKey={ty} name={ty} stackId="a" fill={colorFor(ty)} stroke="var(--background)" maxBarSize={48} isAnimationActive={false} hide={hidden[ty]} />
             ))}
         </BarChart>
       </Panel>
       </div>
+      <details>
+        <summary>Event type data and actions</summary>
+        <Table>
+          <TableHeader><TableRow><TableHead>Event type</TableHead><TableHead>Events</TableHead><TableHead>Bytes</TableHead></TableRow></TableHeader>
+          <TableBody>
+            {byType.map((type) => (
+              <TableRow key={type.type_name}>
+                <TableCell><Button variant="link" onClick={() => onOpenType(type.type_name)} aria-label={`Open ${type.type_name} events`} translate="no">{type.type_name}</Button></TableCell>
+                <TableCell>{type.events}</TableCell>
+                <TableCell>{fmtBytes(type.bytes)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </details>
+      <details>
+        <summary>Time bucket data</summary>
+        <Table>
+          <TableHeader><TableRow><TableHead>Time</TableHead><TableHead>Events</TableHead><TableHead>Bytes</TableHead>{allTypes.map((ty) => <TableHead key={ty} translate="no">{ty}</TableHead>)}</TableRow></TableHeader>
+          <TableBody>{series.map((bucket) => <TableRow key={bucket.t}><TableCell>{fmtTime(bucket.t)}</TableCell><TableCell>{bucket.count}</TableCell><TableCell>{fmtBytes(bucket.bytes)}</TableCell>{allTypes.map((ty) => <TableCell key={ty}>{bucket.by_type?.[ty] ?? 0}</TableCell>)}</TableRow>)}</TableBody>
+        </Table>
+      </details>
     </div>
   )
 }

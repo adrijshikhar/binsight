@@ -59,6 +59,116 @@ describe('SettingsView', () => {
     vi.spyOn(apiModule.api, 'saveSettings').mockResolvedValue({ ...MOCK_SETTINGS })
   })
 
+  it('keeps the same dialog while settings load', async () => {
+    let resolve!: (settings: Settings) => void
+    vi.spyOn(apiModule.api, 'settings').mockReturnValue(new Promise((done) => { resolve = done }))
+    wrap(<SettingsView onClose={() => {}} />)
+    const dialog = await screen.findByRole('dialog')
+    await act(async () => resolve({ ...MOCK_SETTINGS }))
+    await waitForLoad()
+    expect(screen.getByRole('dialog')).toBe(dialog)
+  })
+
+  it('asks before discarding an edited draft', async () => {
+    const close = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    wrap(<SettingsView onClose={close} />)
+    await waitForLoad()
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    const input = screen.getByRole('textbox', { name: /page size/i })
+    await user.clear(input)
+    await user.type(input, '750')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(confirm).toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('exposes Theme as a named choice without tabs that lack panels', async () => {
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    fireEvent.click(screen.getByRole('tab', { name: 'Display' }))
+    expect(screen.getByRole('radiogroup', { name: 'Theme' })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeTruthy()
+  })
+
+  it('rejects imports with malformed nested settings', async () => {
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    fireEvent.click(screen.getByRole('tab', { name: 'Backup & transfer' }))
+    const input = document.getElementById('import-json') as HTMLInputElement
+    const file = new File([''], 'settings.json', { type: 'application/json' })
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(JSON.stringify({ ...MOCK_SETTINGS, stream: null })) })
+    fireEvent.change(input, { target: { files: [file] } })
+    expect((await screen.findByRole('alert')).textContent).toContain('malformed settings')
+  })
+
+  it('retries a failed settings load in the same dialog', async () => {
+    vi.spyOn(apiModule.api, 'settings').mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce({ ...MOCK_SETTINGS })
+    wrap(<SettingsView onClose={() => {}} />)
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry settings' }))
+    await waitForLoad()
+    expect(screen.getByRole('dialog')).toBe(dialog)
+  })
+
+  it('recovers a failed shared settings request and updates preferences', async () => {
+    vi.spyOn(apiModule.api, 'settings').mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce({ ...MOCK_SETTINGS, page_size: 750 })
+    function ReadPreference() {
+      const { page_size } = useDisplayPreferences()
+      return <span>Page preference: {page_size}</span>
+    }
+    wrap(<DisplayPreferencesProvider><ReadPreference /><SettingsView onClose={() => {}} /></DisplayPreferencesProvider>)
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry settings' }))
+    await waitForLoad()
+    expect(screen.getByText('Page preference: 750')).toBeTruthy()
+    expect(screen.getByRole('dialog')).toBe(dialog)
+  })
+
+  it('retries adapter loading without losing a draft', async () => {
+    vi.spyOn(apiModule.api, 'adapters').mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(MOCK_ADAPTERS)
+    const user = userEvent.setup()
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    await screen.findByText(/Could not load adapters/)
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    const input = screen.getByRole('textbox', { name: /page size/i })
+    await user.clear(input)
+    await user.type(input, '750')
+    await user.click(screen.getByRole('tab', { name: 'Adapters & roles' }))
+    await user.click(screen.getByRole('button', { name: 'Retry adapters' }))
+    expect((await screen.findAllByText('gomysql')).length).toBeGreaterThan(0)
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    expect((screen.getByRole('textbox', { name: /page size/i }) as HTMLInputElement).value).toBe('750')
+  })
+
+  it('associates invalid fields with their visible guidance', async () => {
+    const user = userEvent.setup()
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    const input = screen.getByRole('textbox', { name: /page size/i })
+    await user.clear(input)
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toMatch(/at least 1/i)
+  })
+
+  it('guards Escape when a draft has changed', async () => {
+    const close = vi.fn()
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    wrap(<SettingsView onClose={close} />)
+    await waitForLoad()
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    const input = screen.getByRole('textbox', { name: /page size/i })
+    await user.clear(input)
+    await user.type(input, '750')
+    await user.keyboard('{Escape}')
+    expect(window.confirm).toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
   it('renders the vertical tabs nav with all 6 settings sections', async () => {
     wrap(<SettingsView onClose={() => {}} />)
 

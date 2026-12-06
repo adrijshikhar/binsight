@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { ChevronsUpDownIcon, XIcon } from 'lucide-react'
 import {
   Combobox,
   ComboboxChips,
@@ -9,6 +10,7 @@ import {
   ComboboxItem,
   ComboboxEmpty,
   ComboboxTrigger,
+  ComboboxClear,
 } from '@/components/ui/combobox'
 
 export interface FilterMultiSelectProps {
@@ -62,7 +64,14 @@ export default function FilterMultiSelect({
 
           <ComboboxChipsInput aria-label={label} placeholder={value.length === 0 ? label : undefined} />
 
-          <ComboboxTrigger />
+          {value.length > 1 && (
+            <ComboboxClear aria-label={`Clear ${label} filters`} className="flex items-center px-1">
+              <XIcon size={16} />
+            </ComboboxClear>
+          )}
+          <ComboboxTrigger aria-label={`Show ${label} options`} className="flex items-center px-1">
+            <ChevronsUpDownIcon size={16} />
+          </ComboboxTrigger>
         </ComboboxChips>
 
         <ComboboxPopup>

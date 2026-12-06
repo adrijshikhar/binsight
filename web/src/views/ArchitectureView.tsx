@@ -18,7 +18,7 @@ interface LayerProps {
 
 function Layer({ label, children, className, id }: LayerProps) {
   return (
-    <section id={id} className={`architecture-layer ${className ?? ''}`}>
+    <section id={id} tabIndex={id ? -1 : undefined} className={`architecture-layer ${className ?? ''}`}>
       <h4 className="architecture-layer-label">{label}</h4>
       {children}
     </section>
@@ -158,14 +158,14 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
       <Layer id="architecture-contract" label="The only contract core knows" className="architecture-interface">
         <div className="architecture-cols">
           <Box>
-            <pre className="architecture-pre">{`type Decoder interface {
+            <pre className="architecture-pre" role="region" aria-label="Decoder interface" tabIndex={0}>{`type Decoder interface {
     Name() string
     Capabilities() Capabilities
     Decode(ctx, src Source, opts DecodeOpts) (EventStream, error)
 }`}</pre>
           </Box>
           <Box>
-            <pre className="architecture-pre">{`type Capabilities struct {
+            <pre className="architecture-pre" role="region" aria-label="Capabilities" tabIndex={0}>{`type Capabilities struct {
     FullScan     bool // eligible: indexer
     SeekDecode   bool // eligible: detail view
     ResumeDecode bool // eligible: incremental append-index (true seek)
@@ -230,7 +230,7 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
             {/* roles */}
             <div className="architecture-roles">
               <div className="mb-1.5">roles, not hardcode (configured in Settings)</div>
-              <pre className="architecture-pre">{`adapters:
+              <pre className="architecture-pre" role="region" aria-label="Adapter roles" tabIndex={0}>{`adapters:
   go-mysql:       { type: builtin }
   mysqlbinlog:    { type: exec }
   connector-java: { type: exec }   # planned

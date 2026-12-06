@@ -113,12 +113,26 @@ describe('OverviewView', () => {
 
   it('renders the filename as title', async () => {
     wrap(<OverviewView {...makeProps()} />)
-    expect(screen.getByText('mysql-bin.000001')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'mysql-bin.000001' })).toBeTruthy()
   })
 
   it('shows re-index button', () => {
     wrap(<OverviewView {...makeProps()} />)
     expect(screen.getByRole('button', { name: /re-index/i })).toBeTruthy()
+  })
+
+  it('prevents duplicate re-index requests and offers retry after failure', async () => {
+    let reject!: (reason: Error) => void
+    const reindex = vi.spyOn(apiModule.api, 'reindex').mockImplementation(() => new Promise((_, fail) => { reject = fail }))
+    const user = userEvent.setup()
+    wrap(<OverviewView {...makeProps()} />)
+    const button = screen.getByRole('button', { name: /re-index/i })
+    await user.click(button)
+    await user.click(button)
+    expect(reindex).toHaveBeenCalledTimes(1)
+    expect(button).toHaveProperty('disabled', true)
+    reject(new Error('unavailable'))
+    expect(await screen.findByRole('button', { name: /retry re-index/i })).toBeTruthy()
   })
 
   it('shows file metadata rows', async () => {
@@ -162,6 +176,14 @@ describe('OverviewView', () => {
     expect(onShowAnomalies).toHaveBeenCalled()
   })
 
+  it('opens the event behind an anomaly', async () => {
+    const onOpenEvent = vi.fn()
+    const anomaly = { id: 1, file_id: 1, detector: 'large_event', severity: 'high' as const, metric: 1, threshold: 1, message: 'large', detail_json: '{}', event_pos: 4294967297 }
+    wrap(<OverviewView {...makeProps({ anomalies: [anomaly], onOpenEvent })} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: /large_event: event @ 4294967297/i }))
+    expect(onOpenEvent).toHaveBeenCalledWith(4294967297)
+  })
+
   it('calls onOpenEvent when a row in largest events panel is clicked', async () => {
     const user = userEvent.setup()
     const onOpenEvent = vi.fn()
@@ -198,6 +220,17 @@ describe('OverviewView', () => {
       expect(screen.getByText('time span')).toBeTruthy()
       expect(screen.getByText('decode')).toBeTruthy()
     })
+  })
+
+  it('retains same-file metrics during refresh but never displays them for a different file', async () => {
+    const { rerender } = wrap(<OverviewView {...makeProps()} />)
+    await screen.findByText('time span')
+    vi.spyOn(apiModule.api, 'metrics').mockImplementation(() => new Promise(() => {}))
+    rerender(<OverviewView {...makeProps({ file: { ...MOCK_FILE, state: 'indexing' } })} />)
+    expect(screen.getByText('time span')).toBeTruthy()
+    rerender(<OverviewView {...makeProps({ file: { ...MOCK_FILE, id: 2, path: '/other.bin' } })} />)
+    expect(screen.queryByText('time span')).toBeNull()
+    expect(screen.getByLabelText('Loading metrics')).toBeTruthy()
   })
 
   it('shows event types table after load', async () => {

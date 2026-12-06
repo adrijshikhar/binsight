@@ -54,6 +54,22 @@ beforeEach(() => {
 })
 
 describe('TxnsView', () => {
+  it('keeps retry focus in the view when the result is empty', async () => {
+    vi.spyOn(apiModule.api, 'txns').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
+    wrap(<TxnsView {...makeProps({ onViewEvents: vi.fn() })} />)
+    const retry = await screen.findByRole('button', { name: /retry transactions/i })
+    retry.focus()
+    fireEvent.click(retry)
+    await screen.findByText(/No transactions in this file/i)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Transactions' }))
+  })
+  it('offers a named retry and a native transaction action', async () => {
+    vi.spyOn(apiModule.api, 'txns').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(MOCK_TXNS)
+    wrap(<TxnsView {...makeProps()} />)
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: /retry transactions/i }))
+    expect((await screen.findByRole('button', { name: /txn 1/i })).tagName).toBe('BUTTON')
+  })
   it('shows loading text initially', () => {
     wrap(<TxnsView {...makeProps()} />)
     expect(screen.getByText(/loading transactions/i)).toBeTruthy()
@@ -104,10 +120,7 @@ describe('TxnsView', () => {
     const onOpenTxn = vi.fn()
     wrap(<TxnsView {...makeProps({ onOpenTxn })} />)
     await waitFor(() => screen.getByText('txn 1'))
-    screen
-      .getByText('txn 1')
-      .closest('tr')
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    screen.getByRole('button', { name: /txn 1/i }).click()
     expect(onOpenTxn).toHaveBeenCalledWith(1)
   })
 
@@ -115,8 +128,7 @@ describe('TxnsView', () => {
     const onOpenTxn = vi.fn()
     wrap(<TxnsView {...makeProps({ onOpenTxn })} />)
     await waitFor(() => screen.getByText('txn 1'))
-    const row = screen.getByText('txn 1').closest('tr')!
-    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    screen.getByRole('button', { name: /txn 1/i }).click()
     expect(onOpenTxn).toHaveBeenCalledWith(1)
   })
 

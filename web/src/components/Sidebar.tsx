@@ -1,5 +1,4 @@
-import { IconLayoutSidebar, IconLayoutSidebarRight } from '@tabler/icons-react'
-import { FileIcon, FileWarningIcon } from 'lucide-react'
+import { IconFile, IconFileAlert, IconLayoutSidebar, IconLayoutSidebarRight } from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
@@ -15,7 +14,7 @@ import { fmtBytes } from '../lib/format'
 // ---------------------------------------------------------------------------
 
 /** Badge showing current remote-streaming state. Hidden when disabled. */
-function StreamChip({ status }: { status: StreamStatus }) {
+function StreamChip({ status, collapsed }: { status: StreamStatus; collapsed: boolean }) {
   if (status.state === 'disabled') return null
   const tooltip = `Stream: ${status.state} (${status.file || 'no file'}:${status.pos})${status.skipped_events ? ` · ${status.skipped_events} skipped` : ''}`
   const variantMap: Record<string, 'secondary' | 'warning' | 'destructive' | 'outline'> = {
@@ -29,9 +28,9 @@ function StreamChip({ status }: { status: StreamStatus }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <span className="inline-flex mx-3.5 mb-1.5">
+          <span className="sidebar-stream inline-flex mx-3.5 mb-1.5 shrink-0" role="group" aria-label={tooltip} tabIndex={0}>
             <Badge size="sm" variant={variant} role="status" aria-label={`Stream: ${status.state}`}>
-              {status.state}
+              {collapsed ? ({ streaming: 'Live', reconnecting: 'Retry', connecting: 'Wait', error: 'Error' }[status.state] ?? status.state) : `Stream: ${status.state}`}
             </Badge>
           </span>
         }
@@ -103,7 +102,7 @@ export default function Sidebar({
                 aria-disabled={constrained || undefined}
                 aria-expanded={false}
               >
-                <IconLayoutSidebarRight size={16} />
+                <IconLayoutSidebarRight size={16} aria-hidden="true" />
               </Button>
             }
           />
@@ -111,12 +110,13 @@ export default function Sidebar({
         </Tooltip>
 
         {transport}
-        {streamStatus && <StreamChip status={streamStatus} />}
+        {streamStatus && <StreamChip status={streamStatus} collapsed={collapsed} />}
 
-        <div className="flex min-h-0 flex-col items-center flex-1 w-full gap-0.5 overflow-y-auto">
+        <div role="region" aria-label="Files" tabIndex={0} className="flex min-h-0 flex-col items-center flex-1 w-full gap-0.5 overflow-y-auto">
           {files.map((f) => {
             const fileName = f.path.split('/').pop() ?? f.path
-            const tipText = `${fileName} - ${f.state}${f.anomaly_count ? ` · ${f.anomaly_count} anomalies` : ''}${f.remote ? ' · remote' : ''}`
+            const fileLabel = `${fileName} - ${f.state}${f.error ? `: ${f.error}` : ''}${f.anomaly_count ? ` · ${f.anomaly_count} ${f.anomaly_count === 1 ? 'anomaly' : 'anomalies'}` : ''}${f.remote ? ' · remote' : ''}`
+            const tipText = `${f.path}${fileLabel.slice(fileName.length)}`
             return (
               <Tooltip key={f.id}>
                 <TooltipTrigger
@@ -125,15 +125,15 @@ export default function Sidebar({
                       variant={f.id === activeId ? 'secondary' : 'ghost'}
                       size="icon"
                       onClick={() => onSelect(f.id)}
-                      aria-label={tipText}
+                      aria-label={fileLabel}
                       aria-pressed={f.id === activeId}
                       className="sidebar-file"
                     >
-                      {f.anomaly_count ? <FileWarningIcon /> : <FileIcon />}
+                      {f.anomaly_count ? <IconFileAlert aria-hidden="true" /> : <IconFile aria-hidden="true" />}
                     </Button>
                   }
                 />
-                <TooltipPopup side="right">{tipText}</TooltipPopup>
+                <TooltipPopup side="right" translate="no">{tipText}</TooltipPopup>
               </Tooltip>
             )
           })}
@@ -160,7 +160,7 @@ export default function Sidebar({
                 aria-label="Collapse sidebar"
                 aria-expanded={true}
               >
-                <IconLayoutSidebar size={16} />
+                <IconLayoutSidebar size={16} aria-hidden="true" />
               </Button>
             }
           />
@@ -169,13 +169,14 @@ export default function Sidebar({
       </div>
 
       {transport}
-      {streamStatus && <StreamChip status={streamStatus} />}
+      {streamStatus && <StreamChip status={streamStatus} collapsed={collapsed} />}
 
       {/* File list */}
-      <div className="flex flex-col flex-1 overflow-y-auto">
+      <div role="region" aria-label="Files" tabIndex={0} className="flex min-h-0 flex-col flex-1 overflow-y-auto">
         {files.map((f) => {
           const fileName = f.path.split('/').pop() ?? f.path
-          const tipText = f.error ? `${fileName} - error: ${f.error}` : f.path
+          const tipText = f.error ? `${f.path} - error: ${f.error}` : f.path
+          const fileLabel = `${fileName} - ${f.state}${f.error ? `: ${f.error}` : ''}${f.anomaly_count ? ` · ${f.anomaly_count} ${f.anomaly_count === 1 ? 'anomaly' : 'anomalies'}` : ''}${f.remote ? ' · remote' : ''}`
           const isActive = f.id === activeId
 
           const rightSection = (
@@ -201,12 +202,12 @@ export default function Sidebar({
                     variant={isActive ? 'secondary' : 'ghost'}
                     aria-pressed={isActive}
                     onClick={() => onSelect(f.id)}
-                    aria-label={f.error ? `${fileName} - error: ${f.error}` : `${fileName} - ${f.state}`}
+                    aria-label={fileLabel}
                     className="sidebar-file h-auto w-full justify-between text-left sm:h-auto"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <div className="flex flex-col min-w-0">
-                        <span className="truncate">{fileName}</span>
+                        <span className="truncate" translate="no">{fileName}</span>
                         <span className="flex items-center gap-2">
                           <span>{fmtBytes(f.size)}</span>
                           <Badge
@@ -231,7 +232,7 @@ export default function Sidebar({
                   </Button>
                 }
               />
-              <TooltipPopup side="right">{tipText}</TooltipPopup>
+              <TooltipPopup side="right" translate="no">{tipText}</TooltipPopup>
             </Tooltip>
           )
         })}
