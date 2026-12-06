@@ -116,7 +116,7 @@ export default function Sidebar({
         {streamStatus && <StreamChip status={streamStatus} collapsed={collapsed} />}
 
         <div role="region" aria-label="Files" tabIndex={0} className="flex min-h-0 flex-col items-center flex-1 w-full gap-0.5 overflow-y-auto">
-          {loading && <div role="status"><span className="sr-only">Loading files…</span><Skeleton aria-hidden="true" className="m-2 size-8" /></div>}
+          {loading && <div role="status" className="sidebar-loading"><span className="sr-only">Loading files…</span><Skeleton aria-hidden="true" className="m-2 size-8" /></div>}
           {files.map((f) => {
             const fileName = f.path.split('/').pop() ?? f.path
             const fileLabel = `${fileName} - ${f.state}${f.error ? `: ${f.error}` : ''}${f.anomaly_count ? ` · ${f.anomaly_count} ${f.anomaly_count === 1 ? 'anomaly' : 'anomalies'}` : ''}${f.remote ? ' · remote' : ''}`
@@ -177,7 +177,7 @@ export default function Sidebar({
 
       {/* File list */}
       <div role="region" aria-label="Files" tabIndex={0} className="flex min-h-0 flex-col flex-1 overflow-y-auto">
-        {loading && <div role="status" className="px-3.5 py-2"><span className="sr-only">Loading files…</span><div aria-hidden="true" className="flex flex-col gap-3"><Skeleton className="h-4 w-3/4" /><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-3/4" /></div></div>}
+        {loading && <div role="status" className="sidebar-loading px-3.5 py-2"><span className="sr-only">Loading files…</span><div aria-hidden="true" className="flex flex-col gap-3"><Skeleton className="h-4 w-3/4" /><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-3/4" /></div></div>}
         {files.map((f) => {
           const fileName = f.path.split('/').pop() ?? f.path
           const tipText = f.error ? `${f.path} - error: ${f.error}` : f.path

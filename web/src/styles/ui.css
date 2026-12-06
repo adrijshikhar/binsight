@@ -780,11 +780,15 @@ td.tabular-nums {
   padding-bottom: 6px;
 }
 
+.sidebar-loading [data-slot='skeleton'] {
+  --color-muted: var(--border-strong);
+}
+
 .events-skeleton {
   display: block;
   width: 65%;
   height: 0.5rem;
-  background: var(--surface-3);
+  background: var(--border-strong);
 }
 
 .architecture-header {
