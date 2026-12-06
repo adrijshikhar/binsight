@@ -180,6 +180,7 @@ export default function SettingsView(props: SettingsViewProps) {
   requestCloseRef.current = props.onClose
   const renderLoaded = (settings: Settings) => {
   const indexerOptions = adapters.filter((a) => a.capabilities.FullScan).map((a) => ({ value: a.name, label: a.name }))
+  const timezoneOptions = [{ value: 'utc', label: 'UTC' }, { value: 'local', label: 'Local' }]
   const detailOptions = adapters
     .filter((a) => a.capabilities.FullScan || a.capabilities.SeekDecode)
     .map((a) => ({ value: a.name, label: a.name }))
@@ -416,6 +417,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       <div className="flex flex-col gap-1.5 w-full">
                         <Label htmlFor="select-indexer">Indexer</Label>
                         <Select
+                          items={indexerOptions}
                           value={settings.roles.indexer}
                           onValueChange={(v) => v && set('roles', { ...settings.roles, indexer: v })}
                         >
@@ -434,6 +436,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       <div className="flex flex-col gap-1.5 w-full">
                         <Label htmlFor="select-detail">Detail</Label>
                         <Select
+                          items={detailOptions}
                           value={settings.roles.detail}
                           onValueChange={(v) => v && set('roles', { ...settings.roles, detail: v })}
                         >
@@ -523,6 +526,7 @@ export default function SettingsView(props: SettingsViewProps) {
                     <div className="flex flex-col gap-1.5 w-full">
                       <Label htmlFor="field-timezone">Timezone</Label>
                       <Select
+                        items={timezoneOptions}
                         value={settings.timezone}
                         onValueChange={(v) => v && set('timezone', v as Settings['timezone'])}
                       >
@@ -530,8 +534,7 @@ export default function SettingsView(props: SettingsViewProps) {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectPopup>
-                          <SelectItem value="utc">UTC</SelectItem>
-                          <SelectItem value="local">Local</SelectItem>
+                          {timezoneOptions.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
                         </SelectPopup>
                       </Select>
                     </div>

@@ -154,6 +154,13 @@ describe('SettingsView', () => {
     expect(screen.getByRole('radio', { name: 'Dark' })).toBeTruthy()
   })
 
+  it('shows the timezone label before its select menu opens', async () => {
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    fireEvent.click(screen.getByRole('tab', { name: 'Display' }))
+    expect(screen.getByRole('combobox', { name: /timezone/i }).textContent).toBe('UTC')
+  })
+
   it('rejects imports with malformed nested settings', async () => {
     wrap(<SettingsView onClose={() => {}} />)
     await waitForLoad()

@@ -11,6 +11,8 @@ import { Button } from '@/components/ui/button'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from '@/components/ui/select'
 
+const severityOptions = ['all', 'critical', 'high', 'medium', 'low'].map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) }))
+
 interface AnomaliesViewProps {
   fileId: number
   onOpenTxn: (id: number) => void
@@ -96,16 +98,12 @@ export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent, onViewEv
       <h1 className="sr-only">Anomalies</h1>
       <div className="flex items-center gap-3 px-4 py-2 border-b border-border shrink-0 p-3">
         <span>Severity</span>
-        <Select value={sev || 'all'} onValueChange={(value) => setSev(!value || value === 'all' ? '' : value as Severity)}>
+        <Select items={severityOptions} value={sev || 'all'} onValueChange={(value) => setSev(!value || value === 'all' ? '' : value as Severity)}>
           <SelectTrigger aria-label="Severity" className="w-40">
             <SelectValue />
           </SelectTrigger>
           <SelectPopup>
-            <SelectItem value="all">All</SelectItem>
-            <SelectItem value="critical">Critical</SelectItem>
-            <SelectItem value="high">High</SelectItem>
-            <SelectItem value="medium">Medium</SelectItem>
-            <SelectItem value="low">Low</SelectItem>
+            {severityOptions.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
           </SelectPopup>
         </Select>
         <Button variant="outline" onClick={rerunDetection} disabled={detecting}>

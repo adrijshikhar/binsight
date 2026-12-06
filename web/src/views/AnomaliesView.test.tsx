@@ -50,6 +50,10 @@ beforeEach(() => {
 })
 
 describe('AnomaliesView', () => {
+  it('shows the selected severity label before opening the menu', () => {
+    wrap(<AnomaliesView {...makeProps()} />)
+    expect(screen.getByRole('combobox', { name: 'Severity' }).textContent).toBe('All')
+  })
   it('uses the shared unfiltered resource and retries through its owner', async () => {
     const request = vi.spyOn(apiModule.api, 'anomalies')
     const retry = vi.fn()
