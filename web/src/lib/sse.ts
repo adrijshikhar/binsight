@@ -45,7 +45,9 @@ export const IndexEventBusContext = createContext<ReturnType<typeof createIndexE
 
 export function useIndexEvents(fileId: number, callback: Listener) {
   const bus = useContext(IndexEventBusContext)
-  const latest = useRef(callback)
-  latest.current = callback
-  useEffect(() => bus?.subscribe(fileId, (event) => latest.current(event)), [bus, fileId])
+  const latest = useRef({ fileId, callback })
+  latest.current = { fileId, callback }
+  useEffect(() => bus?.subscribe(fileId, (event) => {
+    if (latest.current.fileId === event.file_id) latest.current.callback(event)
+  }), [bus, fileId])
 }

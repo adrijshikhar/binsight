@@ -202,6 +202,7 @@ export default function App() {
   const filesRequest = useRef(0)
   const anomaliesRequest = useRef(0)
   const streamRequest = useRef(0)
+  const [bootstrapReady, setBootstrapReady] = useState(false)
 
   const refreshAnomalies = useCallback((id: number) => {
     const request = ++anomaliesRequest.current
@@ -215,8 +216,8 @@ export default function App() {
   useEffect(() => {
     ++anomaliesRequest.current
     setAnomalies([])
-    if (fileId) refreshAnomalies(fileId)
-  }, [fileId, refreshAnomalies])
+    if (fileId && bootstrapReady) refreshAnomalies(fileId)
+  }, [fileId, bootstrapReady, refreshAnomalies])
 
   const refreshFiles = useCallback(() => {
     const request = ++filesRequest.current
@@ -245,7 +246,6 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    refreshFiles()
     const es = new EventSource(apiUrl('/api/stream'))
     let sseTimer: ReturnType<typeof setTimeout> | undefined
     const refreshStream = () => {
@@ -254,18 +254,32 @@ export default function App() {
         if (request === streamRequest.current) setStreamStatus((previous) => JSON.stringify(previous) === JSON.stringify(status) ? previous : status)
       }).catch(() => {})
     }
+    let started = false
     const reconcile = () => {
       refreshFiles()
       refreshStream()
       if (fileIdRef.current) refreshAnomalies(fileIdRef.current)
       indexBus.reconcile()
     }
-    refreshStream()
+    const start = () => {
+      if (started) return
+      started = true
+      setBootstrapReady(true)
+      refreshFiles()
+      refreshStream()
+    }
+    const fallback = setTimeout(start, 1000)
     es.onopen = () => {
       setTransportStatus('connected')
-      reconcile()
+      clearTimeout(fallback)
+      if (started) reconcile()
+      else start()
     }
-    es.onerror = () => setTransportStatus('disconnected')
+    es.onerror = () => {
+      setTransportStatus('disconnected')
+      clearTimeout(fallback)
+      start()
+    }
     es.onmessage = (e) => {
       try {
         const rec = JSON.parse(e.data) as Record<string, unknown>
@@ -287,7 +301,10 @@ export default function App() {
       }
     }
     const filesPoll = setInterval(refreshFiles, 5000)
-    const reconcilePoll = setInterval(reconcile, 30000)
+    const reconcilePoll = setInterval(() => {
+      if (fileIdRef.current) refreshAnomalies(fileIdRef.current)
+      indexBus.reconcile()
+    }, 30000)
     const streamPoll = setInterval(refreshStream, 10000)
     return () => {
       ++filesRequest.current
@@ -297,6 +314,7 @@ export default function App() {
       clearInterval(filesPoll)
       clearInterval(reconcilePoll)
       clearInterval(streamPoll)
+      clearTimeout(fallback)
       clearTimeout(sseTimer)
     }
   }, [refreshFiles, refreshAnomalies, indexBus])

@@ -31,8 +31,12 @@ Object.defineProperty(window, 'matchMedia', {
 // Stub EventSource - not available in jsdom
 const eventSourceUrls: string[] = []
 const eventSources: MockEventSource[] = []
+let autoOpen = true
 class MockEventSource {
-  constructor(url: string) { eventSourceUrls.push(url); eventSources.push(this) }
+  constructor(url: string) {
+    eventSourceUrls.push(url); eventSources.push(this)
+    if (autoOpen) queueMicrotask(() => this.onopen?.(new Event('open')))
+  }
   onmessage: ((e: MessageEvent) => void) | null = null
   onopen: ((e: Event) => void) | null = null
   onerror: ((e: Event) => void) | null = null
@@ -162,6 +166,70 @@ describe('App - AppShell + tab routing', () => {
     await renderApp()
     expect(eventSourceUrls[eventSourceUrls.length - 1]).toBe('https://example.test/api/stream')
     vi.unstubAllEnvs()
+  })
+
+  it('takes one initial snapshot after SSE opens and reconciles again on reconnect', async () => {
+    vi.mocked(api.files).mockClear()
+    vi.mocked(api.streamStatus).mockClear()
+    autoOpen = false
+    await renderApp()
+    autoOpen = true
+    const source = eventSources[eventSources.length - 1]!
+    expect(api.files).not.toHaveBeenCalled()
+    expect(api.streamStatus).not.toHaveBeenCalled()
+    await act(async () => source.onopen?.(new Event('open')))
+    expect(api.files).toHaveBeenCalledTimes(1)
+    expect(api.streamStatus).toHaveBeenCalledTimes(1)
+    await act(async () => source.onerror?.(new Event('error')))
+    await act(async () => source.onopen?.(new Event('open')))
+    expect(api.files).toHaveBeenCalledTimes(2)
+    expect(api.streamStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('falls back when SSE stalls and reconciles after a late open', async () => {
+    vi.mocked(api.files).mockClear()
+    vi.mocked(api.streamStatus).mockClear()
+    autoOpen = false
+    vi.useFakeTimers()
+    try {
+      await act(async () => { render(<ColorSchemeProvider><App /></ColorSchemeProvider>) })
+      autoOpen = true
+      const source = eventSources[eventSources.length - 1]!
+      expect(api.files).not.toHaveBeenCalled()
+      await act(async () => vi.advanceTimersByTime(1000))
+      expect(api.files).toHaveBeenCalledTimes(1)
+      expect(api.streamStatus).toHaveBeenCalledTimes(1)
+      await act(async () => source.onopen?.(new Event('open')))
+      expect(api.files).toHaveBeenCalledTimes(2)
+      expect(api.streamStatus).toHaveBeenCalledTimes(2)
+    } finally {
+      autoOpen = true
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts the fallback immediately when SSE fails', async () => {
+    vi.mocked(api.files).mockClear()
+    vi.mocked(api.streamStatus).mockClear()
+    autoOpen = false
+    await renderApp()
+    autoOpen = true
+    const source = eventSources[eventSources.length - 1]!
+    await act(async () => source.onerror?.(new Event('error')))
+    expect(api.files).toHaveBeenCalledTimes(1)
+    expect(api.streamStatus).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads direct-file anomalies once after the initial subscription', async () => {
+    window.history.replaceState(null, '', '/?file=1')
+    vi.mocked(api.anomalies).mockClear()
+    autoOpen = false
+    await renderApp()
+    autoOpen = true
+    expect(api.anomalies).not.toHaveBeenCalled()
+    await act(async () => eventSources[eventSources.length - 1]!.onopen?.(new Event('open')))
+    expect(api.anomalies).toHaveBeenCalledTimes(1)
+    expect(api.anomalies).toHaveBeenCalledWith(1)
   })
 
   it('preserves unrelated URL state and restores navigation with Back and Forward', async () => {
