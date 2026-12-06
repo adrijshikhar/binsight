@@ -93,7 +93,7 @@ export default function EventsTable<G, E>({
       {loading && <span role="status" className="sr-only">Loading events…</span>}
       <Table
         aria-rowcount={-1}
-        className="events-table min-w-[1040px] table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap"
+        className="events-table table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap"
         data-density="compact"
         render={<div className="contents" />}
       >
@@ -102,10 +102,10 @@ export default function EventsTable<G, E>({
         <TableBody>
           {loading ? (
             Array.from({ length: SKELETON_COUNT }).map((_, i) => (
-              <TableRow key={i} aria-hidden="true">
-                <TableCell colSpan={colCount}>
-                  <span>Loading events…</span>
-                </TableCell>
+              <TableRow key={i} aria-hidden="true" className="events-skeleton-row">
+                {Array.from({ length: colCount }, (_, column) => (
+                  <TableCell key={column}>{column > 0 && <span className="events-skeleton" />}</TableCell>
+                ))}
               </TableRow>
             ))
           ) : visualRows.length === 0 ? (

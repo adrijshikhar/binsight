@@ -1,6 +1,7 @@
 import { IconFile, IconFileAlert, IconLayoutSidebar, IconLayoutSidebarRight } from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import type { BinlogFile, StreamStatus } from '../lib/types'
 import { fmtBytes } from '../lib/format'
@@ -46,6 +47,7 @@ function StreamChip({ status, collapsed }: { status: StreamStatus; collapsed: bo
 
 export interface SidebarProps {
   files: BinlogFile[]
+  loading?: boolean
   activeId: number
   collapsed: boolean
   constrained?: boolean
@@ -63,6 +65,7 @@ export interface SidebarProps {
 
 export default function Sidebar({
   files,
+  loading = false,
   activeId,
   collapsed,
   constrained = false,
@@ -76,13 +79,13 @@ export default function Sidebar({
   const transport = transportStatus && (
     <Tooltip>
       <TooltipTrigger render={
-        <span className={collapsed ? 'inline-flex mb-1.5' : 'inline-flex mx-3.5 mb-1.5'}>
-          <Badge variant={transportStatus === 'disconnected' ? 'warning' : 'secondary'} role="status" aria-label={`Browser connection: ${transportStatus}`}>
-            {collapsed ? (transportStatus === 'disconnected' ? '!' : '•') : `Browser: ${transportStatus}`}
+        <span className={collapsed ? 'sidebar-stream inline-flex mb-1.5' : 'sidebar-stream inline-flex mx-3.5 mb-1.5'} tabIndex={0}>
+          <Badge variant={transportStatus === 'disconnected' ? 'warning' : 'secondary'} role="status" aria-label={`Index updates: ${transportStatus}`}>
+            {collapsed ? ({ connecting: 'Wait', connected: 'On', disconnected: 'Off' }[transportStatus]) : `Updates: ${transportStatus}`}
           </Badge>
         </span>
       } />
-      <TooltipPopup side="right">Browser connection: {transportStatus}</TooltipPopup>
+      <TooltipPopup side="right">Index updates: {transportStatus}</TooltipPopup>
     </Tooltip>
   )
   // -------------------------------------------------------------------------
@@ -113,6 +116,7 @@ export default function Sidebar({
         {streamStatus && <StreamChip status={streamStatus} collapsed={collapsed} />}
 
         <div role="region" aria-label="Files" tabIndex={0} className="flex min-h-0 flex-col items-center flex-1 w-full gap-0.5 overflow-y-auto">
+          {loading && <div role="status" className="sidebar-loading"><span className="sr-only">Loading files…</span><Skeleton aria-hidden="true" className="m-2 size-8" /></div>}
           {files.map((f) => {
             const fileName = f.path.split('/').pop() ?? f.path
             const fileLabel = `${fileName} - ${f.state}${f.error ? `: ${f.error}` : ''}${f.anomaly_count ? ` · ${f.anomaly_count} ${f.anomaly_count === 1 ? 'anomaly' : 'anomalies'}` : ''}${f.remote ? ' · remote' : ''}`
@@ -173,6 +177,7 @@ export default function Sidebar({
 
       {/* File list */}
       <div role="region" aria-label="Files" tabIndex={0} className="flex min-h-0 flex-col flex-1 overflow-y-auto">
+        {loading && <div role="status" className="sidebar-loading px-3.5 py-2"><span className="sr-only">Loading files…</span><div aria-hidden="true" className="flex flex-col gap-3"><Skeleton className="h-4 w-3/4" /><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-3/4" /></div></div>}
         {files.map((f) => {
           const fileName = f.path.split('/').pop() ?? f.path
           const tipText = f.error ? `${f.path} - error: ${f.error}` : f.path

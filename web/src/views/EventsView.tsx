@@ -123,6 +123,7 @@ export default function EventsView(props: EventsViewProps) {
   // Reset collapsed groups on file switch
   useEffect(() => {
     setExpanded(true)
+    setLoading(true)
     setEvents([])
     setNextCursor(0)
     setTotal(0)
@@ -387,13 +388,14 @@ export default function EventsView(props: EventsViewProps) {
         data-index={index}
         ref={measureRef}
         aria-rowindex={index + 2}
+        className="events-group-row"
       >
         <TableCell colSpan={COL_COUNT}>
-          <button type="button" className="inline-flex items-center gap-2" aria-expanded={!isCollapsed}
+          <button type="button" className="events-group-disclosure inline-flex items-center gap-2" aria-expanded={!isCollapsed}
             onClick={groupRow.getToggleExpandedHandler()}>
             <IconChevronRight size={12} aria-hidden="true" className={!isCollapsed ? 'shrink-0 rotate-90' : 'shrink-0'} />
             <span>
-              <span className="gtid">{label}</span> · {g.events.length} event{g.events.length === 1 ? '' : 's'} · {rows} row{rows === 1 ? '' : 's'}
+              <span className="gtid">{label}</span> <span className="events-group-counts">· {g.events.length} event{g.events.length === 1 ? '' : 's'} · {rows} row{rows === 1 ? '' : 's'}</span>
             </span>
           </button>
         </TableCell>
@@ -423,7 +425,7 @@ export default function EventsView(props: EventsViewProps) {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <span className="text-warning-foreground pos-wrap-marker" aria-label={wrapTitle}>
+                  <span className="text-warning-foreground pos-wrap-marker" aria-label={wrapTitle} tabIndex={0}>
                     <WrapArrow size={12} />
                   </span>
                 }
@@ -449,7 +451,11 @@ export default function EventsView(props: EventsViewProps) {
             )
           )}
         </TableCell>
-        <TableCell className="text-right tabular-nums">{e.pos}</TableCell>
+        {String(e.pos).length > 10 ? (
+          <TruncCell className="text-right tabular-nums" label={String(e.pos)} />
+        ) : (
+          <TableCell className="text-right tabular-nums">{e.pos}</TableCell>
+        )}
         <TruncCell className="data-text" label={fmtTimestamp(e.ts, timezone)} />
         <TableCell>
           <KindBadge typeName={e.type_name} size="sm" />
@@ -458,19 +464,8 @@ export default function EventsView(props: EventsViewProps) {
         <TruncCell label={e.summary} className="truncate" fileId={e.type_name === 'QUERY' ? props.fileId : undefined} pos={e.pos} />
         <TableCell className="text-right tabular-nums">{e.rows_count > 0 ? e.rows_count : ''}</TableCell>
         <TableCell className="text-right tabular-nums">{fmtBytes(e.size)}</TableCell>
-        {wrapped ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <TableCell className="text-right tabular-nums" aria-label={wrapTitle}>
-                  {e.end_pos} <WrapArrow size={12} />
-                </TableCell>
-              }
-            />
-            <TooltipPopup side="top" align="center">
-              {wrapTitle}
-            </TooltipPopup>
-          </Tooltip>
+        {String(e.end_pos).length > 10 ? (
+          <TruncCell className="text-right tabular-nums" label={String(e.end_pos)} />
         ) : (
           <TableCell className="text-right tabular-nums">{e.end_pos}</TableCell>
         )}
@@ -482,15 +477,15 @@ export default function EventsView(props: EventsViewProps) {
 
   const colgroup = (
     <colgroup>
-      <col className="w-7" />
-      <col className="w-28" />
-      <col className="w-44" />
-      <col className="w-32" />
-      <col className="w-26" />
-      <col />
-      <col className="w-24" />
-      <col className="w-24" />
-      <col className="w-30" />
+      <col className="events-col-status" />
+      <col className="events-col-position" />
+      <col className="events-col-time" />
+      <col className="events-col-type" />
+      <col className="events-col-table" />
+      <col className="events-col-summary" />
+      <col className="events-col-rows" />
+      <col className="events-col-size" />
+      <col className="events-col-end-position" />
     </colgroup>
   )
 
@@ -546,6 +541,8 @@ export default function EventsView(props: EventsViewProps) {
     </Empty>
   )
 
+  const showTotal = !loading && (!err || events.length > 0)
+
   return (
     <>
       <h1 className="sr-only">Events</h1>
@@ -587,10 +584,10 @@ export default function EventsView(props: EventsViewProps) {
         scrollRef={scrollRef}
         getItemKey={(i, r) => (r.kind === 'group' ? r.g.rowId : `e${r.e.pos}`)}
       />
-      <div className="flex shrink-0 flex-wrap items-center gap-4 border-t p-3">
+      <div className="events-footer flex shrink-0 flex-wrap items-center gap-4 border-t p-3">
         <span>
-          {live ? `${events.length} event${events.length === 1 ? '' : 's'} (live)` : `${total} event${total === 1 ? '' : 's'}`}
-          {props.txnIds.length ? ` · ${props.txnIds.length} txn filter${props.txnIds.length === 1 ? '' : 's'}` : ''}
+          {showTotal && (live ? `${events.length} event${events.length === 1 ? '' : 's'} (live)` : `${total} event${total === 1 ? '' : 's'}`)}
+          {props.txnIds.length ? `${showTotal ? ' · ' : ''}${props.txnIds.length} txn filter${props.txnIds.length === 1 ? '' : 's'}` : ''}
         </span>
         {!loading && !live && nextCursor > 0 && !err && (
           <Button variant="ghost" disabled={appendLoading} onClick={() => load(nextCursor, true)}

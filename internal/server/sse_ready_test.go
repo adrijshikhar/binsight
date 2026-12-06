@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"net/http"
 	"strings"
@@ -29,5 +30,17 @@ func TestSSEHeadersFlushBeforeFirstEvent(t *testing.T) {
 	srv.sseMu.Unlock()
 	if subscribers != 1 {
 		t.Fatalf("subscribers = %d, want 1 before readiness", subscribers)
+	}
+	reader := bufio.NewReader(resp.Body)
+	for _, want := range []string{":\n", "\n"} {
+		line, err := reader.ReadString('\n')
+		if err != nil || line != want {
+			t.Fatalf("readiness line = %q, error = %v; want %q", line, err, want)
+		}
+	}
+	srv.broadcast(`{"type":"index_done","file_id":42}`)
+	line, err := reader.ReadString('\n')
+	if err != nil || line != "data: {\"type\":\"index_done\",\"file_id\":42}\n" {
+		t.Fatalf("event line = %q, error = %v", line, err)
 	}
 }

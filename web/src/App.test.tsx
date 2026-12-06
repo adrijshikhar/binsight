@@ -176,6 +176,13 @@ describe('App - AppShell + tab routing', () => {
     await waitFor(() => expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(file.path))
   })
 
+  it.each(['/sample.binlog', 'sample.binlog'])('keeps the header path intact for %s', async (path) => {
+    vi.mocked(api.files).mockResolvedValueOnce([{ id: 1, path, state: 'ready', size: 10 } as Awaited<ReturnType<typeof api.files>>[number]])
+    await renderApp()
+    const breadcrumb = (await within(screen.getByRole('banner')).findByText('sample.binlog')).closest('.file-breadcrumb')
+    expect(breadcrumb?.textContent).toBe(path)
+  })
+
   it('loads adapter metadata only when Settings opens', async () => {
     vi.mocked(api.adapters).mockClear()
     await renderApp()
@@ -441,6 +448,8 @@ describe('App - AppShell + tab routing', () => {
     vi.mocked(api.files).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail })).mockResolvedValueOnce([])
     await renderApp()
     expect(screen.queryByText('No binlog files found.')).toBeNull()
+    expect(within(screen.getByRole('region', { name: 'Files' })).getByRole('status').textContent).toContain('Loading files')
+    expect(screen.getByRole('tablist', { name: 'Views' }).querySelector('[data-slot=tab-indicator]')?.className).toContain('bg-primary')
     await act(async () => reject(new Error('offline')))
     expect(await screen.findByText('File list unavailable: offline')).toBeTruthy()
     expect(screen.queryByText('No binlog files found.')).toBeNull()
@@ -448,18 +457,46 @@ describe('App - AppShell + tab routing', () => {
     expect(await screen.findByText('No binlog files found.')).toBeTruthy()
   })
 
+  it('retains event rows while files and anomaly markers load', async () => {
+    let resolveFiles!: (files: Awaited<ReturnType<typeof api.files>>) => void
+    let resolveAnomalies!: (items: Awaited<ReturnType<typeof api.anomalies>>) => void
+    vi.mocked(api.files).mockImplementationOnce(() => new Promise((resolve) => { resolveFiles = resolve }))
+    vi.mocked(api.anomalies).mockImplementationOnce(() => new Promise((resolve) => { resolveAnomalies = resolve }))
+    vi.mocked(api.events).mockResolvedValue({ events: [{ pos: 4, txn_id: 0, rows_count: 0, type_name: 'QUERY' }] as Awaited<ReturnType<typeof api.events>>['events'], next_cursor: 0, total: 1 })
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(400)
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800)
+    window.history.replaceState(null, '', '/?file=1&tab=events')
+    try {
+      await renderApp()
+      expect(within(screen.getByRole('region', { name: 'Files' })).getByRole('status').textContent).toContain('Loading files')
+      expect(screen.getByText('Loading anomalies…').closest('[role="tabpanel"]')?.id).toBe('tabpanel-events')
+      const row = await screen.findByText('QUERY')
+      await act(async () => resolveFiles([{ id: 1, path: '/sample.binlog', state: 'ready', size: 10 } as Awaited<ReturnType<typeof api.files>>[number]]))
+      expect(screen.getByText('QUERY')).toBe(row)
+      await act(async () => resolveAnomalies([]))
+      expect(screen.getByText('QUERY')).toBe(row)
+    } finally {
+      height.mockRestore()
+      width.mockRestore()
+      vi.mocked(api.events).mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
+    }
+  })
+
   it('reports anomaly loading and errors in Events and retries', async () => {
     const file = { id: 1, path: '/sample.binlog', state: 'ready', size: 10 } as Awaited<ReturnType<typeof api.files>>[number]
     let reject!: (error: Error) => void
     vi.mocked(api.files).mockResolvedValueOnce([file])
     vi.mocked(api.anomalies).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail })).mockResolvedValueOnce([])
+    vi.mocked(api.events).mockResolvedValue({ events: [{ pos: 4, txn_id: 0, rows_count: 0, type_name: 'QUERY' }] as Awaited<ReturnType<typeof api.events>>['events'], next_cursor: 0, total: 1 })
     window.history.replaceState(null, '', '/?file=1&tab=events')
     await renderApp()
-    expect(await screen.findByText('Loading anomalies…')).toBeTruthy()
+    expect((await screen.findByText('Loading anomalies…')).className).toContain('sr-only')
+    expect(await screen.findByText('1 event')).toBeTruthy()
     await act(async () => reject(new Error('offline')))
     expect(await screen.findByText('Anomalies unavailable: offline')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Retry anomalies' }))
     await waitFor(() => expect(screen.queryByText('Anomalies unavailable: offline')).toBeNull())
+    vi.mocked(api.events).mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
   })
 
   it('moves keyboard focus to Events after a cross-view action without stealing pointer focus', async () => {
