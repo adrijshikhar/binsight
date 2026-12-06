@@ -127,7 +127,7 @@ describe('App - AppShell + tab routing', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Save settings' }))
     fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(await screen.findByText('Loading…')).toBeTruthy()
+    expect(await screen.findByText('Loading settings…')).toBeTruthy()
     expect(api.saveSettings).toHaveBeenCalledTimes(1)
     await act(async () => finish(await api.settings()))
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()

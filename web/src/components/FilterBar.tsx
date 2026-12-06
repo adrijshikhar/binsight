@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react'
 import type React from 'react'
 import KindBadge from './KindBadge'
 import FilterMultiSelect from './FilterMultiSelect'
-import { XIcon } from 'lucide-react'
+import { IconX } from '@tabler/icons-react'
 import { Input } from '@/components/ui/input'
 
 import { Button } from '@/components/ui/button'
@@ -214,7 +214,7 @@ export default function FilterBar(props: FilterBarProps) {
 
         {/* Active filter pills */}
         {(filters.types.length > 0 || filters.dbs.length > 0 || filters.tables.length > 0 || txnIds.length > 0) && (
-          <span>active:</span>
+          <span>Active:</span>
         )}
         {filters.types.map((t) => (
           <Button
@@ -228,7 +228,7 @@ export default function FilterBar(props: FilterBarProps) {
             }}
           >
             <KindBadge typeName={t} size="sm" />
-            <XIcon />
+            <IconX aria-hidden="true" />
           </Button>
         ))}
         {filters.dbs.map((db) => (
@@ -242,8 +242,8 @@ export default function FilterBar(props: FilterBarProps) {
               props.onChange({ ...filters, dbs: filters.dbs.filter((x) => x !== db) })
             }}
           >
-            db: {db}
-            <XIcon />
+            Db: <span translate="no">{db}</span>
+            <IconX aria-hidden="true" />
           </Button>
         ))}
         {filters.tables.map((tbl) => (
@@ -257,8 +257,8 @@ export default function FilterBar(props: FilterBarProps) {
               props.onChange({ ...filters, tables: filters.tables.filter((x) => x !== tbl) })
             }}
           >
-            table: {tbl}
-            <XIcon />
+            Table: <span translate="no">{tbl}</span>
+            <IconX aria-hidden="true" />
           </Button>
         ))}
 
@@ -274,8 +274,8 @@ export default function FilterBar(props: FilterBarProps) {
               props.onRemoveTxn(id)
             }}
           >
-            txn #{id}
-            <XIcon />
+            Txn #{id}
+            <IconX aria-hidden="true" />
           </Button>
         ))}
 

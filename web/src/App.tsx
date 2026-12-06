@@ -634,7 +634,7 @@ export default function App() {
               ))}
               {/* Tab content - animated on tab switch */}
               <div ref={activePanelRef} className="flex min-h-0 flex-1 flex-col overflow-auto">
-                <Suspense fallback={<div role="status" className="p-6">Loading...</div>}>
+                <Suspense fallback={<div role="status" className="p-6">Loading…</div>}>
                 {tab === 'overview' && (
                   <div
                     id="tabpanel-overview"
@@ -752,7 +752,7 @@ export default function App() {
 
           {selected && tab === 'events' && (
             <div className="h-full shrink-0 overflow-hidden border-l" style={{ width: panes.drawer }}>
-              <Suspense fallback={<div role="status" className="p-6">Loading...</div>}><Drawer
+              <Suspense fallback={<div role="status" className="p-6">Loading…</div>}><Drawer
                 fileId={fileId}
                 event={selected}
                 width={panes.drawer}
@@ -771,7 +771,7 @@ export default function App() {
             <DialogTitle className="sr-only">Architecture</DialogTitle>
           </DialogHeader>
           <DialogPanel className="min-h-0 overflow-auto">
-            {architectureOpen && <Suspense fallback={<div role="status">Loading...</div>}><ArchitectureView /></Suspense>}
+            {architectureOpen && <Suspense fallback={<div role="status">Loading…</div>}><ArchitectureView /></Suspense>}
           </DialogPanel>
         </DialogPopup>
       </Dialog>

@@ -240,6 +240,10 @@
   background: var(--background);
 }
 
+.overview-file-specs [data-slot='table-row']:not([data-clickable]):hover {
+  background: transparent;
+}
+
 .overview-view > .section-heading {
   margin-bottom: -1rem;
 }
@@ -1022,6 +1026,25 @@ td.tabular-nums {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.anomalies-table {
+  table-layout: fixed;
+  min-width: 800px;
+}
+
+.anomalies-table col:nth-child(1) { width: 100px; }
+.anomalies-table col:nth-child(2) { width: 145px; }
+.anomalies-table col:nth-child(3) { width: 130px; }
+.anomalies-table col:nth-child(4) { width: 140px; }
+.anomalies-table col:nth-child(6) { width: 100px; }
+
+.anomalies-table td:nth-child(2),
+.anomalies-table td:nth-child(3),
+.anomalies-table td:nth-child(5) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 20px;
+}
+
 .anomalies-table tr[data-severity] > td:first-child {
   border-left: 3px solid var(--muted-foreground);
 }

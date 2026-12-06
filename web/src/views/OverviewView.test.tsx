@@ -78,6 +78,50 @@ beforeEach(() => {
 })
 
 describe('OverviewView', () => {
+  it('does not claim no anomalies or row mutations while data is pending or failed', async () => {
+    vi.spyOn(apiModule.api, 'typeCounts').mockImplementation(() => new Promise(() => {}))
+    const { rerender } = wrap(<OverviewView {...makeProps({ anomaliesLoading: true })} />)
+    expect(screen.queryByText(/No anomalies detected/)).toBeNull()
+    expect(screen.queryByText(/No row mutation events/)).toBeNull()
+    expect(screen.getByText('Loading event counts…')).toBeTruthy()
+    rerender(<OverviewView {...makeProps({ anomaliesError: 'offline', onRetryAnomalies: vi.fn() })} />)
+    expect(screen.getByRole('button', { name: 'Retry anomalies' })).toBeTruthy()
+    expect(screen.queryByText(/No anomalies detected/)).toBeNull()
+  })
+
+  it('reports count and metric failures separately without claiming empty data', async () => {
+    vi.spyOn(apiModule.api, 'typeCounts').mockRejectedValue(new Error('counts offline'))
+    vi.spyOn(apiModule.api, 'metrics').mockRejectedValue(new Error('metrics offline'))
+    wrap(<OverviewView {...makeProps()} />)
+    expect(await screen.findByRole('button', { name: 'Retry event counts' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Retry metrics' })).toBeTruthy()
+    expect(screen.queryByText(/No row mutation events/)).toBeNull()
+  })
+
+  it('renders successful metrics even if event counts fail', async () => {
+    vi.spyOn(apiModule.api, 'typeCounts').mockRejectedValue(new Error('counts offline'))
+    wrap(<OverviewView {...makeProps()} />)
+    expect(await screen.findByText('Time span')).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Retry event counts' })).toBeTruthy()
+    expect(screen.queryByText(/No row mutation events/)).toBeNull()
+  })
+
+  it('returns focus to row mutations after a successful count retry', async () => {
+    vi.spyOn(apiModule.api, 'typeCounts').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(MOCK_COUNTS)
+    wrap(<OverviewView {...makeProps()} />)
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Retry event counts' }))
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Row mutations'))
+  })
+
+  it('ignores a previous file count failure after switching files', async () => {
+    let fail!: (error: Error) => void
+    vi.spyOn(apiModule.api, 'typeCounts').mockImplementationOnce(() => new Promise((_, reject) => { fail = reject })).mockResolvedValue(MOCK_COUNTS)
+    const { rerender } = wrap(<OverviewView {...makeProps()} />)
+    rerender(<OverviewView {...makeProps({ file: { ...MOCK_FILE, id: 2 } })} />)
+    await screen.findByText('Row mutations')
+    fail(new Error('old file failed'))
+    await waitFor(() => expect(screen.queryByText(/old file failed/)).toBeNull())
+  })
   it('refreshes on selected index completion without clearing existing metrics', async () => {
     const bus = createIndexEventBus()
     let resolveRefresh!: (value: FileMetrics) => void
@@ -217,19 +261,19 @@ describe('OverviewView', () => {
   it('shows metrics cards after load', async () => {
     wrap(<OverviewView {...makeProps()} />)
     await waitFor(() => {
-      expect(screen.getByText('time span')).toBeTruthy()
-      expect(screen.getByText('decode')).toBeTruthy()
+      expect(screen.getByText('Time span')).toBeTruthy()
+      expect(screen.getByText('Decode')).toBeTruthy()
     })
   })
 
   it('retains same-file metrics during refresh but never displays them for a different file', async () => {
     const { rerender } = wrap(<OverviewView {...makeProps()} />)
-    await screen.findByText('time span')
+    await screen.findByText('Time span')
     vi.spyOn(apiModule.api, 'metrics').mockImplementation(() => new Promise(() => {}))
     rerender(<OverviewView {...makeProps({ file: { ...MOCK_FILE, state: 'indexing' } })} />)
-    expect(screen.getByText('time span')).toBeTruthy()
+    expect(screen.getByText('Time span')).toBeTruthy()
     rerender(<OverviewView {...makeProps({ file: { ...MOCK_FILE, id: 2, path: '/other.bin' } })} />)
-    expect(screen.queryByText('time span')).toBeNull()
+    expect(screen.queryByText('Time span')).toBeNull()
     expect(screen.getByLabelText('Loading metrics')).toBeTruthy()
   })
 

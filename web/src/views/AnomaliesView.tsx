@@ -138,7 +138,7 @@ export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent, onViewEv
               <TableRow>
                 <TableHead>Severity</TableHead>
                 <TableHead>Detector</TableHead>
-                <TableHead>Db.table</TableHead>
+                <TableHead>db.table</TableHead>
                 <TableHead className="text-right">Metric / threshold</TableHead>
                 <TableHead>Message</TableHead>
                 <TableHead>Link</TableHead>

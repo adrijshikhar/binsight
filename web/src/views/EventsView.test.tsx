@@ -180,6 +180,40 @@ describe('EventsView live mode', () => {
     expect(signal.aborted).toBe(true)
   })
 
+  it('retries an append at its failed cursor without losing the loaded count', async () => {
+    eventsMock.mockResolvedValueOnce({ events: [{ pos: 4, txn_id: 0, rows_count: 0, type_name: 'QUERY' }], next_cursor: 42, total: 2 })
+      .mockRejectedValueOnce(new Error('page unavailable'))
+      .mockResolvedValueOnce({ events: [{ pos: 8, txn_id: 0, rows_count: 0, type_name: 'QUERY' }], next_cursor: 99, total: 2 })
+    renderView(null)
+    fireEvent.click(await screen.findByRole('button', { name: /load more/i }))
+    expect((await screen.findByRole('alert')).textContent).toContain('page unavailable')
+    expect(screen.getByText('2 events')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    await waitFor(() => expect(eventsMock.mock.calls.filter((call) => call[0].cursor === 42)).toHaveLength(2))
+    expect(await screen.findByRole('button', { name: /Load more \(2 \/ 2\)/i })).toBeTruthy()
+  })
+
+  it('retries a failed initial read without showing an empty state', async () => {
+    eventsMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ events: [], next_cursor: 0, total: 0 })
+    renderView(null)
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not load events: offline')
+    expect(screen.queryByText(/No events match/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(eventsMock).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('offers a relevant empty action and restores search focus when clearing filters', async () => {
+    const props = baseProps()
+    const view = render(<EventsView {...props} live={false} onToggleLive={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: /clear filters/i }))
+    expect(props.onFiltersChange).toHaveBeenCalledWith(emptyFilters)
+    expect(document.activeElement).toBe(screen.getByLabelText('Search event summary'))
+    view.rerender(<EventsView {...props} filters={emptyFilters} live={false} onToggleLive={() => {}} />)
+    expect(await screen.findByText('No events in this file.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /clear filters/i })).toBeNull()
+  })
+
   it('requests a cursor only once while its page is pending', async () => {
     eventsMock.mockResolvedValueOnce({ events: [], next_cursor: 42, total: 2 })
     eventsMock.mockImplementationOnce(() => new Promise(() => {}))
@@ -352,6 +386,15 @@ describe('EventsView live mode', () => {
   })
 })
 
+
+describe('Events count labels', () => {
+  it('uses singular event for a single result', async () => {
+    eventsMock.mockReset().mockResolvedValue({ events: [], next_cursor: 0, total: 1 })
+    renderView(null)
+    expect(await screen.findByText('1 event')).toBeTruthy()
+    eventsMock.mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
+  })
+})
 
 describe('EventsView shortcut boundaries', () => {
   it('ignores shortcuts with modifiers and while a modal or popup is open', async () => {

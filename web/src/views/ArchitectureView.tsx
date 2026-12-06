@@ -29,7 +29,7 @@ function Arrow({ note }: { note: string }) {
   return (
     <div className="architecture-arrow">
       <IconArrowDown size={18} stroke={1.75} aria-hidden="true" />
-      <code>{note}</code>
+      <code translate="no">{note}</code>
     </div>
   )
 }
@@ -78,7 +78,7 @@ function CapGlossary() {
       <div className="architecture-box-title">What each capability means</div>
       {CAP_GLOSSARY.map(({ cap, what, unlocks }) => (
         <div key={cap} className="architecture-glossary-row">
-          <Badge variant="outline" size="sm" className="architecture-glossary-badge">
+          <Badge variant="outline" size="sm" className="architecture-glossary-badge" translate="no">
             {cap}
           </Badge>
           <div>
@@ -94,7 +94,7 @@ function CapBadges({ caps }: { caps: string[] }) {
   return (
     <div className="architecture-badges">
       {caps.map((cap) => (
-        <Badge key={cap} variant="secondary" size="sm">
+        <Badge key={cap} variant="secondary" size="sm" translate="no">
           {cap}
         </Badge>
       ))}
@@ -109,7 +109,7 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
       <div className="architecture-header">
         <div>
           <div className="architecture-title">
-            <code>binsight</code>
+            <code translate="no">binsight</code>
             <h3>- Pluggable Decoder Architecture</h3>
           </div>
           <p className="architecture-subtitle">Go core · no privileged library · adapters behind one interface · roles assigned by config</p>
@@ -133,7 +133,7 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
           <Box>
             <div className="mb-1">Directory watch</div>
             <div className="architecture-box-copy">
-              Scan dir / <code>binlog.index</code> · magic-byte check · fsnotify tail of growing file (live mode A)
+              Scan dir / <code translate="no">binlog.index</code> · magic-byte check · fsnotify tail of growing file (live mode A)
             </div>
           </Box>
           <Box>
@@ -158,14 +158,14 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
       <Layer id="architecture-contract" label="The only contract core knows" className="architecture-interface">
         <div className="architecture-cols">
           <Box>
-            <pre className="architecture-pre" role="region" aria-label="Decoder interface" tabIndex={0}>{`type Decoder interface {
+            <pre translate="no" className="architecture-pre" role="region" aria-label="Decoder interface" tabIndex={0}>{`type Decoder interface {
     Name() string
     Capabilities() Capabilities
     Decode(ctx, src Source, opts DecodeOpts) (EventStream, error)
 }`}</pre>
           </Box>
           <Box>
-            <pre className="architecture-pre" role="region" aria-label="Capabilities" tabIndex={0}>{`type Capabilities struct {
+            <pre translate="no" className="architecture-pre" role="region" aria-label="Capabilities" tabIndex={0}>{`type Capabilities struct {
     FullScan     bool // eligible: indexer
     SeekDecode   bool // eligible: detail view
     ResumeDecode bool // eligible: incremental append-index (true seek)
@@ -187,7 +187,7 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
           <div className="architecture-row">
             <Box className="architecture-builtin">
               <div className="flex items-center gap-1.5 mb-1">
-                <span>go-mysql</span>
+                <span translate="no">go-mysql</span>
                 <Badge size="sm" variant="secondary">
                   builtin · in-process
                 </Badge>
@@ -197,20 +197,20 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
             </Box>
             <Box className="architecture-exec">
               <div className="flex items-center gap-1.5 mb-1">
-                <span>mysqlbinlog</span>
+                <span translate="no">mysqlbinlog</span>
                 <Badge size="sm" variant="secondary">
                   exec · subprocess
                 </Badge>
               </div>
               <div className="architecture-box-copy">
                 Wraps the official CLI, parses its text → JSON-lines. Output marked{' '}
-                <code>decode_confidence: partial</code> where text is lossy.
+                <code translate="no">decode_confidence: partial</code> where text is lossy.
               </div>
               <CapBadges caps={['FullScan', 'RowImages']} />
             </Box>
             <Box className="architecture-exec architecture-planned">
               <div className="flex items-center gap-1.5 mb-1">
-                <span>connector-java</span>
+                <span translate="no">connector-java</span>
                 <Badge size="sm" variant="secondary">
                   exec · subprocess
                 </Badge>
@@ -229,8 +229,8 @@ export function ArchitectureContent({ onClose }: { onClose?: () => void } = {}) 
           <div className="architecture-cols">
             {/* roles */}
             <div className="architecture-roles">
-              <div className="mb-1.5">roles, not hardcode (configured in Settings)</div>
-              <pre className="architecture-pre" role="region" aria-label="Adapter roles" tabIndex={0}>{`adapters:
+              <div className="mb-1.5">Roles, not hardcode (configured in Settings)</div>
+              <pre translate="no" className="architecture-pre" role="region" aria-label="Adapter roles" tabIndex={0}>{`adapters:
   go-mysql:       { type: builtin }
   mysqlbinlog:    { type: exec }
   connector-java: { type: exec }   # planned
@@ -244,7 +244,7 @@ roles:
 
             {/* normalized event schema */}
             <div className="architecture-roles architecture-schema">
-              <div className="mb-1.5">normalized event schema v1 - the real coupling point</div>
+              <div className="mb-1.5">Normalized event schema v1 - the real coupling point</div>
               <div className="architecture-schema-layers">
                 <Box>
                   <div className="mb-1">header</div>
@@ -277,16 +277,16 @@ roles:
           <Box>
             <div className="mb-1">Indexer</div>
             <div className="architecture-box-copy">
-              Streams events from the <code>indexer</code>-role adapter. Metadata only - no row values. On growth it{' '}
-              <strong>true-seeks from the committed boundary</strong> (<code>last_indexed_offset</code>) and appends
+              Streams events from the <code translate="no">indexer</code>-role adapter. Metadata only - no row values. On growth it{' '}
+              <strong>true-seeks from the committed boundary</strong> (<code translate="no">last_indexed_offset</code>) and appends
               only the new tail. Positions come from a running byte accumulator, so &gt; 4 GiB files (uint32{' '}
-              <code>end_log_pos</code> wrap) index correctly.
+              <code translate="no">end_log_pos</code> wrap) index correctly.
             </div>
           </Box>
           <Box>
             <div className="mb-1">SQLite index</div>
             <div>
-              <code>files · events · txns · tables · anomalies · decode_errors</code>
+              <code translate="no">files · events · txns · tables · anomalies · decode_errors</code>
               <br />
               Metadata only. Records which adapter built it. A post-index anomaly engine flags oversized/long txns and
               the 4 GiB position wrap.
@@ -295,7 +295,7 @@ roles:
           <Box>
             <div className="mb-1">Diff engine</div>
             <div className="architecture-box-copy">
-              Lazy, per-event, at click time: runs all <code>diff</code>-role adapters at one offset, aligns by schema
+              Lazy, per-event, at click time: runs all <code translate="no">diff</code>-role adapters at one offset, aligns by schema
               layer, flags disagreements.
             </div>
           </Box>
@@ -317,7 +317,7 @@ roles:
           <Box>
             <div className="mb-1">Event list</div>
             <div className="architecture-box-copy">
-              Cursor-paginated on <code>pos</code>; filters compose: type / db / table / txn / position. Txn-grouped.
+              Cursor-paginated on <code translate="no">pos</code>; filters compose: type / db / table / txn / position. Txn-grouped.
             </div>
           </Box>
           <Box>

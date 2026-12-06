@@ -104,7 +104,7 @@ export default function EventsTable<G, E>({
             Array.from({ length: SKELETON_COUNT }).map((_, i) => (
               <TableRow key={i} aria-hidden="true">
                 <TableCell colSpan={colCount}>
-                  <span>loading events…</span>
+                  <span>Loading events…</span>
                 </TableCell>
               </TableRow>
             ))

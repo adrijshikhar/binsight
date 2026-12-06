@@ -83,7 +83,7 @@ describe('SettingsView', () => {
     await user.click(screen.getByRole('button', { name: 'Save settings' }))
     view.rerender(ui(false))
     view.rerender(ui(true))
-    expect(screen.getByText('Loading…')).toBeTruthy()
+    expect(screen.getByText('Loading settings…')).toBeTruthy()
     await act(async () => finish({ ...MOCK_SETTINGS, page_size: 321 }))
     await waitFor(() => expect((screen.getByRole('textbox', { name: /page size/i }) as HTMLInputElement).value).toBe('321'))
   })

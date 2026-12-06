@@ -81,6 +81,19 @@ describe('FilterMultiSelect', () => {
     expect(onChange).toHaveBeenCalledWith([])
   })
 
+  it('keeps a long selection recoverable and allows adding and removing it', async () => {
+    const user = userEvent.setup()
+    const name = 'database_'.repeat(7) + 'x'
+    render(<Harness initialValue={[name]} options={[name, 'another']} />)
+    expect(screen.getByText(name).getAttribute('title')).toBe(name)
+    expect(screen.getByRole('button', { name: `Remove ${name}` })).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Show Database options' }))
+    await user.click(await screen.findByRole('option', { name: 'another' }))
+    expect(await screen.findByRole('option', { name })).toBeTruthy()
+    await user.click(screen.getByRole('option', { name }))
+    expect(screen.getByTitle('another')).toBeTruthy()
+  })
+
   it('shows an empty list when there are no options', async () => {
     const user = userEvent.setup()
     render(<Harness options={[]} />)

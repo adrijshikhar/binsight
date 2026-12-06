@@ -135,18 +135,18 @@ export default function TxnsView(props: {
                 <TableHead className="w-6"></TableHead>
                 <TableHead aria-sort={ariaSort('start_pos')}>
                   <Button variant="ghost" onClick={table.getColumn('start_pos')?.getToggleSortingHandler()}>
-                    txn / gtid{sortIndicator('start_pos')}
+                    Txn / GTID{sortIndicator('start_pos')}
                   </Button>
                 </TableHead>
-                <TableHead>start</TableHead>
+                <TableHead>Start</TableHead>
                 <TableHead className="text-right" aria-sort={ariaSort('duration')}>
                   <Button variant="ghost" className="ml-auto -mr-2.5" onClick={table.getColumn('duration')?.getToggleSortingHandler()}>
-                    duration{sortIndicator('duration')}
+                    Duration{sortIndicator('duration')}
                   </Button>
                 </TableHead>
                 <TableHead className="text-right" aria-sort={ariaSort('event_count')}>
                   <Button variant="ghost" className="ml-auto -mr-2.5" onClick={table.getColumn('event_count')?.getToggleSortingHandler()}>
-                    events{sortIndicator('event_count')}
+                    Events{sortIndicator('event_count')}
                   </Button>
                 </TableHead>
                 <TableHead className="text-right" aria-sort={ariaSort('rows')}>
@@ -154,7 +154,7 @@ export default function TxnsView(props: {
                     I / U / D{sortIndicator('rows')}
                   </Button>
                 </TableHead>
-                <TableHead>status</TableHead>
+                <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -180,7 +180,7 @@ export default function TxnsView(props: {
                     )}
                   </TableCell>
                   <TableCell className="data-text wrap-anywhere" translate="no">
-                    <Button variant="link" onClick={() => props.onOpenTxn(t.id)}>txn {ordinalById.get(t.id)}</Button>
+                    <Button variant="link" onClick={() => props.onOpenTxn(t.id)}>Txn {ordinalById.get(t.id)}</Button>
                     <span className="ml-1.5">{t.gtid && t.gtid !== 'ANONYMOUS' ? t.gtid : `@ ${t.start_pos}`}</span>
                   </TableCell>
                   <TableCell className="data-text">

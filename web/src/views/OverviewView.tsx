@@ -25,7 +25,7 @@ function ChartLoading() {
           <div key={title} className="min-w-0 flex-1 basis-64"><div className="mb-2">{title}</div><Skeleton className="h-[300px] w-full" aria-label="loading chart" /></div>
         ))}
       </div>
-      <div className="min-w-0 w-full"><div className="mb-2">event types over time</div><Skeleton className="h-[300px] w-full" aria-label="loading chart" /></div>
+      <div className="min-w-0 w-full"><div className="mb-2">Event types over time</div><Skeleton className="h-[300px] w-full" aria-label="loading chart" /></div>
     </div>
   )
 }
@@ -45,6 +45,9 @@ export interface OverviewViewProps {
   onOpenEvent: (pos: number) => void
   onOpenTxn: (id: number) => void
   anomalies: Anomaly[]
+  anomaliesLoading?: boolean
+  anomaliesError?: string
+  onRetryAnomalies?: () => void
   onShowAnomalies: () => void
 }
 
@@ -58,13 +61,40 @@ export default function OverviewView({
   onOpenEvent,
   onOpenTxn,
   anomalies,
+  anomaliesLoading = false,
+  anomaliesError = '',
+  onRetryAnomalies,
   onShowAnomalies,
 }: OverviewViewProps) {
-  const [data, setData] = useState<{ fileId: number; counts: TypeCount[]; metrics: FileMetrics | null } | null>(null)
-  const counts = data?.fileId === file.id ? data.counts : []
+  const [data, setData] = useState<{ fileId: number; counts: TypeCount[] | null; metrics: FileMetrics | null } | null>(null)
+  const countsData = data?.fileId === file.id ? data.counts : null
+  const counts = countsData ?? []
   const metrics = data?.fileId === file.id ? data.metrics : null
-  const [err, setErr] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [countStatus, setCountStatus] = useState<{ id: number; loading: boolean; error: string } | null>(null)
+  const [metricStatus, setMetricStatus] = useState<{ id: number; loading: boolean; error: string } | null>(null)
+  const [countRetry, setCountRetry] = useState(0)
+  const [metricRetry, setMetricRetry] = useState(0)
+  const countHeading = useRef<HTMLSpanElement>(null)
+  const metricHeading = useRef<HTMLDivElement>(null)
+  const countRetryFocus = useRef(false)
+  const metricRetryFocus = useRef(false)
+  useEffect(() => { countRetryFocus.current = false; metricRetryFocus.current = false }, [file.id])
+  const countLoading = countStatus?.id !== file.id || countStatus.loading
+  const metricLoading = metricStatus?.id !== file.id || metricStatus.loading
+  const countError = countStatus?.id === file.id ? countStatus.error : ''
+  const metricError = metricStatus?.id === file.id ? metricStatus.error : ''
+  useEffect(() => {
+    if (countRetryFocus.current && !countLoading && !countError) {
+      countRetryFocus.current = false
+      countHeading.current?.focus()
+    }
+  }, [countLoading, countError])
+  useEffect(() => {
+    if (metricRetryFocus.current && !metricLoading && !metricError) {
+      metricRetryFocus.current = false
+      metricHeading.current?.focus()
+    }
+  }, [metricLoading, metricError])
   const [retryKey, setRetryKey] = useState(0)
   const onOpenTypeRef = useRef(onOpenType)
   onOpenTypeRef.current = onOpenType
@@ -73,7 +103,8 @@ export default function OverviewView({
   useIndexEvents(file.id, (event) => {
     if (event.type === 'index_done' || event.type === 'reconcile') retry()
   })
-  const [reindexErr, setReindexErr] = useState<{ fileId: number; message: string } | null>(null)
+  const [reindexErrors, setReindexErrors] = useState<Record<number, string>>({})
+  const reindexErr = reindexErrors[file.id]
   const pendingReindex = useRef(new Set<number>())
   const [pendingIds, setPendingIds] = useState<Set<number>>(new Set())
 
@@ -86,8 +117,8 @@ export default function OverviewView({
     const id = file.id
     pendingReindex.current.add(id)
     setPendingIds(new Set(pendingReindex.current))
-    setReindexErr(null)
-    api.reindex(id).catch((e: unknown) => setReindexErr({ fileId: id, message: e instanceof Error ? e.message : String(e) })).finally(() => {
+    setReindexErrors((errors) => ({ ...errors, [id]: '' }))
+    api.reindex(id).catch((e: unknown) => setReindexErrors((errors) => ({ ...errors, [id]: e instanceof Error ? e.message : String(e) }))).finally(() => {
       pendingReindex.current.delete(id)
       setPendingIds(new Set(pendingReindex.current))
     })
@@ -95,33 +126,23 @@ export default function OverviewView({
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
-    setErr('')
-    const countsRequest = api.typeCounts(file.id).then((counts) => {
+    setCountStatus((s) => ({ id: file.id, loading: true, error: s?.id === file.id ? s.error : '' }))
+    api.typeCounts(file.id).then((counts) => {
       if (!cancelled) setData((previous) => previous?.fileId === file.id && JSON.stringify(previous.counts) === JSON.stringify(counts) ? previous : { fileId: file.id, counts, metrics: previous?.fileId === file.id ? previous.metrics : null })
-      return counts
-    })
-    Promise.all([countsRequest, api.metrics(file.id)])
-      .then(([c, m]) => {
-        if (cancelled) return
-        setData((previous) => {
-          if (previous?.fileId !== file.id) return { fileId: file.id, counts: c, metrics: m }
-          const counts = JSON.stringify(previous.counts) === JSON.stringify(c) ? previous.counts : c
-          const metrics = JSON.stringify(previous.metrics) === JSON.stringify(m) ? previous.metrics : m
-          return counts === previous.counts && metrics === previous.metrics ? previous : { fileId: file.id, counts, metrics }
-        })
-        setErr('')
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setErr(e instanceof Error ? e.message : String(e))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [file.id, file.state, retryKey])
+      if (!cancelled) setCountStatus({ id: file.id, loading: false, error: '' })
+    }).catch((e: unknown) => { if (!cancelled) setCountStatus({ id: file.id, loading: false, error: e instanceof Error ? e.message : String(e) }) })
+    return () => { cancelled = true }
+  }, [file.id, file.state, retryKey, countRetry])
+
+  useEffect(() => {
+    let cancelled = false
+    setMetricStatus((s) => ({ id: file.id, loading: true, error: s?.id === file.id ? s.error : '' }))
+    api.metrics(file.id).then((metrics) => {
+      if (!cancelled) setData((previous) => previous?.fileId === file.id && JSON.stringify(previous.metrics) === JSON.stringify(metrics) ? previous : { fileId: file.id, counts: previous?.fileId === file.id ? previous.counts : null, metrics })
+      if (!cancelled) setMetricStatus({ id: file.id, loading: false, error: '' })
+    }).catch((e: unknown) => { if (!cancelled) setMetricStatus({ id: file.id, loading: false, error: e instanceof Error ? e.message : String(e) }) })
+    return () => { cancelled = true }
+  }, [file.id, file.state, retryKey, metricRetry])
 
   const totalEvents = counts.reduce((n, c) => n + c.count, 0)
   const totalRows = counts.reduce((n, c) => n + c.rows_total, 0)
@@ -166,9 +187,9 @@ export default function OverviewView({
         </Button>
       </div>
 
-      {reindexErr?.fileId === file.id && (
+      {reindexErr && (
         <Alert variant="error" role="alert">
-          <AlertDescription>{reindexErr.message}</AlertDescription>
+          <AlertDescription>{reindexErr}</AlertDescription>
           <AlertAction><Button variant="outline" onClick={doReindex} disabled={reindexing}>Retry re-index</Button></AlertAction>
         </Alert>
       )}
@@ -178,7 +199,7 @@ export default function OverviewView({
         {/* Left column: File Specifications */}
         <div className="p-4 flex h-full flex-col">
           <div className="section-heading mb-2">File specifications</div>
-          <Table className="table-fixed">
+          <Table className="overview-file-specs table-fixed">
             <TableBody>
               {meta.map(([k, v]) => (
                 <TableRow key={k}>
@@ -203,7 +224,9 @@ export default function OverviewView({
           </div>
 
           {/* Anomaly summary badge strip */}
-          <Alert
+          {anomaliesError && <Alert variant="error"><AlertDescription>Could not load anomalies: {anomaliesError}</AlertDescription><AlertAction><Button variant="outline" onClick={onRetryAnomalies} disabled={anomaliesLoading}>Retry anomalies</Button></AlertAction></Alert>}
+        {anomaliesLoading && <div role="status">Loading anomalies…</div>}
+          {(!anomaliesLoading && !anomaliesError || total > 0) && <Alert
             variant={total > 0 ? 'warning' : 'default'}
             className="mb-2"
             {...(total > 0 ? clickable(onShowAnomalies) : {})}
@@ -225,7 +248,7 @@ export default function OverviewView({
                 </div>
               </div>
             )}
-          </Alert>
+          </Alert>}
           {anomalies.filter((a) => a.event_pos != null || a.txn_id != null).slice(0, 1).map((a) => (
             <Button key={a.id} variant="link" className="justify-start" onClick={() => a.event_pos != null ? onOpenEvent(a.event_pos) : onOpenTxn(a.txn_id!)}>
               <span translate="no">{a.detector}</span>: {a.event_pos != null ? `event @ ${a.event_pos}` : `transaction #${a.txn_id}`}
@@ -235,15 +258,17 @@ export default function OverviewView({
           {/* Row mutations breakdown table (relocated from sidebar) */}
           <div className="flex flex-col gap-1 flex-1">
             <div className="flex items-center justify-between mt-1">
-              <span className="section-heading">Row mutations</span>
-              <span>
+              <span ref={countHeading} tabIndex={-1} className="section-heading">Row mutations</span>
+              {countsData && <span>
                 {mutationCounts.length > 0
                   ? `${fmtInt(mutationRows)} ${mutationRows === 1 ? 'row' : 'rows'} affected`
                   : '0 rows'}
-              </span>
+              </span>}
             </div>
 
-            {mutationCounts.length === 0 ? (
+            {countError && <Alert variant="error"><AlertDescription>Could not load event counts: {countError}</AlertDescription><AlertAction><Button variant="outline" onClick={() => { if (!countLoading) { countRetryFocus.current = true; setCountRetry((n) => n + 1) } }} aria-disabled={countLoading}>Retry event counts</Button></AlertAction></Alert>}
+        {countLoading && <div role="status">Loading event counts…</div>}
+            {!countsData ? null : mutationCounts.length === 0 ? (
               <p className="py-2">No row mutation events (inserts/updates/deletes) found in this binlog.</p>
             ) : (
               <Table>
@@ -288,16 +313,14 @@ export default function OverviewView({
         </div>
       </div>
 
-      {err && (
-        <Alert variant="error" role="alert" className="flex items-center justify-between">
-          <span>{err}</span>
-          <Button variant="outline" className="ml-2" onClick={() => setRetryKey((k) => k + 1)}>
-            retry
-          </Button>
+      {metricError && (
+        <Alert variant="error" role="alert">
+          <AlertDescription>Could not load metrics: {metricError}</AlertDescription>
+          <AlertAction><Button variant="outline" onClick={() => { if (!metricLoading) { metricRetryFocus.current = true; setMetricRetry((n) => n + 1) } }} aria-disabled={metricLoading}>Retry metrics</Button></AlertAction>
         </Alert>
       )}
 
-      {!loading && !err && metrics && metrics.events === 0 && counts.length === 0 && (
+      {!metricLoading && !countLoading && !metricError && !countError && countsData && metrics && metrics.events === 0 && counts.length === 0 && (
         <Empty role="status">
           <EmptyHeader>
             <EmptyTitle>No events indexed for this file.</EmptyTitle>
@@ -311,21 +334,21 @@ export default function OverviewView({
         </Empty>
       )}
 
-      {loading && !metrics && (
+      {metricLoading && !metrics && (
         <>
-          <div className="section-heading">Metrics</div>
-          <div aria-busy="true" aria-label="Loading metrics" className="flex flex-wrap gap-3">{[0, 1, 2, 3].map((n) => <Skeleton key={n} className="h-32 min-w-40 flex-1 basis-40" />)}</div>
+          <div ref={metricHeading} tabIndex={-1} className="section-heading">Metrics</div>
+          <div role="status" aria-busy="true" aria-label="Loading metrics" className="flex flex-wrap gap-3"><span className="sr-only">Loading metrics...</span>{[0, 1, 2, 3].map((n) => <Skeleton key={n} className="h-32 min-w-40 flex-1 basis-40" />)}</div>
           <div className="section-heading">Event activity</div>
           <ChartLoading />
         </>
       )}
       {metrics && (
         <>
-          <div className="section-heading">Metrics</div>
+          <div ref={metricHeading} tabIndex={-1} className="section-heading">Metrics</div>
           <div className="overview-metrics flex flex-wrap gap-3">
             <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
-                <CardDescription>event size (avg)</CardDescription>
+                <CardDescription>Event size (avg)</CardDescription>
                 <CardTitle className="metric-value">{fmtBytes(metrics.event_size.avg)}</CardTitle>
                 <CardDescription>
                   {fmtBytes(metrics.event_size.min)} min · {fmtBytes(metrics.event_size.max)} max ·{' '}
@@ -335,7 +358,7 @@ export default function OverviewView({
             </Card>
             <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
-                <CardDescription>events</CardDescription>
+                <CardDescription>Events</CardDescription>
                 <CardTitle className="metric-value">{fmtInt(metrics.events)}</CardTitle>
                 <CardDescription>
                   {metrics.events_per_sec.toFixed(1)}/s · {fmtBytes(metrics.bytes_per_sec)}/s
@@ -344,14 +367,14 @@ export default function OverviewView({
             </Card>
             <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
-                <CardDescription>time span</CardDescription>
+                <CardDescription>Time span</CardDescription>
                 <CardTitle className="metric-value">{fmtDuration(metrics.span_sec)}</CardTitle>
                 <CardDescription>{fmtInt(metrics.txns.count)} {metrics.txns.count === 1 ? 'transaction' : 'transactions'}</CardDescription>
               </CardHeader>
             </Card>
             <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
-                <CardDescription>decode</CardDescription>
+                <CardDescription>Decode</CardDescription>
                 <CardTitle className="metric-value">{fmtInt(metrics.decode.full)} full</CardTitle>
                 {decodeWarn && <Badge variant="warning">Incomplete decoding</Badge>}
                 <CardDescription>
@@ -379,9 +402,9 @@ export default function OverviewView({
               <Table className="w-full table-fixed">
                 <TableHeader className="sticky top-0 z-10">
                   <TableRow>
-                    <TableHead>type</TableHead>
-                    <TableHead className="w-14 text-right">txn</TableHead>
-                    <TableHead className="w-20 text-right">size</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead className="w-14 text-right">Txn</TableHead>
+                    <TableHead className="w-20 text-right">Size</TableHead>
                     <TableHead className="w-20 text-right" title="byte offset of the event in the binlog file">
                       offset
                     </TableHead>
@@ -411,9 +434,9 @@ export default function OverviewView({
               <Table className="w-full table-fixed">
                 <TableHeader className="sticky top-0 z-10">
                   <TableRow>
-                    <TableHead>txn</TableHead>
-                    <TableHead className="w-20 text-right">events</TableHead>
-                    <TableHead className="w-20 text-right">rows</TableHead>
+                    <TableHead>Txn</TableHead>
+                    <TableHead className="w-20 text-right">Events</TableHead>
+                    <TableHead className="w-20 text-right">Rows</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -443,17 +466,17 @@ export default function OverviewView({
 
         <div className="p-4 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
           <div className="section-heading mb-2">Event types</div>
-          {loading && counts.length === 0 ? (
-            <div className="p-2">loading...</div>
-          ) : (
+          {countLoading && !countsData ? (
+            <div className="p-2">Loading…</div>
+          ) : !countsData ? null : (
             <div className="min-h-0 flex-1 overflow-auto">
               <Table className="w-full table-fixed">
                 <TableHeader className="sticky top-0 z-10">
                   <TableRow>
-                    <TableHead>type</TableHead>
-                    <TableHead className="w-20 text-right">events</TableHead>
-                    <TableHead className="w-20 text-right">rows</TableHead>
-                    <TableHead className="w-20 text-right">bytes</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead className="w-20 text-right">Events</TableHead>
+                    <TableHead className="w-20 text-right">Rows</TableHead>
+                    <TableHead className="w-20 text-right">Bytes</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -478,7 +501,7 @@ export default function OverviewView({
                     )
                   })}
                   <TableRow>
-                    <TableCell>total</TableCell>
+                    <TableCell>Total</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtInt(totalEvents)}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtInt(totalRows)}</TableCell>
                     <TableCell className="text-right tabular-nums">

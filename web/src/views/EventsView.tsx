@@ -9,7 +9,7 @@ import {
   type ExpandedState,
   type SortingState,
 } from '@tanstack/react-table'
-import { Alert } from '@/components/ui/alert'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyHeader, EmptyTitle, EmptyContent } from '@/components/ui/empty'
 import { Table, TableHeader, TableRow, TableHead, TableCell } from '@/components/ui/table'
@@ -71,7 +71,8 @@ export default function EventsView(props: EventsViewProps) {
   const [total, setTotal] = useState(0)
   const [grouped, setGrouped] = useState(true)
   const [expanded, setExpanded] = useState<ExpandedState>(true)
-  const [err, setErr] = useState('')
+  const [err, setErr] = useState<{ message: string; cursor: number; append: boolean; seekPos?: number } | null>(null)
+  const [appendLoading, setAppendLoading] = useState(false)
   const [loading, setLoading] = useState(true)
   // refs forwarded into EventsTable so the parent can drive virtualizer + scroll
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null)
@@ -139,8 +140,10 @@ export default function EventsView(props: EventsViewProps) {
       if (!append && seekPos === undefined && soughtRef.current === `${props.fileId}:${selectedRef.current}` && selectedRef.current >= 0) {
         seekPos = selectedRef.current
       }
-      if (append) appendCursorRef.current = fromCursor
+      setErr(null)
+      if (append) { appendCursorRef.current = fromCursor; setAppendLoading(true) }
       else {
+        setAppendLoading(false)
         requestRef.current?.abort()
         appendRequestRef.current?.abort()
         appendCursorRef.current = null
@@ -173,14 +176,14 @@ export default function EventsView(props: EventsViewProps) {
           setEvents((prev) => (append ? [...prev, ...page.events] : page.events))
           setNextCursor(page.next_cursor)
           setTotal(page.total)
-          setErr('')
+          setErr(null)
         })
         .catch((e: unknown) => {
           if (loadGenRef.current !== gen || controller.signal.aborted) return
-          setErr(e instanceof Error ? e.message : String(e))
+          setErr({ message: e instanceof Error ? e.message : String(e), cursor: fromCursor, append, seekPos })
         })
         .finally(() => {
-          if (append && appendRequestRef.current === controller) { appendCursorRef.current = null; appendRequestRef.current = null }
+          if (append && appendRequestRef.current === controller) { appendCursorRef.current = null; appendRequestRef.current = null; setAppendLoading(false) }
           if (!append && loadGenRef.current === gen) setLoading(false)
         })
     },
@@ -390,7 +393,7 @@ export default function EventsView(props: EventsViewProps) {
             onClick={groupRow.getToggleExpandedHandler()}>
             <IconChevronRight size={12} aria-hidden="true" className={!isCollapsed ? 'shrink-0 rotate-90' : 'shrink-0'} />
             <span>
-              <span className="gtid">{label}</span> · {g.events.length} events · {rows} rows
+              <span className="gtid">{label}</span> · {g.events.length} event{g.events.length === 1 ? '' : 's'} · {rows} row{rows === 1 ? '' : 's'}
             </span>
           </button>
         </TableCell>
@@ -497,49 +500,48 @@ export default function EventsView(props: EventsViewProps) {
         <TableHead scope="col"><span className="sr-only">Status</span></TableHead>
         <TableHead scope="col" className="text-right" aria-sort={ariaSort('pos')}>
           <Button variant="ghost" onClick={table.getColumn('pos')?.getToggleSortingHandler()}>
-            start pos{sortIndicator('pos')}
+            Start pos{sortIndicator('pos')}
           </Button>
         </TableHead>
         <TableHead scope="col" aria-sort={ariaSort('ts')}>
           <Button variant="ghost" onClick={table.getColumn('ts')?.getToggleSortingHandler()}>
-            time{sortIndicator('ts')}
+            Time{sortIndicator('ts')}
           </Button>
         </TableHead>
-        <TableHead scope="col">type</TableHead>
+        <TableHead scope="col">Type</TableHead>
         <TableHead scope="col">db.table</TableHead>
-        <TableHead scope="col">summary</TableHead>
+        <TableHead scope="col">Summary</TableHead>
         <TableHead scope="col" className="text-right" aria-sort={ariaSort('rows')}>
           <Button variant="ghost" onClick={table.getColumn('rows')?.getToggleSortingHandler()}>
-            rows{sortIndicator('rows')}
+            Rows{sortIndicator('rows')}
           </Button>
         </TableHead>
         <TableHead scope="col" className="text-right" aria-sort={ariaSort('size')}>
           <Button variant="ghost" onClick={table.getColumn('size')?.getToggleSortingHandler()}>
-            size{sortIndicator('size')}
+            Size{sortIndicator('size')}
           </Button>
         </TableHead>
         <TableHead scope="col" className="text-right tabular-nums">
-          end pos
+          End pos
         </TableHead>
       </TableRow>
     </TableHeader>
   )
 
+  const hasFilters = !!(filters.q || filters.types.length || filters.dbs.length || filters.tables.length || filters.from_pos || filters.to_pos || props.txnIds.length)
   const emptyState = (
     <Empty>
       <EmptyHeader>
-        <EmptyTitle>No events match these filters.</EmptyTitle>
+        <EmptyTitle>{hasFilters ? 'No events match these filters.' : 'No events in this file.'}</EmptyTitle>
       </EmptyHeader>
       <EmptyContent>
-        <Button
-          variant="outline"
-          onClick={() => {
+        {hasFilters ? (
+          <Button variant="outline" onClick={() => {
             setFilters(emptyFilters)
             props.txnIds.forEach(props.onRemoveTxn)
-          }}
-        >
-          clear filters
-        </Button>
+            searchRef.current?.focus()
+          }}>Clear filters</Button>
+        ) : <Button variant="outline" onClick={() => load(0, false)}>Retry</Button>}
       </EmptyContent>
     </Empty>
   )
@@ -564,11 +566,9 @@ export default function EventsView(props: EventsViewProps) {
         />
       </div>
       {err && (
-        <Alert variant="error" className="flex items-center justify-between">
-          <span>{err}</span>
-          <Button variant="outline" onClick={() => load(0, false)}>
-            retry
-          </Button>
+        <Alert variant="error">
+          <AlertDescription>{err.append ? 'Could not load more events' : 'Could not load events'}: {err.message}</AlertDescription>
+          <AlertAction><Button variant="outline" onClick={() => load(err.cursor, err.append, err.seekPos)}>Retry</Button></AlertAction>
         </Alert>
       )}
       <EventsTable<TxnGroup, EventRow>
@@ -584,21 +584,17 @@ export default function EventsView(props: EventsViewProps) {
         scrollRef={scrollRef}
         getItemKey={(i, r) => (r.kind === 'group' ? r.g.rowId : `e${r.e.pos}`)}
       />
-      {!loading && !live && nextCursor > 0 && (
-        <Button
-          className="mx-auto my-3"
-          variant="ghost"
-          onClick={() => load(nextCursor, true)}
-          aria-label={`load more (${events.length} / ${total})`}
-        >
-          load more ({events.length} / {total})
-        </Button>
-      )}
-      <div className="flex shrink-0 flex-wrap gap-4 border-t p-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-4 border-t p-3">
         <span>
-          {live ? `${events.length} events (live)` : `${total} events`}
-          {props.txnIds.length ? ` · ${props.txnIds.length} txn filter${props.txnIds.length > 1 ? 's' : ''}` : ''}
+          {live ? `${events.length} event${events.length === 1 ? '' : 's'} (live)` : `${total} event${total === 1 ? '' : 's'}`}
+          {props.txnIds.length ? ` · ${props.txnIds.length} txn filter${props.txnIds.length === 1 ? '' : 's'}` : ''}
         </span>
+        {!loading && !live && nextCursor > 0 && !err && (
+          <Button variant="ghost" disabled={appendLoading} onClick={() => load(nextCursor, true)}
+            aria-label={`Load more (${events.length} / ${total})`}>
+            Load more ({events.length} / {total})
+          </Button>
+        )}
       </div>
     </>
   )

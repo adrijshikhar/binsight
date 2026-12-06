@@ -146,8 +146,8 @@ describe('FilterBar', () => {
   it('txnIds pills rendered with remove buttons', () => {
     const onRemoveTxn = vi.fn()
     wrap(<FilterBar {...makeProps({ txnIds: [42, 99], onRemoveTxn })} />)
-    expect(screen.getByText(/txn #42/)).toBeTruthy()
-    expect(screen.getByText(/txn #99/)).toBeTruthy()
+    expect(screen.getByText(/txn #42/i)).toBeTruthy()
+    expect(screen.getByText(/txn #99/i)).toBeTruthy()
     expect(screen.getByLabelText('Remove txn 42 filter')).toBeTruthy()
     expect(screen.getByLabelText('Remove txn 99 filter')).toBeTruthy()
   })
@@ -162,7 +162,7 @@ describe('FilterBar', () => {
 
   it('no txn pills shown when txnIds is empty', () => {
     wrap(<FilterBar {...makeProps({ txnIds: [] })} />)
-    expect(screen.queryByText(/txn #/)).toBeFalsy()
+    expect(screen.queryByText(/txn #/i)).toBeFalsy()
   })
 
   it('onToggleGrouped called when segmented control changes from flat to grouped', () => {
@@ -196,9 +196,9 @@ describe('FilterBar', () => {
         })}
       />,
     )
-    expect(screen.getByText('active:')).toBeTruthy()
-    expect(screen.getByText('db: mydb')).toBeTruthy()
-    expect(screen.getByText('table: users')).toBeTruthy()
+    expect(screen.getByText('Active:')).toBeTruthy()
+    expect(screen.getAllByText('mydb').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('users').length).toBeGreaterThan(0)
     expect(screen.getByLabelText('Remove WRITE_ROWS_V2 filter')).toBeTruthy()
     expect(screen.getByLabelText('Remove UPDATE_ROWS_V2 filter')).toBeTruthy()
     expect(screen.getByLabelText('Remove database mydb filter')).toBeTruthy()

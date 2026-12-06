@@ -100,6 +100,7 @@ export default function SettingsView(props: SettingsViewProps) {
   const [rescanning, setRescanning] = useState(false)
   const [confirmation, setConfirmation] = useState<'close' | 'architecture' | 'restart' | null>(null)
   const confirmationOrigin = useRef<HTMLElement | null>(null)
+  const lastFocused = useRef<HTMLElement | null>(null)
   const [adapterError, setAdapterError] = useState('')
   const [adapterAttempt, setAdapterAttempt] = useState(0)
   const originalRef = useRef<Settings | null>(null)
@@ -307,7 +308,7 @@ export default function SettingsView(props: SettingsViewProps) {
     requestAnimationFrame(() => confirmationOrigin.current?.focus())
   }
   const askConfirmation = (action: 'close' | 'architecture' | 'restart') => {
-    confirmationOrigin.current = document.activeElement as HTMLElement | null
+    confirmationOrigin.current = lastFocused.current
     setConfirmation(action)
   }
   const requestClose = () => {
@@ -637,7 +638,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       onCheckedChange={(checked) => set('stream', { ...settings.stream, enabled: checked })}
                       aria-label="enabled"
                     />
-                    <span>enabled</span>
+                    <span>Enabled</span>
                   </label>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
@@ -880,8 +881,10 @@ export default function SettingsView(props: SettingsViewProps) {
 
   return (
     <Dialog open={props.opened ?? true} onOpenChange={(open) => { if (!open) requestCloseRef.current() }}>
-      <DialogPopup className="max-w-4xl sm:h-[min(80vh,640px)]" closeProps={{ 'aria-label': 'Close settings' }} onKeyDownCapture={(event) => {
-        if (event.key === 'Escape' && confirmation) { event.preventDefault(); event.stopPropagation(); setConfirmation(null); requestAnimationFrame(() => confirmationOrigin.current?.focus()) }
+      <DialogPopup className="max-w-4xl sm:h-[min(80vh,640px)]" closeProps={{ 'aria-label': 'Close settings' }} onFocusCapture={(event) => {
+        if (!confirmation && event.target !== event.currentTarget) lastFocused.current = event.target as HTMLElement
+      }} onKeyDownCapture={(event) => {
+        if (event.key === 'Escape' && confirmation) { event.preventDefault(); event.stopPropagation(); requestCloseRef.current() }
       }}>
         <DialogHeader><DialogTitle>Settings</DialogTitle></DialogHeader>
         {settings && !(saving && saveSessionRef.current !== session.current) ? renderLoaded(settings) : (
@@ -894,7 +897,7 @@ export default function SettingsView(props: SettingsViewProps) {
                   else setLoadAttempt((n) => n + 1)
                 }}>Retry settings</Button></AlertAction>
               </Alert>
-            ) : 'Loading…'}
+            ) : <span role="status">Loading settings…</span>}
           </DialogPanel>
         )}
       </DialogPopup>

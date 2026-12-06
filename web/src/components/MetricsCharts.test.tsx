@@ -60,7 +60,7 @@ describe('MetricsCharts rendering', () => {
 
   it('renders empty message when series is empty', () => {
     render(<MetricsCharts series={[]} byType={[]} onOpenType={vi.fn()} />)
-    expect(screen.getByText('no event activity to chart')).toBeTruthy()
+    expect(screen.getByText('No event activity to chart')).toBeTruthy()
   })
 
   it('renders loading state', () => {

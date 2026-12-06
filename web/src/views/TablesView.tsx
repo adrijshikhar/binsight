@@ -115,7 +115,7 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
                     <TooltipPopup align="start"><span className="wrap-anywhere" translate="no">{t.db_name}.{t.table_name}</span></TooltipPopup>
                   </Tooltip>
                 </CardTitle>
-                <CardDescription>{cols.length > 0 ? cols.join(', ') : 'no TABLE_MAP seen'}</CardDescription>
+                <CardDescription>{cols.length > 0 ? cols.join(', ') : 'No TABLE_MAP seen'}</CardDescription>
               </CardHeader>
               <CardPanel>
                 <div className="flex items-center gap-2 mb-2">

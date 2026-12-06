@@ -127,10 +127,10 @@ export default function SchemaView({ fileId, onOpenEvent, onViewEvents }: Schema
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="text-right">pos</TableHead>
-                <TableHead>time</TableHead>
-                <TableHead>kind</TableHead>
-                <TableHead>statement</TableHead>
+                <TableHead className="text-right">Pos</TableHead>
+                <TableHead>Time</TableHead>
+                <TableHead>Kind</TableHead>
+                <TableHead>Statement</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

@@ -150,13 +150,13 @@ function MetricsCharts({ series, byType, onOpenType, loading, error, onRetry }: 
           {(['events over time', 'bytes per time bucket', 'bytes by type'] as const).map((title) => (
             <div key={title} className="min-w-0 flex-1 basis-64" aria-busy="true">
               <div className="mb-2">{title}</div>
-              <Skeleton className="h-[300px] w-full" aria-label="loading chart" />
+              <Skeleton className="h-[300px] w-full" aria-label="Loading chart" />
             </div>
           ))}
         </div>
         <div className="min-w-0 w-full" aria-busy="true">
-          <div className="mb-2">event types over time</div>
-          <Skeleton className="h-[300px] w-full" aria-label="loading chart" />
+          <div className="mb-2">Event types over time</div>
+          <Skeleton className="h-[300px] w-full" aria-label="Loading chart" />
         </div>
       </div>
     )
@@ -181,7 +181,7 @@ function MetricsCharts({ series, byType, onOpenType, loading, error, onRetry }: 
     return (
       <Empty>
         <EmptyHeader>
-          <EmptyTitle>no event activity to chart</EmptyTitle>
+          <EmptyTitle>No event activity to chart</EmptyTitle>
         </EmptyHeader>
       </Empty>
     )
