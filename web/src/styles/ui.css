@@ -244,6 +244,10 @@
   background: transparent;
 }
 
+.overview-summary-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+
 .overview-view > .section-heading {
   margin-bottom: -1rem;
 }

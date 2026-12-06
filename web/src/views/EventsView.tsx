@@ -568,7 +568,10 @@ export default function EventsView(props: EventsViewProps) {
       {err && (
         <Alert variant="error">
           <AlertDescription>{err.append ? 'Could not load more events' : 'Could not load events'}: {err.message}</AlertDescription>
-          <AlertAction><Button variant="outline" onClick={() => load(err.cursor, err.append, err.seekPos)}>Retry</Button></AlertAction>
+          <AlertAction><Button variant="outline" onClick={(event) => {
+            if (event.detail === 0 && document.activeElement === event.currentTarget) scrollRef.current?.focus()
+            load(err.cursor, err.append, err.seekPos)
+          }}>Retry</Button></AlertAction>
         </Alert>
       )}
       <EventsTable<TxnGroup, EventRow>

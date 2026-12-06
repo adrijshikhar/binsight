@@ -195,7 +195,7 @@ export default function OverviewView({
       )}
 
       {/* Balanced 2-column top grid: File Specifications + Health & Row Mutations */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div className="overview-summary-grid grid gap-3">
         {/* Left column: File Specifications */}
         <div className="p-4 flex h-full flex-col">
           <div className="section-heading mb-2">File specifications</div>

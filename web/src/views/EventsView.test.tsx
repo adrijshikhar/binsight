@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState, useEffect, useRef } from 'react'
 import EventsView from './EventsView'
 import { createIndexEventBus, IndexEventBusContext, type IndexEvent } from '../lib/sse'
@@ -188,7 +189,10 @@ describe('EventsView live mode', () => {
     fireEvent.click(await screen.findByRole('button', { name: /load more/i }))
     expect((await screen.findByRole('alert')).textContent).toContain('page unavailable')
     expect(screen.getByText('2 events')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    const retry = screen.getByRole('button', { name: /retry/i })
+    retry.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getByLabelText('Events table'))
     await waitFor(() => expect(eventsMock.mock.calls.filter((call) => call[0].cursor === 42)).toHaveLength(2))
     expect(await screen.findByRole('button', { name: /Load more \(2 \/ 2\)/i })).toBeTruthy()
   })
@@ -198,9 +202,19 @@ describe('EventsView live mode', () => {
     renderView(null)
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load events: offline')
     expect(screen.queryByText(/No events match/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    retry.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getByLabelText('Events table'))
     await waitFor(() => expect(eventsMock).toHaveBeenCalledTimes(2))
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not move focus to the table after pointer retry', async () => {
+    eventsMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ events: [], next_cursor: 0, total: 0 })
+    renderView(null)
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(document.activeElement).not.toBe(screen.getByLabelText('Events table'))
   })
 
   it('offers a relevant empty action and restores search focus when clearing filters', async () => {
