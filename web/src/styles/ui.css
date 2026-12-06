@@ -713,11 +713,11 @@ td.tabular-nums {
 }
 
 .events-col-status { width: 28px; }
-.events-col-position { width: 96px; }
-.events-col-end-position { width: 80px; }
-.events-col-time { width: 198px; }
-.events-col-type { width: 156px; }
-.events-col-table { width: 154px; }
+.events-col-position { width: 105px; }
+.events-col-end-position { width: 105px; }
+.events-col-time { width: 193px; }
+.events-col-type { width: 151px; }
+.events-col-table { width: 130px; }
 .events-col-summary { width: auto; }
 .events-col-rows { width: 72px; }
 .events-col-size { width: 76px; }

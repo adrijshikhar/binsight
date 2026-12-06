@@ -450,7 +450,7 @@ export default function EventsView(props: EventsViewProps) {
             )
           )}
         </TableCell>
-        <TableCell className="text-right tabular-nums">{e.pos}</TableCell>
+        <TableCell className="text-right tabular-nums" title={String(e.pos)}>{e.pos}</TableCell>
         <TruncCell className="data-text" label={fmtTimestamp(e.ts, timezone)} />
         <TableCell>
           <KindBadge typeName={e.type_name} size="sm" />
@@ -463,8 +463,8 @@ export default function EventsView(props: EventsViewProps) {
           <Tooltip>
             <TooltipTrigger
               render={
-                <TableCell className="text-right tabular-nums" aria-label={wrapTitle}>
-                  {e.end_pos} <WrapArrow size={12} />
+                <TableCell className="text-right tabular-nums" aria-label={wrapTitle} title={String(e.end_pos)}>
+                  {e.end_pos}
                 </TableCell>
               }
             />
@@ -473,7 +473,7 @@ export default function EventsView(props: EventsViewProps) {
             </TooltipPopup>
           </Tooltip>
         ) : (
-          <TableCell className="text-right tabular-nums">{e.end_pos}</TableCell>
+          <TableCell className="text-right tabular-nums" title={String(e.end_pos)}>{e.end_pos}</TableCell>
         )}
       </TableRow>
     )
