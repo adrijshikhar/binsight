@@ -182,6 +182,55 @@ describe('EventsView live mode', () => {
     expect(signal.aborted).toBe(true)
   })
 
+  it.each(['success', 'error'])('shows loading when switching from populated file until %s', async (outcome) => {
+    let resolve!: (page: object) => void
+    let reject!: (error: Error) => void
+    eventsMock.mockResolvedValueOnce({ events: [{ pos: 4, txn_id: 0, rows_count: 0, type_name: 'QUERY' }], next_cursor: 0, total: 1 })
+    eventsMock.mockImplementationOnce(() => new Promise((ok, fail) => { resolve = ok; reject = fail }))
+    const view = renderView(null, ACTIVE_FILE)
+    expect(await screen.findByText('1 event')).toBeTruthy()
+    view.rerender(wrapEv(null, OTHER_FILE))
+    await waitFor(() => expect(eventsMock.mock.calls.some((call) => call[0].file === OTHER_FILE)).toBe(true))
+    expect(screen.getByLabelText('Events table').getAttribute('aria-busy')).toBe('true')
+    expect(screen.queryByText('1 event')).toBeNull()
+    expect(screen.queryByText('0 events')).toBeNull()
+    expect(screen.queryByText(/No events match/)).toBeNull()
+    if (outcome === 'success') {
+      await act(async () => resolve({ events: [], next_cursor: 0, total: 0 }))
+      expect(await screen.findByText('0 events')).toBeTruthy()
+      expect(screen.getByText(/No events match/)).toBeTruthy()
+    } else {
+      await act(async () => reject(new Error('offline')))
+      expect((await screen.findByRole('alert')).textContent).toContain('offline')
+      expect(screen.queryByText('0 events')).toBeNull()
+      expect(screen.queryByText(/No events match/)).toBeNull()
+    }
+    expect(screen.queryByText('1 event')).toBeNull()
+  })
+
+  it('keeps existing rows visible during a same-file refresh', async () => {
+    let resolve!: (page: object) => void
+    eventsMock.mockResolvedValueOnce({ events: [{ pos: 4, txn_id: 0, rows_count: 0, type_name: 'QUERY' }], next_cursor: 0, total: 1 })
+    eventsMock.mockImplementationOnce(() => new Promise((ok) => { resolve = ok }))
+    const props = baseProps()
+    const view = render(<EventsView {...props} live={false} onToggleLive={() => {}} />)
+    expect(await screen.findByText('1 event')).toBeTruthy()
+    view.rerender(<EventsView {...props} filters={{ ...STABLE_FILTERS, types: ['XID'] }} live={false} onToggleLive={() => {}} />)
+    expect(screen.getByLabelText('Events table').getAttribute('aria-busy')).toBe('false')
+    expect(screen.getByText('1 event')).toBeTruthy()
+    await act(async () => resolve({ events: [], next_cursor: 0, total: 0 }))
+    expect(await screen.findByText('0 events')).toBeTruthy()
+  })
+
+  it('keeps transaction filter context without a leading separator while total is unavailable', async () => {
+    let resolve!: (page: object) => void
+    eventsMock.mockImplementationOnce(() => new Promise((ok) => { resolve = ok }))
+    render(<EventsView {...baseProps()} txnIds={[42]} live={false} onToggleLive={() => {}} />)
+    expect(screen.getByText('1 txn filter').textContent).toBe('1 txn filter')
+    await act(async () => resolve({ events: [], next_cursor: 0, total: 0 }))
+    expect(await screen.findByText('0 events · 1 txn filter')).toBeTruthy()
+  })
+
   it('retries an append at its failed cursor without losing the loaded count', async () => {
     eventsMock.mockResolvedValueOnce({ events: [{ pos: 4, txn_id: 0, rows_count: 0, type_name: 'QUERY' }], next_cursor: 42, total: 2 })
       .mockRejectedValueOnce(new Error('page unavailable'))

@@ -123,6 +123,7 @@ export default function EventsView(props: EventsViewProps) {
   // Reset collapsed groups on file switch
   useEffect(() => {
     setExpanded(true)
+    setLoading(true)
     setEvents([])
     setNextCursor(0)
     setTotal(0)
@@ -424,7 +425,7 @@ export default function EventsView(props: EventsViewProps) {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <span className="text-warning-foreground pos-wrap-marker" aria-label={wrapTitle}>
+                  <span className="text-warning-foreground pos-wrap-marker" aria-label={wrapTitle} tabIndex={0}>
                     <WrapArrow size={12} />
                   </span>
                 }
@@ -450,7 +451,11 @@ export default function EventsView(props: EventsViewProps) {
             )
           )}
         </TableCell>
-        <TableCell className="text-right tabular-nums" title={String(e.pos)}>{e.pos}</TableCell>
+        {String(e.pos).length > 10 ? (
+          <TruncCell className="text-right tabular-nums" label={String(e.pos)} />
+        ) : (
+          <TableCell className="text-right tabular-nums">{e.pos}</TableCell>
+        )}
         <TruncCell className="data-text" label={fmtTimestamp(e.ts, timezone)} />
         <TableCell>
           <KindBadge typeName={e.type_name} size="sm" />
@@ -459,21 +464,10 @@ export default function EventsView(props: EventsViewProps) {
         <TruncCell label={e.summary} className="truncate" fileId={e.type_name === 'QUERY' ? props.fileId : undefined} pos={e.pos} />
         <TableCell className="text-right tabular-nums">{e.rows_count > 0 ? e.rows_count : ''}</TableCell>
         <TableCell className="text-right tabular-nums">{fmtBytes(e.size)}</TableCell>
-        {wrapped ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <TableCell className="text-right tabular-nums" aria-label={wrapTitle} title={String(e.end_pos)}>
-                  {e.end_pos}
-                </TableCell>
-              }
-            />
-            <TooltipPopup side="top" align="center">
-              {wrapTitle}
-            </TooltipPopup>
-          </Tooltip>
+        {String(e.end_pos).length > 10 ? (
+          <TruncCell className="text-right tabular-nums" label={String(e.end_pos)} />
         ) : (
-          <TableCell className="text-right tabular-nums" title={String(e.end_pos)}>{e.end_pos}</TableCell>
+          <TableCell className="text-right tabular-nums">{e.end_pos}</TableCell>
         )}
       </TableRow>
     )
@@ -547,6 +541,8 @@ export default function EventsView(props: EventsViewProps) {
     </Empty>
   )
 
+  const showTotal = !loading && (!err || events.length > 0)
+
   return (
     <>
       <h1 className="sr-only">Events</h1>
@@ -590,8 +586,8 @@ export default function EventsView(props: EventsViewProps) {
       />
       <div className="events-footer flex shrink-0 flex-wrap items-center gap-4 border-t p-3">
         <span>
-          {!loading && (!err || events.length > 0) && (live ? `${events.length} event${events.length === 1 ? '' : 's'} (live)` : `${total} event${total === 1 ? '' : 's'}`)}
-          {props.txnIds.length ? ` · ${props.txnIds.length} txn filter${props.txnIds.length === 1 ? '' : 's'}` : ''}
+          {showTotal && (live ? `${events.length} event${events.length === 1 ? '' : 's'} (live)` : `${total} event${total === 1 ? '' : 's'}`)}
+          {props.txnIds.length ? `${showTotal ? ' · ' : ''}${props.txnIds.length} txn filter${props.txnIds.length === 1 ? '' : 's'}` : ''}
         </span>
         {!loading && !live && nextCursor > 0 && !err && (
           <Button variant="ghost" disabled={appendLoading} onClick={() => load(nextCursor, true)}
