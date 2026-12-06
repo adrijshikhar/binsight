@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import type { AdapterInfo, Settings } from '../lib/types'
 import { useColorScheme, type ThemePreference } from '../lib/colorScheme'
+import { useSettingsSource } from '../lib/displayPreferences'
 import { Dialog, DialogPopup, DialogTitle, DialogHeader, DialogPanel, DialogFooter } from '@/components/ui/dialog'
 import { Tabs, TabsList, TabsTab, TabsPanel } from '@/components/ui/tabs'
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from '@/components/ui/select'
@@ -65,6 +66,7 @@ export interface SettingsViewProps {
 
 export default function SettingsView(props: SettingsViewProps) {
   const { preference, setPreference } = useColorScheme()
+  const source = useSettingsSource()
   const [settings, setSettings] = useState<Settings | null>(null)
   const [adapters, setAdapters] = useState<AdapterInfo[]>([])
   const [loadError, setLoadError] = useState<string>('')
@@ -72,12 +74,14 @@ export default function SettingsView(props: SettingsViewProps) {
   const [busy, setBusy] = useState(false)
   const [active, setActive] = useState<SectionId>(props.initialSection ?? 'decoding')
   const importInputRef = useRef<HTMLInputElement | null>(null)
+  const adaptersRequested = useRef(false)
 
   // Number fields as numbers or null when clearing input
   const [pageSize, setPageSize] = useState<number | null>(500)
   const [port, setPort] = useState<number | null>(3306)
   const [serverId, setServerId] = useState<number | null>(1)
-  const [maxSpoolGib, setMaxSpoolGib] = useState<number | null>(0)
+  const [maxSpoolGb, setMaxSpoolGb] = useState<number | null>(0)
+  const [spoolEdited, setSpoolEdited] = useState(false)
   const [txnBytes, setTxnBytes] = useState<number | null>(0)
   const [txnRows, setTxnRows] = useState<number | null>(0)
   const [txnSeconds, setTxnSeconds] = useState<number | null>(0)
@@ -85,15 +89,17 @@ export default function SettingsView(props: SettingsViewProps) {
 
   useEffect(() => {
     let live = true
-    api
-      .settings()
-      .then((s) => {
+    if (props.opened === false) return
+    const load = source ? (source.settings ? Promise.resolve(source.settings) : null) : api.settings()
+    load
+      ?.then((s) => {
         if (!live) return
         setSettings(s)
         setPageSize(s.page_size)
         setPort(s.stream.port)
         setServerId(s.stream.server_id)
-        setMaxSpoolGib(parseFloat((s.stream.max_spool_bytes / GIB).toFixed(2)))
+        setMaxSpoolGb(s.stream.max_spool_bytes / 1_000_000_000)
+        setSpoolEdited(false)
         setTxnBytes(s.anomaly.txn_bytes)
         setTxnRows(s.anomaly.txn_rows)
         setTxnSeconds(s.anomaly.txn_seconds)
@@ -102,16 +108,16 @@ export default function SettingsView(props: SettingsViewProps) {
       .catch((e: unknown) => {
         if (live) setLoadError(e instanceof Error ? e.message : String(e))
       })
-    api
-      .adapters()
-      .then((a) => {
-        if (live) setAdapters(a)
-      })
-      .catch(() => {})
     return () => {
       live = false
     }
-  }, [])
+  }, [props.opened, source?.settings])
+
+  useEffect(() => {
+    if (props.opened === false || active !== 'decoding' || adaptersRequested.current) return
+    adaptersRequested.current = true
+    api.adapters().then(setAdapters).catch(() => { adaptersRequested.current = false })
+  }, [props.opened, active])
 
   if (props.opened === false) return null
 
@@ -128,9 +134,9 @@ export default function SettingsView(props: SettingsViewProps) {
             <DialogTitle>Settings</DialogTitle>
           </DialogHeader>
           <DialogPanel className="min-h-0 flex-1">
-            {loadError ? (
+            {(loadError || source?.error) ? (
               <Alert variant="error">
-                <AlertDescription>{loadError}</AlertDescription>
+                <AlertDescription>{loadError || source?.error}</AlertDescription>
               </Alert>
             ) : (
               'loading...'
@@ -151,7 +157,7 @@ export default function SettingsView(props: SettingsViewProps) {
     isNumericValid(pageSize, 1) &&
     isNumericValid(port, 1) &&
     isNumericValid(serverId, 1) &&
-    isNumericValid(maxSpoolGib, 0) &&
+    isNumericValid(maxSpoolGb, 0) &&
     isNumericValid(txnBytes, 0) &&
     isNumericValid(txnRows, 0) &&
     isNumericValid(txnSeconds, 0) &&
@@ -173,7 +179,7 @@ export default function SettingsView(props: SettingsViewProps) {
         ...settings.stream,
         port: port!,
         server_id: serverId!,
-        max_spool_bytes: Math.round((maxSpoolGib || 0) * GIB),
+        max_spool_bytes: spoolEdited ? Math.round(maxSpoolGb! * 1_000_000_000) : settings.stream.max_spool_bytes,
       },
     }
   }
@@ -189,6 +195,7 @@ export default function SettingsView(props: SettingsViewProps) {
       .saveSettings(payload)
       .then((saved) => {
         setSettings(saved)
+        source?.setSettings(saved)
         toastManager.add({
           type: 'info',
           title: 'Settings saved',
@@ -238,7 +245,8 @@ export default function SettingsView(props: SettingsViewProps) {
         setPageSize(s.page_size)
         setPort(s.stream.port)
         setServerId(s.stream.server_id)
-        setMaxSpoolGib(parseFloat((s.stream.max_spool_bytes / GIB).toFixed(2)))
+        setMaxSpoolGb(s.stream.max_spool_bytes / 1_000_000_000)
+        setSpoolEdited(false)
         setTxnBytes(s.anomaly.txn_bytes)
         setTxnRows(s.anomaly.txn_rows)
         setTxnSeconds(s.anomaly.txn_seconds)
@@ -654,17 +662,17 @@ export default function SettingsView(props: SettingsViewProps) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="field-max-spool">max spool (GiB)</Label>
+                      <Label htmlFor="field-max-spool">max spool (GB)</Label>
                       <NumberField
-                        value={maxSpoolGib}
-                        onValueChange={(v) => setMaxSpoolGib(v)}
+                        value={maxSpoolGb}
+                        onValueChange={(v) => { setMaxSpoolGb(v); setSpoolEdited(true) }}
                         min={0}
                         step={0.01}
                         className="w-full"
                       >
                         <NumberFieldGroup>
                           <NumberFieldDecrement aria-label="Decrease max spool" />
-                          <NumberFieldInput id="field-max-spool" aria-label="max spool (GiB)" />
+                          <NumberFieldInput id="field-max-spool" aria-label="max spool (GB)" />
                           <NumberFieldIncrement aria-label="Increase max spool" />
                         </NumberFieldGroup>
                       </NumberField>

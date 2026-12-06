@@ -44,6 +44,8 @@ vi.mock('./lib/api', async (importOriginal) => ({
     files: vi.fn(() => Promise.resolve([])),
     events: vi.fn(() => Promise.resolve({ events: [], next_cursor: 0, total: 0 })),
     tables: vi.fn(() => Promise.resolve([])),
+    detail: vi.fn(() => Promise.reject(new Error('unavailable'))),
+    diff: vi.fn(() => Promise.reject(new Error('unavailable'))),
     anomalies: vi.fn(() => Promise.resolve([])),
     streamStatus: vi.fn(() =>
       Promise.resolve({ state: 'disabled', file: '', pos: 0, last_event_ts: 0, skipped_events: 0 }),
@@ -124,6 +126,77 @@ describe('App - AppShell + tab routing', () => {
     await renderApp()
     expect(eventSourceUrls[eventSourceUrls.length - 1]).toBe('https://example.test/api/stream')
     vi.unstubAllEnvs()
+  })
+
+  it('preserves unrelated URL state and restores navigation with Back and Forward', async () => {
+    window.history.replaceState(null, '', '/?extra=keep#anchor')
+    await renderApp()
+    const before = window.history.length
+    fireEvent.click(screen.getByRole('tab', { name: 'Events' }))
+    expect(window.history.length).toBe(before + 1)
+    expect(window.location.search).toContain('extra=keep')
+    expect(window.location.hash).toBe('#anchor')
+    await act(async () => { window.history.back(); await new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true })) })
+    expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true')
+    await act(async () => { window.history.forward(); await new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true })) })
+    expect(screen.getByRole('tab', { name: 'Events' }).getAttribute('aria-selected')).toBe('true')
+    expect(window.history.length).toBe(before + 1)
+  })
+
+  it('ignores an older deep-link response after Back restores another file and event', async () => {
+    const row = (file: number, pos: number) => ({ id: pos, file_id: file, pos, end_pos: pos + 1, size: 1, ts: 0, type_code: 0, type_name: 'QUERY', server_id: 0, flags: 0, rows_count: 0, summary: '', decode_confidence: '' })
+    let resolveOld!: (page: { events: ReturnType<typeof row>[]; next_cursor: number; total: number }) => void
+    const old = new Promise<{ events: ReturnType<typeof row>[]; next_cursor: number; total: number }>((resolve) => { resolveOld = resolve })
+    vi.mocked(api.events).mockImplementation((args) => {
+      if (args.from_pos === 10) return old
+      if (args.from_pos === 20) return Promise.resolve({ events: [row(2, 20)], next_cursor: 0, total: 1 })
+      return Promise.resolve({ events: [], next_cursor: 0, total: 0 })
+    })
+    window.history.replaceState(null, '', '/?file=1&tab=events&event=10')
+    await renderApp()
+    await act(async () => {
+      window.history.pushState(null, '', '/?file=2&tab=events&event=20')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(screen.getByText(/pos 20/)).toBeTruthy())
+    await act(async () => { resolveOld({ events: [row(1, 10)], next_cursor: 0, total: 1 }) })
+    expect(screen.queryByText(/pos 10/)).toBeNull()
+    expect(screen.getByText(/pos 20/)).toBeTruthy()
+    vi.mocked(api.events).mockReset().mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
+  })
+
+  it('uses direct URL filters on the first query and replaces history when search changes', async () => {
+    window.history.replaceState(null, '', '/?file=1&tab=events&type=QUERY&db=shop&q=before&extra=keep')
+    vi.mocked(api.events).mockClear()
+    await renderApp()
+    expect(vi.mocked(api.events).mock.calls[0][0]).toMatchObject({ file: 1, type: 'QUERY', db: 'shop', q: 'before' })
+    const historyLength = window.history.length
+    const input = screen.getByPlaceholderText(/search/i)
+    fireEvent.change(input, { target: { value: 'after' } })
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('after'))
+    expect(new URLSearchParams(window.location.search).get('extra')).toBe('keep')
+    expect(window.history.length).toBe(historyLength)
+  })
+
+  it('restores the underlying data view from a shareable overlay URL', async () => {
+    window.history.replaceState(null, '', '/?tab=settings&view=events')
+    await renderApp()
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('tab', { name: 'Events' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('keeps a selected row without requiring a second event request', async () => {
+    const row = { id: 7, file_id: 1, pos: 7, end_pos: 8, size: 1, ts: 0, type_code: 0, type_name: 'QUERY', server_id: 0, flags: 0, rows_count: 0, summary: 'seeded row', decode_confidence: '' }
+    vi.mocked(api.events).mockImplementation((args) => args.from_pos === 7
+      ? Promise.reject(new Error('seek unavailable'))
+      : Promise.resolve({ events: [row], next_cursor: 0, total: 1 }))
+    window.history.replaceState(null, '', '/?file=1&tab=events')
+    await renderApp()
+    await waitFor(() => expect(api.events).toHaveBeenCalled())
+    fireEvent.keyDown(window, { key: 'j' })
+    expect(await screen.findByText(/pos 7/)).toBeTruthy()
+    expect(api.events).not.toHaveBeenCalledWith(expect.objectContaining({ from_pos: 7, to_pos: 7 }))
+    vi.mocked(api.events).mockReset().mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
   })
 
   it('renders the 6 data tabs', async () => {

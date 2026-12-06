@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
-import { fmtBytes } from '../lib/format'
+import { fmtBytes, fmtDuration, fmtInt } from '../lib/format'
 import { clickable, clickableRow } from '../lib/a11y'
 import MetricsCharts from '../components/MetricsCharts'
 import type { Anomaly, BinlogFile, FileMetrics, TypeCount } from '../lib/types'
@@ -22,13 +22,6 @@ const ROW_TYPES = new Set([
   'DELETE_ROWS_V2',
   'DELETE_ROWS_V1',
 ])
-
-// fmtDuration renders a second count compactly, e.g. 5 -> "5s", 3700 -> "1h 1m".
-function fmtDuration(sec: number): string {
-  if (sec < 60) return `${sec}s`
-  if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`
-  return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`
-}
 
 export interface OverviewViewProps {
   file: BinlogFile
@@ -197,7 +190,7 @@ export default function OverviewView({
               <span className="section-heading">Row Mutations</span>
               <span>
                 {mutationCounts.length > 0
-                  ? `${mutationCounts.reduce((n, c) => n + c.rows_total, 0).toLocaleString()} rows affected`
+                  ? `${fmtInt(mutationCounts.reduce((n, c) => n + c.rows_total, 0))} rows affected`
                   : '0 rows'}
               </span>
             </div>
@@ -226,11 +219,11 @@ export default function OverviewView({
                         <TableCell>
                           <KindBadge typeName={c.type_name} size="sm" />
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">{c.count.toLocaleString()}</TableCell>
+                        <TableCell className="text-right tabular-nums">{fmtInt(c.count)}</TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {c.rows_total > 0 ? c.rows_total.toLocaleString() : '-'}
+                          {fmtInt(c.rows_total)}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">{bytes ? fmtBytes(bytes) : '-'}</TableCell>
+                        <TableCell className="text-right tabular-nums">{fmtBytes(bytes)}</TableCell>
                       </TableRow>
                     )
                   })}
@@ -287,7 +280,7 @@ export default function OverviewView({
             <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
                 <CardDescription>events</CardDescription>
-                <CardTitle className="metric-value">{metrics.events.toLocaleString()}</CardTitle>
+                <CardTitle className="metric-value">{fmtInt(metrics.events)}</CardTitle>
                 <CardDescription>
                   {metrics.events_per_sec.toFixed(1)}/s · {fmtBytes(metrics.bytes_per_sec)}/s
                 </CardDescription>
@@ -297,13 +290,13 @@ export default function OverviewView({
               <CardHeader>
                 <CardDescription>time span</CardDescription>
                 <CardTitle className="metric-value">{fmtDuration(metrics.span_sec)}</CardTitle>
-                <CardDescription>{metrics.txns.count.toLocaleString()} txns</CardDescription>
+                <CardDescription>{fmtInt(metrics.txns.count)} txns</CardDescription>
               </CardHeader>
             </Card>
             <Card data-density="compact" className="min-w-40 flex-1 basis-40">
               <CardHeader>
                 <CardDescription>decode</CardDescription>
-                <CardTitle className="metric-value">{metrics.decode.full.toLocaleString()} full</CardTitle>
+                <CardTitle className="metric-value">{fmtInt(metrics.decode.full)} full</CardTitle>
                 {decodeWarn && <Badge variant="warning">Incomplete decoding</Badge>}
                 <CardDescription>
                   {metrics.decode.partial} partial · {metrics.decode.none} none · {metrics.decode.errors} err
@@ -349,7 +342,7 @@ export default function OverviewView({
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{e.txn_id ? `#${e.txn_id}` : '-'}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmtBytes(e.size)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{e.pos.toLocaleString()}</TableCell>
+                      <TableCell className="text-right tabular-nums">{e.pos}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -385,8 +378,8 @@ export default function OverviewView({
                           `#${t.id}`
                         )}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums">{t.events.toLocaleString()}</TableCell>
-                      <TableCell className="text-right tabular-nums">{t.rows.toLocaleString()}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtInt(t.events)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtInt(t.rows)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -423,20 +416,20 @@ export default function OverviewView({
                         <TableCell>
                           <KindBadge typeName={c.type_name} size="sm" />
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">{c.count.toLocaleString()}</TableCell>
+                        <TableCell className="text-right tabular-nums">{fmtInt(c.count)}</TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {isRow && c.rows_total > 0 ? c.rows_total.toLocaleString() : ''}
+                          {isRow ? fmtInt(c.rows_total) : ''}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">{bytes ? fmtBytes(bytes) : ''}</TableCell>
+                        <TableCell className="text-right tabular-nums">{fmtBytes(bytes)}</TableCell>
                       </TableRow>
                     )
                   })}
                   <TableRow>
                     <TableCell>total</TableCell>
-                    <TableCell className="text-right tabular-nums">{totalEvents.toLocaleString()}</TableCell>
-                    <TableCell className="text-right tabular-nums">{totalRows.toLocaleString()}</TableCell>
+                    <TableCell className="text-right tabular-nums">{fmtInt(totalEvents)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{fmtInt(totalRows)}</TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {fmtBytes(metrics?.event_size.total ?? 0)}
+                      {fmtBytes(metrics?.event_size.total)}
                     </TableCell>
                   </TableRow>
                 </TableBody>

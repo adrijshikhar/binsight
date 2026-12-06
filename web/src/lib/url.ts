@@ -7,6 +7,7 @@
 export interface UrlState {
   file?: number
   tab?: string
+  view?: string
   type?: string // comma-separated event types (multi-select)
   db?: string
   table?: string
@@ -24,11 +25,13 @@ export function parseUrlState(search: string): UrlState {
   const state: UrlState = {}
   const file = p.get('file')
   if (file !== null) {
-    const n = parseInt(file, 10)
-    if (!Number.isNaN(n) && n > 0) state.file = n
+    const n = Number(file)
+    if (/^\d+$/.test(file) && Number.isSafeInteger(n) && n > 0) state.file = n
   }
   const tab = p.get('tab')
   if (tab) state.tab = tab
+  const view = p.get('view')
+  if (view) state.view = view
   const type = p.get('type')
   if (type) state.type = type
   const db = p.get('db')
@@ -41,8 +44,8 @@ export function parseUrlState(search: string): UrlState {
   if (txn) state.txn = txn
   const event = p.get('event')
   if (event !== null) {
-    const n = parseInt(event, 10)
-    if (!Number.isNaN(n) && n > 0) state.event = n
+    const n = Number(event)
+    if (/^\d+$/.test(event) && Number.isSafeInteger(n) && n > 0) state.event = n
   }
   return state
 }
@@ -55,6 +58,7 @@ export function buildUrlState(state: UrlState): string {
   const p = new URLSearchParams()
   if (state.file && state.file > 0) p.set('file', String(state.file))
   if (state.tab) p.set('tab', state.tab)
+  if (state.view) p.set('view', state.view)
   if (state.type) p.set('type', state.type)
   if (state.db) p.set('db', state.db)
   if (state.table) p.set('table', state.table)
@@ -76,12 +80,12 @@ export function readUrlState(): UrlState {
  * EventsView writes file/type/db/table/q) don't strip each other's keys.
  * Pass a key as `undefined` to clear it.
  */
-export function writeUrlState(state: UrlState): void {
+export function writeUrlState(state: UrlState, historyState: unknown = window.history.state): void {
   if (typeof window === 'undefined') return
-  const next = buildUrlState({ ...readUrlState(), ...state })
+  const next = mergeUrlState(state)
   const current = window.location.search.replace(/^\?/, '')
   if (next !== current) {
-    window.history.replaceState(null, '', next ? `?${next}` : window.location.pathname)
+    window.history.replaceState(historyState, '', `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`)
   }
 }
 
@@ -91,11 +95,20 @@ export function writeUrlState(state: UrlState): void {
  * the site. Used for navigation transitions; live edits (search typing) keep
  * using writeUrlState to avoid flooding the history stack.
  */
-export function pushUrlState(state: UrlState): void {
+export function pushUrlState(state: UrlState, historyState: unknown = window.history.state): void {
   if (typeof window === 'undefined') return
-  const next = buildUrlState({ ...readUrlState(), ...state })
+  const next = mergeUrlState(state)
   const current = window.location.search.replace(/^\?/, '')
   if (next !== current) {
-    window.history.pushState(null, '', next ? `?${next}` : window.location.pathname)
+    window.history.pushState(historyState, '', `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`)
   }
+}
+
+function mergeUrlState(state: UrlState): string {
+  const params = new URLSearchParams(window.location.search)
+  for (const [key, value] of Object.entries(state)) {
+    if (value === undefined || value === '' || value === 0) params.delete(key)
+    else params.set(key, String(value))
+  }
+  return params.toString()
 }

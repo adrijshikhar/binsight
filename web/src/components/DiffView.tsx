@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
+import { ExactInteger } from '../lib/types'
 import type { DiffResult, RowImage } from '../lib/types'
 
 // ── Shared primitives ─────────────────────────────────────────────────────
@@ -76,7 +77,7 @@ function RowGrid({ row, colTypes, index }: { row: RowImage; colTypes: string[]; 
         {Array.from({ length: n }, (_, i) => {
           const b = row.before?.[i]
           const a = row.after?.[i]
-          const changed = row.before && row.after && JSON.stringify(b) !== JSON.stringify(a)
+          const changed = row.before && row.after && evidenceJSON(b) !== evidenceJSON(a)
           const added = !row.before && Boolean(row.after)
           return (
             <TableRow key={i}>
@@ -101,9 +102,25 @@ function RowGrid({ row, colTypes, index }: { row: RowImage; colTypes: string[]; 
   )
 }
 
+function evidenceJSON(value: unknown): string | undefined {
+  if (value instanceof ExactInteger) return value.token
+  if (Array.isArray(value)) return `[${value.map((item) => evidenceJSON(item) ?? 'null').join(',')}]`
+  if (value && typeof value === 'object') {
+    return `{${Object.entries(value)
+      .flatMap(([key, item]) => {
+        const encoded = evidenceJSON(item)
+        return encoded === undefined ? [] : [`${JSON.stringify(key)}:${encoded}`]
+      })
+      .join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
 function fmtVal(v: unknown): string {
   if (v === null || v === undefined) return 'NULL'
-  if (typeof v === 'object') return JSON.stringify(v)
+  if (v instanceof ExactInteger) return v.token
+  if (typeof v === 'string') return JSON.stringify(v)
+  if (typeof v === 'object') return evidenceJSON(v) ?? ''
   return String(v)
 }
 

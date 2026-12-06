@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { fmtBytes, fmtInt } from '../lib/format'
 import { clickable } from '../lib/a11y'
 import type { TableStat } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
@@ -38,7 +39,7 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
     }
   }, [props.fileId, fetchKey])
 
-  const totalBytes = tables.reduce((n, t) => n + t.bytes_total, 0) || 1
+  const totalBytes = tables.reduce((n, t) => n + t.bytes_total, 0)
   const totalRows = tables.reduce((n, t) => n + t.rows_total, 0)
   const totalIns = tables.reduce((n, t) => n + t.inserts, 0)
   const totalUpd = tables.reduce((n, t) => n + t.updates, 0)
@@ -72,9 +73,9 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
               {tables.length} {tables.length === 1 ? 'Table' : 'Tables'} Indexed
             </span>
             <span>·</span>
-            <span>{totalRows.toLocaleString()} mutations</span>
+            <span>{fmtInt(totalRows)} mutations</span>
             <span>·</span>
-            <span>{(totalBytes / 1024).toFixed(1)} KB payload</span>
+            <span>{fmtBytes(totalBytes)} payload</span>
           </div>
           <div className="flex items-center gap-2">
             <Badge variant="success" size="sm" data-kind="WRITE">
@@ -123,8 +124,8 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
                   </Badge>
                 </div>
                 <CardDescription>
-                  {t.rows_total} rows · {(t.bytes_total / 1024).toFixed(1)}K ·{' '}
-                  {((t.bytes_total / totalBytes) * 100).toFixed(1)}% of table bytes
+                  {fmtInt(t.rows_total)} rows · {fmtBytes(t.bytes_total)} ·{' '}
+                  {(totalBytes ? (t.bytes_total / totalBytes) * 100 : 0).toFixed(1)}% of table bytes
                 </CardDescription>
               </CardPanel>
             </Card>
