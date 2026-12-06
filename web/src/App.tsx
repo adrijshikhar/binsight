@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { Tabs, TabsList, TabsTab } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { Dialog, DialogPopup, DialogTitle, DialogHeader, DialogPanel } from '@/components/ui/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { IconAlertTriangle, IconArrowLeft, IconBinary, IconDatabase, IconSettings } from '@tabler/icons-react'
@@ -10,7 +11,7 @@ import type { Anomaly, BinlogFile, EventRow, Severity, StreamStatus } from './li
 import Sidebar from './components/Sidebar'
 import { readUrlState, writeUrlState, pushUrlState, type UrlState } from './lib/url'
 import { emptyFilters, type Filters } from './components/FilterBar'
-import { SSEContext, type IndexEvent } from './lib/sse'
+import { IndexEventBusContext, createIndexEventBus } from './lib/sse'
 import {
   loadPrefs,
   savePrefs,
@@ -18,17 +19,18 @@ import {
   loadDrawerWidth,
   saveDrawerWidth,
   clampDrawerWidth,
+  resolvePaneWidths,
 } from './lib/sidebarPrefs'
-import EventsView from './views/EventsView'
-import OverviewView from './views/OverviewView'
-import TxnsView from './views/TxnsView'
-import TablesView from './views/TablesView'
-import AnomaliesView from './views/AnomaliesView'
-import SchemaView from './views/SchemaView'
-import SettingsView from './views/SettingsView'
-import ArchitectureView from './views/ArchitectureView'
-import Drawer from './components/Drawer'
-import { Agentation } from 'agentation'
+const EventsView = lazy(() => import('./views/EventsView'))
+const OverviewView = lazy(() => import('./views/OverviewView'))
+const TxnsView = lazy(() => import('./views/TxnsView'))
+const TablesView = lazy(() => import('./views/TablesView'))
+const AnomaliesView = lazy(() => import('./views/AnomaliesView'))
+const SchemaView = lazy(() => import('./views/SchemaView'))
+const SettingsView = lazy(() => import('./views/SettingsView'))
+const ArchitectureView = lazy(() => import('./views/ArchitectureView'))
+const Drawer = lazy(() => import('./components/Drawer'))
+const Agentation = import.meta.env.DEV ? lazy(() => import('agentation').then(({ Agentation }) => ({ default: Agentation }))) : null
 
 function agentationStorageAvailable() {
   try {
@@ -119,12 +121,11 @@ export default function App() {
   const [navAction, setNavAction] = useState(0)
   const navigate = () => { pushNext.current = true; setNavAction((n) => n + 1) }
   const [filesErr, setFilesErr] = useState<string>('')
-  const [lastIndexEvent, setLastIndexEvent] = useState<IndexEvent | null>(null)
   const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null)
+  const [transportStatus, setTransportStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting')
   const [anomalies, setAnomalies] = useState<Anomaly[]>([])
   const [live, setLive] = useState(false)
-  // Monotonic SSE sequence; starts at 1 on first event (0 = "no event yet" sentinel).
-  const sseSeqRef = useRef(0)
+  const [indexBus] = useState(createIndexEventBus)
 
   // Live follow mode is per-file: reset when active file changes
   useEffect(() => {
@@ -134,65 +135,92 @@ export default function App() {
   // Sidebar layout: collapsed (icon rail) + expanded width, persisted to
   // localStorage so the layout survives reloads.
   const [sidebar, setSidebar] = useState(loadPrefs)
+  const paneRef = useRef<HTMLDivElement>(null)
+  const [paneWidth, setPaneWidth] = useState(() => window.innerWidth)
+  useEffect(() => {
+    const pane = paneRef.current
+    if (!pane) return
+    const measure = () => setPaneWidth(pane.getBoundingClientRect().width || window.innerWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(pane)
+    return () => observer.disconnect()
+  }, [])
   useEffect(() => {
     savePrefs(sidebar)
   }, [sidebar])
-  const toggleSidebar = () => setSidebar((s) => ({ ...s, collapsed: !s.collapsed }))
+  const toggleSidebar = () => setSidebar((s) => ({ ...s, collapsed: panes.collapsed ? false : true }))
 
-  // Drag the right edge to resize the expanded sidebar. Tracks the pointer on
-  // window so the drag continues even when the cursor leaves the thin handle.
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault()
-    const startX = e.clientX
-    const startW = sidebar.width
-    const onMove = (ev: PointerEvent) =>
-      setSidebar((s) => ({ ...s, width: clampWidth(startW + (ev.clientX - startX)) }))
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      document.body.style.userSelect = ''
-    }
-    document.body.style.userSelect = 'none'
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }
-
-  // Drawer (right panel) width: drag its LEFT edge - moving left widens it.
   const [drawerWidth, setDrawerWidth] = useState(loadDrawerWidth)
   useEffect(() => {
     saveDrawerWidth(drawerWidth)
   }, [drawerWidth])
-  const startDrawerResize = (e: React.PointerEvent) => {
+  const drawerOpen = !!selected && tab === 'events'
+  const panes = resolvePaneWidths(paneWidth, sidebar, drawerWidth, drawerOpen)
+  const sidebarConstrained = resolvePaneWidths(paneWidth, { ...sidebar, collapsed: false }, drawerWidth, drawerOpen).collapsed
+  const resizeCleanup = useRef<(() => void) | null>(null)
+  useEffect(() => () => resizeCleanup.current?.(), [])
+  useEffect(() => {
+    resizeCleanup.current?.()
+  }, [drawerOpen, panes.collapsed])
+  const setSidebarWidth = (width: number) => {
+    const desired = clampWidth(width)
+    const effective = resolvePaneWidths(paneWidth, { ...sidebar, width: desired }, drawerWidth, drawerOpen).sidebar
+    setSidebar((s) => ({ ...s, width: effective }))
+  }
+  const setInspectorWidth = (width: number) => {
+    const desired = clampDrawerWidth(width)
+    setDrawerWidth(resolvePaneWidths(paneWidth, sidebar, desired, drawerOpen).drawer)
+  }
+  const startDrag = (e: React.PointerEvent, initial: number, update: (width: number) => void, direction: number) => {
     e.preventDefault()
+    resizeCleanup.current?.()
+    const handle = e.currentTarget
+    const pointerId = e.pointerId
     const startX = e.clientX
-    const startW = drawerWidth
-    const onMove = (ev: PointerEvent) => setDrawerWidth(clampDrawerWidth(startW + (startX - ev.clientX)))
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      document.body.style.userSelect = ''
+    const previousUserSelect = document.body.style.userSelect
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) update(initial + direction * (ev.clientX - startX))
     }
+    const end = (ev?: PointerEvent) => {
+      if (ev && ev.pointerId !== pointerId) return
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      handle.removeEventListener('lostpointercapture', end as EventListener)
+      document.body.style.userSelect = previousUserSelect
+      resizeCleanup.current = null
+    }
+    resizeCleanup.current = end
     document.body.style.userSelect = 'none'
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    handle.addEventListener('lostpointercapture', end as EventListener)
+    handle.setPointerCapture?.(pointerId)
   }
 
-  useEffect(() => {
-    let current = true
-    setAnomalies([])
-    if (fileId) api.anomalies(fileId)
-      .then((items) => { if (current) setAnomalies(items) })
-      .catch(() => { if (current) setAnomalies([]) })
-    return () => { current = false }
-  }, [fileId])
-
-  // Ref to the current fileId so refreshFiles stays referentially stable - the
-  // SSE connection + poll interval are then set up once, not torn down and
-  // recreated on every file switch.
   const fileIdRef = useRef(fileId)
   fileIdRef.current = fileId
-
   const filesRequest = useRef(0)
+  const anomaliesRequest = useRef(0)
+  const streamRequest = useRef(0)
+
+  const refreshAnomalies = useCallback((id: number) => {
+    const request = ++anomaliesRequest.current
+    api.anomalies(id).then((items) => {
+      if (request === anomaliesRequest.current && fileIdRef.current === id) {
+        setAnomalies((previous) => JSON.stringify(previous) === JSON.stringify(items) ? previous : items)
+      }
+    }).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    ++anomaliesRequest.current
+    setAnomalies([])
+    if (fileId) refreshAnomalies(fileId)
+  }, [fileId, refreshAnomalies])
+
   const refreshFiles = useCallback(() => {
     const request = ++filesRequest.current
     const requestedFile = fileIdRef.current
@@ -200,7 +228,7 @@ export default function App() {
       .files()
       .then((fs) => {
         if (request !== filesRequest.current) return
-        setFiles(fs)
+        setFiles((previous) => JSON.stringify(previous) === JSON.stringify(fs) ? previous : fs)
         setFilesErr('')
         const fid = fileIdRef.current
         if (fid !== requestedFile) return
@@ -222,49 +250,59 @@ export default function App() {
   useEffect(() => {
     refreshFiles()
     const es = new EventSource(apiUrl('/api/stream'))
-    // Trailing-edge debounce: refresh 750ms after the last SSE message,
-    // coalescing bursts to avoid a refresh storm during active indexing.
     let sseTimer: ReturnType<typeof setTimeout> | undefined
+    const refreshStream = () => {
+      const request = ++streamRequest.current
+      api.streamStatus().then((status) => {
+        if (request === streamRequest.current) setStreamStatus((previous) => JSON.stringify(previous) === JSON.stringify(status) ? previous : status)
+      }).catch(() => {})
+    }
+    const reconcile = () => {
+      refreshFiles()
+      refreshStream()
+      if (fileIdRef.current) refreshAnomalies(fileIdRef.current)
+      indexBus.reconcile()
+    }
+    refreshStream()
+    es.onopen = () => {
+      setTransportStatus('connected')
+      reconcile()
+    }
+    es.onerror = () => setTransportStatus('disconnected')
     es.onmessage = (e) => {
-      clearTimeout(sseTimer)
-      sseTimer = setTimeout(refreshFiles, 750)
       try {
-        const m: unknown = JSON.parse(e.data)
-        if (typeof m === 'object' && m !== null && 'type' in m) {
-          const rec = m as Record<string, unknown>
-          if (
-            rec.type === 'stream_status' &&
-            typeof rec.status === 'object' &&
-            rec.status !== null &&
-            typeof (rec.status as Record<string, unknown>).state === 'string'
-          ) {
-            setStreamStatus(rec.status as StreamStatus)
-          } else if ('file_id' in rec && typeof rec.file_id === 'number' && typeof rec.type === 'string') {
-            setLastIndexEvent({ type: rec.type, file_id: rec.file_id, seq: ++sseSeqRef.current })
+        const rec = JSON.parse(e.data) as Record<string, unknown>
+        if (!rec || typeof rec !== 'object') return
+        if (rec.type === 'stream_status' && typeof rec.status === 'object' && rec.status !== null && typeof (rec.status as Record<string, unknown>).state === 'string') {
+          ++streamRequest.current
+          const status = rec.status as StreamStatus
+          setStreamStatus((previous) => JSON.stringify(previous) === JSON.stringify(status) ? previous : status)
+        } else if (typeof rec.file_id === 'number' && typeof rec.type === 'string') {
+          if (rec.type === 'index_done' || rec.type === 'anomalies_done') indexBus.publish({ type: rec.type, file_id: rec.file_id })
+          if (rec.type === 'anomalies_done' && rec.file_id === fileIdRef.current) refreshAnomalies(rec.file_id)
+          if (rec.type === 'index_start' || rec.type === 'index_done' || rec.type === 'index_error' || rec.type === 'anomalies_done') {
+            clearTimeout(sseTimer)
+            sseTimer = setTimeout(refreshFiles, 750)
           }
         }
       } catch (ex) {
-        // SyntaxError = non-JSON keep-alive/comment line (expected). Anything
-        // else is an unexpected payload worth surfacing.
         if (!(ex instanceof SyntaxError)) console.warn('sse: unexpected payload', ex)
       }
     }
-    // Steady-state poll every 5s.
-    const t = setInterval(refreshFiles, 5000)
-    // Poll stream status every 10s as fallback when SSE stream_status messages are absent.
-    const streamPoll = setInterval(() => {
-      api
-        .streamStatus()
-        .then(setStreamStatus)
-        .catch(() => {})
-    }, 10000)
+    const filesPoll = setInterval(refreshFiles, 5000)
+    const reconcilePoll = setInterval(reconcile, 30000)
+    const streamPoll = setInterval(refreshStream, 10000)
     return () => {
+      ++filesRequest.current
+      ++anomaliesRequest.current
+      ++streamRequest.current
       es.close()
-      clearInterval(t)
+      clearInterval(filesPoll)
+      clearInterval(reconcilePoll)
       clearInterval(streamPoll)
       clearTimeout(sseTimer)
     }
-  }, [refreshFiles])
+  }, [refreshFiles, refreshAnomalies, indexBus])
 
   // Resolve the selected pair together; stale responses never replace a newer selection.
   useEffect(() => {
@@ -358,7 +396,7 @@ export default function App() {
                 : t
 
   return (
-    <SSEContext.Provider value={lastIndexEvent}>
+    <IndexEventBusContext.Provider value={indexBus}>
       <div className="app-prose flex h-dvh w-full flex-col overflow-hidden bg-background">
         <a className="skip-link" href="#main-content" onClick={(event) => {
           event.preventDefault()
@@ -381,11 +419,14 @@ export default function App() {
             {file && (
               <div className="flex items-center gap-1 min-w-0">
                 <span />
-                <span className="truncate">
-                  {file.path.split('/').slice(0, -1).join('/') || '/'}
-                  <span className="mx-1">/</span>
-                  <span>{file.path.split('/').pop()}</span>
-                </span>
+                <Tooltip>
+                  <TooltipTrigger render={<span className="truncate" tabIndex={0} />}>
+                    {file.path.split('/').slice(0, -1).join('/') || '/'}
+                    <span className="mx-1">/</span>
+                    <span>{file.path.split('/').pop()}</span>
+                  </TooltipTrigger>
+                  <TooltipPopup className="trunc-popup">{file.path}</TooltipPopup>
+                </Tooltip>
               </div>
             )}
           </div>
@@ -411,17 +452,18 @@ export default function App() {
           </div>
         </header>
 
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div ref={paneRef} className="relative flex min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
           {true && (
             <nav
               className="relative h-full shrink-0 overflow-hidden border-r"
-              style={{ width: sidebar.collapsed ? 48 : sidebar.width }}
+              style={{ width: panes.sidebar }}
               aria-label="Binlog files"
             >
               <Sidebar
                 files={files}
                 activeId={fileId}
-                collapsed={sidebar.collapsed}
+                collapsed={panes.collapsed}
+                constrained={sidebarConstrained}
                 onToggle={toggleSidebar}
                 onSelect={(id) => {
                   navigate()
@@ -442,29 +484,30 @@ export default function App() {
                   setArchitectureOpen(true)
                 }}
                 streamStatus={streamStatus ?? undefined}
+                transportStatus={transportStatus}
               />
-              {!sidebar.collapsed && (
+              {!panes.collapsed && (
                 <div
-                  onPointerDown={startResize}
+                  onPointerDown={(e) => startDrag(e, panes.sidebar, setSidebarWidth, 1)}
                   onKeyDown={(e: React.KeyboardEvent) => {
                     const STEP = 20
                     if (e.key === 'ArrowRight') {
                       e.preventDefault()
-                      setSidebar((s) => ({ ...s, width: clampWidth(s.width + STEP) }))
+                      setSidebarWidth(panes.sidebar + STEP)
                     } else if (e.key === 'ArrowLeft') {
                       e.preventDefault()
-                      setSidebar((s) => ({ ...s, width: clampWidth(s.width - STEP) }))
+                      setSidebarWidth(panes.sidebar - STEP)
                     }
                   }}
                   role="separator"
                   aria-orientation="vertical"
                   aria-label="Resize sidebar"
-                  aria-valuenow={sidebar.width}
+                  aria-valuenow={panes.sidebar}
                   aria-valuemin={150}
                   aria-valuemax={480}
                   tabIndex={0}
                   title="Drag or use Arrow keys to resize"
-                  className="absolute inset-y-0 right-0 w-1 cursor-col-resize"
+                  className="absolute inset-y-0 right-0 z-10 w-2 cursor-col-resize"
                 />
               )}
             </nav>
@@ -510,6 +553,7 @@ export default function App() {
 
               {/* Tab content - animated on tab switch */}
               <div ref={activePanelRef} className="flex min-h-0 flex-1 flex-col overflow-auto">
+                <Suspense fallback={<div role="status" className="p-6">Loading...</div>}>
                 {tab === 'overview' && (
                   <div
                     id="tabpanel-overview"
@@ -615,41 +659,42 @@ export default function App() {
                     {fileId > 0 && <SchemaView fileId={fileId} onOpenEvent={openEvent} />}
                   </div>
                 )}
+                </Suspense>
               </div>
             </div>
           </main>
 
           {selected && tab === 'events' && (
-            <div className="h-full shrink-0 overflow-hidden border-l" style={{ width: drawerWidth }}>
-              <Drawer
+            <div className="h-full shrink-0 overflow-hidden border-l" style={{ width: panes.drawer }}>
+              <Suspense fallback={<div role="status" className="p-6">Loading...</div>}><Drawer
                 fileId={fileId}
                 event={selected}
-                width={drawerWidth}
-                onResizeStart={startDrawerResize}
-                onWidthChange={setDrawerWidth}
+                width={panes.drawer}
+                onResizeStart={(e) => startDrag(e, panes.drawer, setInspectorWidth, -1)}
+                onWidthChange={setInspectorWidth}
                 onClose={() => { navigate(); setSelected(null); setSelectedPos(undefined) }}
-              />
+              /></Suspense>
             </div>
           )}
         </div>
       </div>
-      <SettingsView opened={settingsOpen} onClose={() => { navigate(); setSettingsOpen(false) }} initialSection={settingsSection} onOpenArchitecture={() => { navigate(); setSettingsOpen(false); setArchitectureOpen(true) }} />
+      {settingsOpen && <Suspense fallback={null}><SettingsView opened onClose={() => { navigate(); setSettingsOpen(false) }} initialSection={settingsSection} onOpenArchitecture={() => { navigate(); setSettingsOpen(false); setArchitectureOpen(true) }} /></Suspense>}
       <Dialog open={architectureOpen} onOpenChange={(open) => { navigate(); setArchitectureOpen(open) }}>
         <DialogPopup className="max-w-5xl" closeProps={{ 'aria-label': 'Close architecture' }}>
           <DialogHeader>
             <DialogTitle className="sr-only">Architecture</DialogTitle>
           </DialogHeader>
           <DialogPanel className="min-h-0 overflow-auto">
-            <ArchitectureView key={architectureOpen ? 'architecture-open' : 'architecture-closed'} />
+            {architectureOpen && <Suspense fallback={<div role="status">Loading...</div>}><ArchitectureView /></Suspense>}
           </DialogPanel>
         </DialogPopup>
       </Dialog>
-      {agentationAvailable && <Agentation endpoint="http://localhost:4747" />}
-    </SSEContext.Provider>
+      {agentationAvailable && Agentation && <Suspense fallback={null}><Agentation endpoint="http://localhost:4747" /></Suspense>}
+    </IndexEventBusContext.Provider>
   )
 }
 
 const showAgentation =
   typeof window !== 'undefined' &&
   import.meta.env.MODE !== 'test' &&
-  (import.meta.env.DEV || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  import.meta.env.DEV

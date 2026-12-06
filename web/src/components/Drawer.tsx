@@ -124,7 +124,7 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
           <TooltipTrigger
             render={
               <div
-                className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize"
+                className="absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize"
                 onPointerDown={onResizeStart}
                 onKeyDown={(e: React.KeyboardEvent) => {
                   if (!onWidthChange || typeof width !== 'number') return
@@ -174,33 +174,6 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
         </div>
       </div>
 
-      {/* pos-wrap explainer */}
-      {wrapped && (
-        <div className="m-4 space-y-2">
-          <div className="text-warning-foreground">
-            <WrapArrow /> uint32 end_log_pos overflow - this event crosses 4 GiB
-          </div>
-          <p>
-            This event&apos;s byte range spans the {fmtBytes(boundary)} ({String(boundary)}) mark. The binlog event
-            header stores <code>end_log_pos</code> as a <strong>uint32</strong>, which wraps at 4 GiB, so on disk the
-            server records this event&apos;s end position as the small value below - not its real offset.
-          </p>
-          <KV
-            pairs={[
-              ['True end offset (shown here)', String(event.end_pos)],
-              ['On-disk end_log_pos (server, uint32)', String(wrappedEndPos)],
-              ['4 GiB boundary crossed', String(boundary)],
-            ]}
-          />
-          <p>
-            The viewer reconstructs the true offset with a running byte accumulator, so positions stay monotonic. Using
-            the raw wrapped value (as MySQL&apos;s own <code>mysqlbinlog</code> does) would make every event after this
-            one collide with early-file positions and the file would re-index endlessly. Only files &gt; 4 GiB hit this
-            - and only a single transaction &gt; 4 GiB can produce such a file (rotation defers until COMMIT).
-          </p>
-        </div>
-      )}
-
       {/* Per-tab error banner */}
       {err && (
         <Alert variant="error" className="flex items-center justify-between">
@@ -213,7 +186,7 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
 
       {/* Tab strip + panels */}
       <Tabs value={tab} onValueChange={(v) => v && setTab(v as Tab)} className="flex min-h-0 flex-1 flex-col">
-        <TabsList size="sm" className="shrink-0" aria-label="Event inspector">
+        <TabsList variant="underline" className="shrink-0" aria-label="Event inspector">
           {tabs.map((t) => (
             <TabsTab key={t} value={t}>
               {tabLabel(t)}
@@ -221,19 +194,46 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
           ))}
         </TabsList>
 
-        <TabsPanel value="details" className="min-h-0 flex-1 overflow-auto p-4">
+        <TabsPanel value="details" className="inspector-panel min-h-0 min-w-0 flex-1 overflow-auto p-4">
+          {/* pos-wrap explainer */}
+          {wrapped && (
+            <div className="m-4 space-y-2">
+              <div className="text-warning-foreground">
+                <WrapArrow /> uint32 end_log_pos overflow - this event crosses 4 GiB
+              </div>
+              <p>
+                This event&apos;s byte range spans the {fmtBytes(boundary)} ({boundary.toLocaleString()}) mark. The binlog
+                event header stores <code>end_log_pos</code> as a <strong>uint32</strong>, which wraps at 4 GiB, so on disk
+                the server records this event&apos;s end position as the small value below - not its real offset.
+              </p>
+              <KV
+                pairs={[
+                  ['True end offset (shown here)', event.end_pos.toLocaleString()],
+                  ['On-disk end_log_pos (server, uint32)', wrappedEndPos.toLocaleString()],
+                  ['4 GiB boundary crossed', boundary.toLocaleString()],
+                ]}
+              />
+              <p>
+                The viewer reconstructs the true offset with a running byte accumulator, so positions stay monotonic. Using
+                the raw wrapped value (as MySQL&apos;s own <code>mysqlbinlog</code> does) would make every event after this
+                one collide with early-file positions and the file would re-index endlessly. Only files &gt; 4 GiB hit this
+                - and only a single transaction &gt; 4 GiB can produce such a file (rotation defers until COMMIT).
+              </p>
+            </div>
+          )}
+
           <DetailsTab detail={detail} />
         </TabsPanel>
 
-        <TabsPanel value="diff" className="min-h-0 flex-1 overflow-auto p-4">
+        <TabsPanel value="diff" className="inspector-panel min-h-0 min-w-0 flex-1 overflow-auto p-4">
           <DiffView diff={diff} />
         </TabsPanel>
 
-        <TabsPanel value="hex" className="min-h-0 flex-1 overflow-auto p-4">
+        <TabsPanel value="hex" className="inspector-panel min-h-0 min-w-0 flex-1 overflow-auto p-4">
           <HexView fileId={fileId} pos={event.pos} />
         </TabsPanel>
 
-        <TabsPanel value="json" className="min-h-0 flex-1 overflow-auto p-4">
+        <TabsPanel value="json" className="inspector-panel min-h-0 min-w-0 flex-1 overflow-auto p-4">
           {detail ? (
             <>
               <Button

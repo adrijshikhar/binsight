@@ -445,7 +445,7 @@ export default function EventsView(props: EventsViewProps) {
           <KindBadge typeName={e.type_name} size="sm" />
         </TableCell>
         <TruncCell label={tblLabel} className="truncate" />
-        <TruncCell label={e.summary} className="truncate" fileId={props.fileId} pos={e.pos} />
+        <TruncCell label={e.summary} className="truncate" fileId={e.type_name === 'QUERY' ? props.fileId : undefined} pos={e.pos} />
         <TableCell className="text-right tabular-nums">{e.rows_count > 0 ? e.rows_count : ''}</TableCell>
         <TableCell className="text-right tabular-nums">{fmtBytes(e.size)}</TableCell>
         {wrapped ? (

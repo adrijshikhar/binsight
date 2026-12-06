@@ -85,6 +85,22 @@
 
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
+.trunc-popup {
+  max-width: min(32rem, var(--available-width), calc(100vw - 2rem));
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.trunc-popup [data-slot='tooltip-viewport'] {
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.trunc-popup [data-slot='tooltip-viewport'] > [data-current] {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
 @theme inline {
   --font-heading: var(--font-sans);
   --color-accent: var(--accent);
@@ -256,6 +272,49 @@
   color: var(--data-ink, var(--foreground-secondary));
   background-color: var(--data-wash, var(--surface-2));
   border-color: var(--border);
+}
+
+.inspector-panel [data-slot='table-cell'] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.inspector-diff {
+  min-width: 720px;
+  table-layout: fixed;
+}
+
+.inspector-diff :is(th, td):first-child {
+  width: 176px;
+}
+
+.inspector-diff :is(th, td):nth-child(2) {
+  width: 144px;
+}
+
+.inspector-diff td:first-child > [data-slot='badge'] {
+  overflow-wrap: normal;
+}
+
+.inspector-panel [data-slot='table-cell'] > [data-slot='badge'] {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.inspector-panel [data-slot='table-cell'] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inspector-panel [data-change='modified'][data-severity='header'] {
+  color: var(--data-delete);
+  background-color: var(--data-delete-bg);
+}
+
+.inspector-panel [data-change='modified'][data-severity='decoded'] {
+  color: var(--data-update);
+  background-color: var(--data-update-bg);
 }
 
 [data-slot='badge'][class~='text-warning-foreground'] {
@@ -837,4 +896,36 @@ td.tabular-nums {
   pre {
     font-family: var(--font-mono);
   }
+}
+
+.hex-scroller {
+  min-width: 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.hex-row {
+  display: grid;
+  grid-template-columns: 8ch 48ch 16ch;
+  column-gap: 1ch;
+  width: max-content;
+  white-space: pre;
+}
+
+.hex-annotation {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: help;
+}
+
+.hex-annotation:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
 }

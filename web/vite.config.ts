@@ -16,7 +16,12 @@ export default defineConfig(({ mode }) => ({
       '/api': loadEnv(mode, process.cwd()).VITE_API_TARGET || `http://127.0.0.1:${process.env.BINSIGHT_PORT || '8080'}`,
     },
   },
-  build: { outDir: 'dist' },
+  build: {
+    outDir: 'dist',
+    rolldownOptions: {
+      output: { codeSplitting: { groups: [{ name: 'react-dom', test: /node_modules\/react-dom\// }] } },
+    },
+  },
   test: {
     setupFiles: ['./src/testSetup.ts'],
     environment: 'jsdom',
