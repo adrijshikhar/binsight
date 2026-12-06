@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { TooltipProvider } from '../components/ui/tooltip'
 import TablesView from './TablesView'
 import * as apiModule from '../lib/api'
 import type { TableStat } from '../lib/types'
@@ -51,6 +53,14 @@ beforeEach(() => {
 })
 
 describe('TablesView', () => {
+  it('exposes a native table action and a named retry on failure', async () => {
+    vi.spyOn(apiModule.api, 'tables').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(MOCK_TABLES)
+    wrap(<TooltipProvider delay={0}><TablesView {...makeProps()} /></TooltipProvider>)
+    await screen.findByRole('alert')
+    screen.getByRole('button', { name: /retry tables/i }).click()
+    const button = await screen.findByRole('button', { name: /mydb.users/i })
+    expect(button.tagName).toBe('BUTTON')
+  })
   it('shows loading text initially', () => {
     wrap(<TablesView {...makeProps()} />)
     expect(screen.getByText(/loading tables/i)).toBeTruthy()
@@ -89,7 +99,7 @@ describe('TablesView', () => {
     await waitFor(() => screen.getByText('mydb.users'))
     screen
       .getByText('mydb.users')
-      .closest('[role="button"]')
+      .closest('button')
       ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(onOpenTable).toHaveBeenCalledWith('mydb', 'users')
   })
@@ -98,8 +108,8 @@ describe('TablesView', () => {
     const onOpenTable = vi.fn()
     wrap(<TablesView {...makeProps({ onOpenTable })} />)
     await waitFor(() => screen.getByText('mydb.users'))
-    const card = screen.getByText('mydb.users').closest('[role="button"]')!
-    card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    const card = screen.getByText('mydb.users').closest('button')!
+    card.click()
     expect(onOpenTable).toHaveBeenCalledWith('mydb', 'users')
   })
 
@@ -128,6 +138,14 @@ describe('TablesView', () => {
     })
   })
 
+  it('exposes the full table name on keyboard focus', async () => {
+    wrap(<TooltipProvider delay={0}><TablesView {...makeProps()} /></TooltipProvider>)
+    const action = await screen.findByRole('button', { name: 'mydb.users' })
+    await userEvent.tab()
+    expect(document.activeElement).toBe(action)
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain('mydb.users'))
+  })
+
   it('shows empty state when no tables', async () => {
     vi.spyOn(apiModule.api, 'tables').mockResolvedValue([])
     wrap(<TablesView {...makeProps()} />)
@@ -135,6 +153,14 @@ describe('TablesView', () => {
       expect(screen.getByRole('status')).toBeTruthy()
       expect(screen.getByText(/No tables in this file/i)).toBeTruthy()
     })
+  })
+
+  it('opens events from the empty state', async () => {
+    const onViewEvents = vi.fn()
+    vi.spyOn(apiModule.api, 'tables').mockResolvedValue([])
+    wrap(<TablesView {...makeProps({ onViewEvents })} />)
+    ;(await screen.findByRole('button', { name: /view events/i })).click()
+    expect(onViewEvents).toHaveBeenCalledOnce()
   })
 
   it('shows error alert on API failure', async () => {

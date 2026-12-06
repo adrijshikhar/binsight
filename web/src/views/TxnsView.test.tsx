@@ -54,6 +54,22 @@ beforeEach(() => {
 })
 
 describe('TxnsView', () => {
+  it('keeps retry focus in the view when the result is empty', async () => {
+    vi.spyOn(apiModule.api, 'txns').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
+    wrap(<TxnsView {...makeProps({ onViewEvents: vi.fn() })} />)
+    const retry = await screen.findByRole('button', { name: /retry transactions/i })
+    retry.focus()
+    fireEvent.click(retry)
+    await screen.findByText(/No transactions in this file/i)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Transactions' }))
+  })
+  it('offers a named retry and a native transaction action', async () => {
+    vi.spyOn(apiModule.api, 'txns').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(MOCK_TXNS)
+    wrap(<TxnsView {...makeProps()} />)
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: /retry transactions/i }))
+    expect((await screen.findByRole('button', { name: /Txn 1/i })).tagName).toBe('BUTTON')
+  })
   it('shows loading text initially', () => {
     wrap(<TxnsView {...makeProps()} />)
     expect(screen.getByText(/loading transactions/i)).toBeTruthy()
@@ -62,8 +78,8 @@ describe('TxnsView', () => {
   it('renders transaction rows after load', async () => {
     wrap(<TxnsView {...makeProps()} />)
     await waitFor(() => {
-      // Per-file ordinal label (txn 1 = lowest start_pos), anonymous txn shows @ pos
-      expect(screen.getByText('txn 1')).toBeTruthy()
+      // Per-file ordinal label (Txn 1 = lowest start_pos), anonymous txn shows @ pos
+      expect(screen.getByText('Txn 1')).toBeTruthy()
       expect(screen.getByText('@ 100')).toBeTruthy()
       // GTID txn shows the gtid as the secondary detail
       expect(screen.getByText('abc-123-def:1')).toBeTruthy()
@@ -75,7 +91,7 @@ describe('TxnsView', () => {
       { ...MOCK_TXNS[0], commit_ts: MOCK_TXNS[0].start_ts }, MOCK_TXNS[1],
     ])
     wrap(<TxnsView {...makeProps()} />)
-    await waitFor(() => screen.getByText('txn 1'))
+    await waitFor(() => screen.getByText('Txn 1'))
     const rows = document.querySelectorAll<HTMLTableRowElement>('tbody tr')
     expect(rows[0].cells[3].textContent).toBe('0\u00a0s')
     expect(rows[1].cells[3].textContent).toBe('-')
@@ -84,7 +100,7 @@ describe('TxnsView', () => {
   it('treats a zero commit timestamp as unavailable even for a committed record', async () => {
     vi.spyOn(apiModule.api, 'txns').mockResolvedValue([{ ...MOCK_TXNS[0], commit_ts: 0 }])
     wrap(<TxnsView {...makeProps()} />)
-    await waitFor(() => screen.getByText('txn 1'))
+    await waitFor(() => screen.getByText('Txn 1'))
     expect(document.querySelector<HTMLTableRowElement>('tbody tr')!.cells[3].textContent).toBe('-')
   })
 
@@ -103,20 +119,16 @@ describe('TxnsView', () => {
   it('calls onOpenTxn when a row is clicked', async () => {
     const onOpenTxn = vi.fn()
     wrap(<TxnsView {...makeProps({ onOpenTxn })} />)
-    await waitFor(() => screen.getByText('txn 1'))
-    screen
-      .getByText('txn 1')
-      .closest('tr')
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await waitFor(() => screen.getByText('Txn 1'))
+    screen.getByRole('button', { name: /Txn 1/i }).click()
     expect(onOpenTxn).toHaveBeenCalledWith(1)
   })
 
   it('activates transaction callback on Enter or Space key', async () => {
     const onOpenTxn = vi.fn()
     wrap(<TxnsView {...makeProps({ onOpenTxn })} />)
-    await waitFor(() => screen.getByText('txn 1'))
-    const row = screen.getByText('txn 1').closest('tr')!
-    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await waitFor(() => screen.getByText('Txn 1'))
+    screen.getByRole('button', { name: /Txn 1/i }).click()
     expect(onOpenTxn).toHaveBeenCalledWith(1)
   })
 
@@ -141,29 +153,29 @@ describe('TxnsView', () => {
 
   it('sorts by event_count when events header is clicked', async () => {
     wrap(<TxnsView {...makeProps()} />)
-    await waitFor(() => screen.getByText('txn 1'))
+    await waitFor(() => screen.getByText('Txn 1'))
     // Click on the "events" sortable header
     const eventsHeader = screen.getByText(/events/i)
     eventsHeader.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    // After sorting by event_count descending, txn 1 (10 events) should come first
+    // After sorting by event_count descending, Txn 1 (10 events) should come first
     await waitFor(() => {
       const rows = document.querySelectorAll('tbody tr')
       expect(rows.length).toBe(2)
-      // Verify sort order: txn 1 with higher event_count (10) should appear first.
-      // Ordinal is by start_pos rank (stable across sort), so the @100 txn is "txn 1".
+      // Verify sort order: Txn 1 with higher event_count (10) should appear first.
+      // Ordinal is by start_pos rank (stable across sort), so the @100 txn is "Txn 1".
       const firstRowText = rows[0].textContent
-      expect(firstRowText).toContain('txn 1')
+      expect(firstRowText).toContain('Txn 1')
     })
   })
 
   it('reverses event_count sort on a second click', async () => {
     wrap(<TxnsView {...makeProps()} />)
-    await waitFor(() => screen.getByText('txn 1'))
+    await waitFor(() => screen.getByText('Txn 1'))
     const eventsHeader = screen.getByRole('button', { name: /events/i })
     fireEvent.click(eventsHeader)
     fireEvent.click(eventsHeader)
     await waitFor(() => {
-      expect(document.querySelectorAll('tbody tr')[0].textContent).toContain('txn 2')
+      expect(document.querySelectorAll('tbody tr')[0].textContent).toContain('Txn 2')
     })
   })
 

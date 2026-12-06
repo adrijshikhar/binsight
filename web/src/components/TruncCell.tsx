@@ -33,11 +33,11 @@ export default function TruncCell({ label, className, fileId, pos, mono }: Trunc
     if (!detail || (result?.identity === identity && !result.failed) || inFlight.current === generation.current) return
     const request = generation.current
     inFlight.current = request
-    setResult({ identity, text: 'Loading...' })
+    setResult({ identity, text: 'Loading…' })
     api.detail(fileId, pos).then(d => {
       if (generation.current === request) setResult({ identity, text: d.decoded?.sql || label })
     }).catch(() => {
-      if (generation.current === request) setResult({ identity, text: 'Unable to load full text. Leave and return to retry.', failed: true })
+      if (generation.current === request) setResult({ identity, text: 'Unable to load full text. Click or press Enter or Space to retry.', failed: true })
     }).finally(() => {
       if (inFlight.current === request) inFlight.current = null
     })
@@ -50,8 +50,9 @@ export default function TruncCell({ label, className, fileId, pos, mono }: Trunc
   return (
     <Tooltip open={open} onOpenChange={next => { if (!next) setOpen(false) }}>
       <TooltipTrigger render={
-        <TableCell ref={ref} className={className} tabIndex={0} aria-label={label || undefined}
-          onMouseEnter={reveal} onFocus={reveal} onKeyDown={event => {
+        <TableCell ref={ref} className={className} tabIndex={0} aria-label={label || undefined} translate="no"
+          onMouseEnter={reveal} onFocus={reveal} onClick={event => { if (result?.identity === identity && result.failed) { event.stopPropagation(); reveal() } }} onKeyDown={event => {
+            if ((event.key === 'Enter' || event.key === ' ') && result?.identity === identity && result.failed) { event.preventDefault(); event.stopPropagation(); reveal(); return }
             const viewport = popupRef.current?.querySelector<HTMLElement>('[data-slot="tooltip-viewport"]')
             if (!viewport || viewport.scrollHeight <= viewport.clientHeight) return
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -64,7 +65,7 @@ export default function TruncCell({ label, className, fileId, pos, mono }: Trunc
       } />
       <TooltipPopup ref={popupRef} align="center" side="bottom" className="trunc-popup" portalProps={container ? { container } : undefined}
         style={container ? { width: Math.min(512, container.clientWidth - 16) } : undefined}>
-        {result?.identity === identity ? result.text : label}
+        {result?.identity === identity && (result.failed || result.text === 'Loading…') ? result.text : <span translate="no">{result?.identity === identity ? result.text : label}</span>}
       </TooltipPopup>
     </Tooltip>
   )

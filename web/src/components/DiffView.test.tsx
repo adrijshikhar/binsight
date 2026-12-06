@@ -171,7 +171,7 @@ describe('DiffView', () => {
   it('shows both values from the MySQL 8 sample row disagreement at offset 1547', () => {
     const { container } = wrap(<DiffView diff={mysql8Diff as DiffResult} />)
     expect(screen.getByRole('region', { name: 'Adapter comparison' }).getAttribute('tabindex')).toBe('0')
-    expect(screen.getByText('1 disagreement(s)')).toBeTruthy()
+    expect(screen.getByText('1 disagreement')).toBeTruthy()
     const cells = container.querySelectorAll('[data-change="modified"]')
     expect(cells).toHaveLength(2)
     expect(cells[0].textContent).toContain('18446744073709551615')

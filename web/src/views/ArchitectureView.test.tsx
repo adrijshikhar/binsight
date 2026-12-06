@@ -43,6 +43,16 @@ describe('ArchitectureView', () => {
     expect(screen.getByText('connector-java')).toBeTruthy()
   })
 
+  it('exposes named keyboard-scrollable code wells and real section targets', () => {
+    wrap(<ArchitectureView />)
+    for (const name of ['Decoder interface', 'Capabilities', 'Adapter roles']) {
+      expect(screen.getByRole('region', { name }).getAttribute('tabindex')).toBe('0')
+    }
+    for (const link of screen.getAllByRole('link')) {
+      expect(document.querySelector(link.getAttribute('href')!)?.getAttribute('tabindex')).toBe('-1')
+    }
+  })
+
   it('uses scoped layout hooks for layers and code blocks', () => {
     const { container } = wrap(<ArchitectureView onClose={() => {}} />)
     expect(container.querySelector('.architecture-content')).toBeTruthy()

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type React from 'react'
-import { Alert } from '@/components/ui/alert'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCaption } from '@/components/ui/table'
@@ -27,7 +27,7 @@ export function RowImages({ rows, colTypes }: { rows: RowImage[]; colTypes: stri
   return (
     <>
       <RowNav>
-        {rows.length} row image(s)
+        {rows.length} row image{rows.length === 1 ? '' : 's'}
         {pages > 1 && (
           <>
             {' · '}
@@ -65,12 +65,12 @@ function RowGrid({ row, colTypes, index }: { row: RowImage; colTypes: string[]; 
   const n = Math.max(row.before?.length ?? 0, row.after?.length ?? 0)
   return (
     <Table className="my-4">
-      <TableCaption>row {index + 1}</TableCaption>
+      <TableCaption>Row {index + 1}</TableCaption>
       <TableHeader>
         <TableRow>
-          <TableHead>col</TableHead>
-          <TableHead>before</TableHead>
-          <TableHead>after</TableHead>
+          <TableHead>Col</TableHead>
+          <TableHead>Before</TableHead>
+          <TableHead>After</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -84,8 +84,8 @@ function RowGrid({ row, colTypes, index }: { row: RowImage; colTypes: string[]; 
               <TableCell>
                 @{i + 1} {colTypes[i] ?? ''}
               </TableCell>
-              <TableCell>{row.before ? fmtVal(b) : '-'}</TableCell>
-              <TableCell data-change={added ? 'added' : changed ? 'modified' : undefined}>
+              <TableCell translate="no">{row.before ? fmtVal(b) : '-'}</TableCell>
+              <TableCell translate="no" data-change={added ? 'added' : changed ? 'modified' : undefined}>
                 {added || changed ? (
                   <Badge variant={added ? 'success' : 'warning'}>{fmtVal(a)}</Badge>
                 ) : row.after ? (
@@ -133,15 +133,15 @@ export function KV({ pairs, note }: { pairs: [string, string][]; note?: string }
       {note && <TableCaption>{note}</TableCaption>}
       <TableHeader>
         <TableRow>
-          <TableHead>field</TableHead>
-          <TableHead>value</TableHead>
+          <TableHead>Field</TableHead>
+          <TableHead>Value</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {pairs.map(([k, v]) => (
           <TableRow key={k}>
             <TableCell>{k}</TableCell>
-            <TableCell>{v || '-'}</TableCell>
+            <TableCell translate="no">{v || '-'}</TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -153,6 +153,7 @@ export function KV({ pairs, note }: { pairs: [string, string][]; note?: string }
 
 interface DiffViewProps {
   diff: DiffResult | null
+  onRetry?: () => void
 }
 
 /**
@@ -162,8 +163,8 @@ interface DiffViewProps {
  * styling, plus per-adapter error banners and timing info in the nav bar.
  * Mirrors the oracle Drawer's DiffTab exactly.
  */
-export default function DiffView({ diff }: DiffViewProps) {
-  if (!diff) return <div>running diff adapters&hellip;</div>
+export default function DiffView({ diff, onRetry }: DiffViewProps) {
+  if (!diff) return <div>Running diff adapters&hellip;</div>
 
   // Nil Go slices/maps marshal to JSON null - default before use.
   const adapters = diff.adapters ?? []
@@ -184,7 +185,7 @@ export default function DiffView({ diff }: DiffViewProps) {
           </Badge>
         )}
         {(diff.disagreement_count ?? 0) > 0 ? (
-          <Badge variant="warning">{diff.disagreement_count} disagreement(s)</Badge>
+          <Badge variant="warning">{diff.disagreement_count} disagreement{diff.disagreement_count === 1 ? '' : 's'}</Badge>
         ) : !comparable ? (
           <Badge variant="secondary">No comparison</Badge>
         ) : incomplete || errCount > 0 ? (
@@ -196,16 +197,16 @@ export default function DiffView({ diff }: DiffViewProps) {
             ✓ all adapters agree
           </Badge>
         )}
-        {' · '}
-        {adapters.map((a) => `${a}: ${timing[a] ?? '?'}ms`).join(' · ')}
+        {adapters.length > 0 && <> · {adapters.map((a) => `${a}: ${timing[a] ?? '?'}ms`).join(' · ')}</>}
       </RowNav>
       {Object.entries(errors).map(([a, e]) => (
         <Alert key={a} variant="error" role="alert" className="mb-2">
-          {a}: {e}
+          <AlertDescription>{a}: {e}</AlertDescription>
+          {onRetry && <AlertAction><Button variant="outline" onClick={onRetry} aria-label={`Retry ${a} comparison`}>Retry</Button></AlertAction>}
         </Alert>
       ))}
       {fields.length === 0 ? (
-        <div>no comparable fields for this event type</div>
+        <div>No comparable fields for this event type</div>
       ) : (
         <Table className="inspector-diff" render={<div role="region" aria-label="Adapter comparison" tabIndex={0} />}>
           <TableHeader>
@@ -213,7 +214,7 @@ export default function DiffView({ diff }: DiffViewProps) {
               <TableHead>Status</TableHead>
               <TableHead>Field</TableHead>
               {adapters.map((a) => (
-                <TableHead key={a}>{a}</TableHead>
+                <TableHead key={a} translate="no">{a}</TableHead>
               ))}
             </TableRow>
           </TableHeader>
@@ -243,13 +244,13 @@ function DiffRow({ field, adapters }: { field: DiffResult['fields'][0]; adapters
           {label}{status === 'disagreement' ? ` (${field.severity})` : ''}
         </Badge>
       </TableCell>
-      <TableCell>{field.name}</TableCell>
+      <TableCell translate="no">{field.name}</TableCell>
       {adapters.map((a) => {
         const raw = field.values[a] ?? '-'
         const isChanged = status === 'disagreement' && Object.prototype.hasOwnProperty.call(field.values, a)
         const value = isSQL ? <pre>{beautifySQL(raw)}</pre> : raw
         return (
-          <TableCell key={a} data-change={isChanged ? 'modified' : undefined} data-severity={isChanged ? field.severity : undefined}>{value}</TableCell>
+          <TableCell key={a} translate="no" data-change={isChanged ? 'modified' : undefined} data-severity={isChanged ? field.severity : undefined}>{value}</TableCell>
         )
       })}
     </TableRow>
