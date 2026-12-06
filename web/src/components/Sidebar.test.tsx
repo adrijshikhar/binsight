@@ -50,7 +50,7 @@ function defaultProps() {
 describe('Sidebar - expanded', () => {
   it('announces browser transport separately from the MySQL stream', () => {
     wrap(<Sidebar {...defaultProps()} transportStatus="disconnected" />)
-    expect(screen.getByRole('status', { name: 'Browser connection: disconnected' })).toBeTruthy()
+    expect(screen.getByRole('status', { name: 'Index updates: disconnected' })).toBeTruthy()
     expect(screen.queryByRole('status', { name: /Stream:/ })).toBeNull()
   })
 
@@ -153,6 +153,22 @@ describe('Sidebar - expanded', () => {
 })
 
 describe('Sidebar - collapsed', () => {
+  it('distinguishes connection states and makes their details keyboard reachable', () => {
+    const { rerender } = wrap(<Sidebar {...defaultProps()} collapsed transportStatus="connecting" />)
+    const waiting = screen.getByRole('status', { name: 'Index updates: connecting' })
+    expect(waiting.textContent).toBe('Wait')
+    expect(waiting.closest('[tabindex="0"]')).toBeTruthy()
+    rerender(<Sidebar {...defaultProps()} collapsed transportStatus="connected" />)
+    expect(screen.getByRole('status', { name: 'Index updates: connected' }).textContent).toBe('On')
+    rerender(<Sidebar {...defaultProps()} collapsed transportStatus="disconnected" />)
+    expect(screen.getByRole('status', { name: 'Index updates: disconnected' }).textContent).toBe('Off')
+  })
+
+  it('announces initial file loading inside the rail', () => {
+    wrap(<Sidebar {...defaultProps()} files={[]} loading collapsed />)
+    expect(screen.getByRole('region', { name: 'Files' }).textContent).toContain('Loading files')
+  })
+
   it('explains when the sidebar cannot expand because space is constrained', async () => {
     const props = { ...defaultProps(), collapsed: true, constrained: true }
     wrap(<Sidebar {...props} />)

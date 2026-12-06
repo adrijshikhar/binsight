@@ -499,12 +499,10 @@ export default function App() {
 
             {file && (
               <div className="flex items-center gap-1 min-w-0">
-                <span />
                 <Tooltip>
-                  <TooltipTrigger render={<span className="truncate" tabIndex={0} translate="no" />}>
-                    {file.path.split('/').slice(0, -1).join('/') || '/'}
-                    <span className="mx-1">/</span>
-                    <span>{file.path.split('/').pop()}</span>
+                  <TooltipTrigger render={<span className="file-breadcrumb flex min-w-0 items-center" tabIndex={0} translate="no" />}>
+                    <span className="file-breadcrumb-directory truncate">{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>
+                    <span className="file-breadcrumb-name truncate">{file.path.split('/').pop()}</span>
                   </TooltipTrigger>
                   <TooltipPopup className="trunc-popup" translate="no">{file.path}</TooltipPopup>
                 </Tooltip>
@@ -542,6 +540,7 @@ export default function App() {
             >
               <Sidebar
                 files={files}
+                loading={!filesResolved}
                 activeId={fileId}
                 collapsed={panes.collapsed}
                 constrained={sidebarConstrained}
@@ -603,7 +602,6 @@ export default function App() {
               </Alert>
             )}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              {!filesResolved && <div role="status">Loading files…</div>}
               {true && (
                 <Tabs
                   value={tab}
@@ -612,9 +610,9 @@ export default function App() {
                     if (value !== 'events') { setSelectedPos(undefined); setSelected(null); setFilters(emptyFilters); setTxnIds([]) }
                     setTab(value as MainTab)
                   }}
-                  className="shrink-0 overflow-x-auto"
+                  className="main-tabs shrink-0 overflow-x-auto"
                 >
-                  <TabsList aria-label="Views">
+                  <TabsList variant="underline" aria-label="Views">
                     {tabs.map((t) => (
                       <TabsTab key={t} value={t} id={`tab-${t}`} aria-controls={`tabpanel-${t}`}>
                         {tabLabel(t)}
@@ -675,7 +673,7 @@ export default function App() {
                     className="flex min-h-0 flex-1 flex-col overflow-auto"
                   >
                     {anomaliesError && <Alert variant="error"><IconAlertTriangle size={16} /><AlertDescription>Anomalies unavailable: {anomaliesError}</AlertDescription><AlertAction><Button variant="outline" onClick={retryAnomalies} aria-label="Retry anomalies">Retry</Button></AlertAction></Alert>}
-                    {anomaliesLoading && <div role="status">Loading anomalies…</div>}
+                    {anomaliesLoading && <div role="status" className="sr-only">Loading anomalies…</div>}
                     {fileId > 0 && <EventsView
                       fileId={fileId}
                       txnIds={txnIds}

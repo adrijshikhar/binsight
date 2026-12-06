@@ -387,13 +387,14 @@ export default function EventsView(props: EventsViewProps) {
         data-index={index}
         ref={measureRef}
         aria-rowindex={index + 2}
+        className="events-group-row"
       >
         <TableCell colSpan={COL_COUNT}>
-          <button type="button" className="inline-flex items-center gap-2" aria-expanded={!isCollapsed}
+          <button type="button" className="events-group-disclosure inline-flex items-center gap-2" aria-expanded={!isCollapsed}
             onClick={groupRow.getToggleExpandedHandler()}>
             <IconChevronRight size={12} aria-hidden="true" className={!isCollapsed ? 'shrink-0 rotate-90' : 'shrink-0'} />
             <span>
-              <span className="gtid">{label}</span> · {g.events.length} event{g.events.length === 1 ? '' : 's'} · {rows} row{rows === 1 ? '' : 's'}
+              <span className="gtid">{label}</span> <span className="events-group-counts">· {g.events.length} event{g.events.length === 1 ? '' : 's'} · {rows} row{rows === 1 ? '' : 's'}</span>
             </span>
           </button>
         </TableCell>
@@ -482,15 +483,15 @@ export default function EventsView(props: EventsViewProps) {
 
   const colgroup = (
     <colgroup>
-      <col className="w-7" />
-      <col className="w-28" />
-      <col className="w-44" />
-      <col className="w-32" />
-      <col className="w-26" />
-      <col />
-      <col className="w-24" />
-      <col className="w-24" />
-      <col className="w-30" />
+      <col className="events-col-status" />
+      <col className="events-col-position" />
+      <col className="events-col-time" />
+      <col className="events-col-type" />
+      <col className="events-col-table" />
+      <col className="events-col-summary" />
+      <col className="events-col-rows" />
+      <col className="events-col-size" />
+      <col className="events-col-position" />
     </colgroup>
   )
 
@@ -587,9 +588,9 @@ export default function EventsView(props: EventsViewProps) {
         scrollRef={scrollRef}
         getItemKey={(i, r) => (r.kind === 'group' ? r.g.rowId : `e${r.e.pos}`)}
       />
-      <div className="flex shrink-0 flex-wrap items-center gap-4 border-t p-3">
+      <div className="events-footer flex shrink-0 flex-wrap items-center gap-4 border-t p-3">
         <span>
-          {live ? `${events.length} event${events.length === 1 ? '' : 's'} (live)` : `${total} event${total === 1 ? '' : 's'}`}
+          {!loading && (!err || events.length > 0) && (live ? `${events.length} event${events.length === 1 ? '' : 's'} (live)` : `${total} event${total === 1 ? '' : 's'}`)}
           {props.txnIds.length ? ` · ${props.txnIds.length} txn filter${props.txnIds.length === 1 ? '' : 's'}` : ''}
         </span>
         {!loading && !live && nextCursor > 0 && !err && (

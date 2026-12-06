@@ -175,6 +175,7 @@ describe('EventsView live mode', () => {
     eventsMock.mockImplementation(() => new Promise(() => {}))
     const view = renderView(null, ACTIVE_FILE)
     await settleInitialLoad()
+    expect(screen.queryByText('0 events')).toBeNull()
     const signal = eventsMock.mock.calls[0][1] as AbortSignal
     expect(signal).toBeInstanceOf(AbortSignal)
     view.rerender(wrapEv(null, OTHER_FILE))
@@ -202,6 +203,7 @@ describe('EventsView live mode', () => {
     renderView(null)
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load events: offline')
     expect(screen.queryByText(/No events match/)).toBeNull()
+    expect(screen.queryByText('0 events')).toBeNull()
     const retry = screen.getByRole('button', { name: 'Retry loading events' })
     retry.focus()
     await userEvent.keyboard('{Enter}')

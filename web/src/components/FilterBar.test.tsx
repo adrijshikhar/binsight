@@ -105,7 +105,7 @@ describe('FilterBar', () => {
     const goBtn = screen.getByRole('button', { name: /go to position/i })
     fireEvent.click(goBtn)
     expect(screen.getByRole('alert')).toBeTruthy()
-    expect(screen.getByText('enter a valid byte offset')).toBeTruthy()
+    expect(screen.getByText('Enter a valid byte offset.')).toBeTruthy()
   })
 
   it('jump input: negative number shows error message', () => {
