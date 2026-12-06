@@ -30,19 +30,9 @@ const SchemaView = lazy(() => import('./views/SchemaView'))
 const SettingsView = lazy(() => import('./views/SettingsView'))
 const ArchitectureView = lazy(() => import('./views/ArchitectureView'))
 const Drawer = lazy(() => import('./components/Drawer'))
-const Agentation = import.meta.env.DEV ? lazy(() => import('agentation').then(({ Agentation }) => ({ default: Agentation }))) : null
-
-function agentationStorageAvailable() {
-  try {
-    const key = `binsight-agentation-probe-${Math.random()}`
-    const storage = window.localStorage
-    storage.setItem(key, key)
-    storage.removeItem(key)
-    return true
-  } catch {
-    return false
-  }
-}
+const Agentation = import.meta.env.DEV && import.meta.env.MODE !== 'test'
+  ? lazy(() => import('agentation').then(({ Agentation }) => ({ default: Agentation })))
+  : null
 
 export type MainTab =
   'overview' | 'events' | 'txns' | 'tables' | 'anomalies' | 'schema' | 'settings' | 'architecture' | 'how-it-works'
@@ -89,7 +79,14 @@ function tabFromUrl(u: UrlState, historyTab?: string): MainTab {
 export default function App() {
   const [agentationAvailable, setAgentationAvailable] = useState(false)
   useEffect(() => {
-    if (showAgentation) setAgentationAvailable(agentationStorageAvailable())
+    if (import.meta.env.DEV && import.meta.env.MODE !== 'test') {
+      try {
+        const key = `binsight-agentation-probe-${Math.random()}`
+        window.localStorage.setItem(key, key)
+        window.localStorage.removeItem(key)
+        setAgentationAvailable(true)
+      } catch {}
+    }
   }, [])
   // Restore file/tab from URL on first mount
   const [initialUrl] = useState(readUrlState)
@@ -693,8 +690,3 @@ export default function App() {
     </IndexEventBusContext.Provider>
   )
 }
-
-const showAgentation =
-  typeof window !== 'undefined' &&
-  import.meta.env.MODE !== 'test' &&
-  import.meta.env.DEV
