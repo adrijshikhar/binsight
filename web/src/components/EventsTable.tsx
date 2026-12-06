@@ -55,6 +55,7 @@ export default function EventsTable<G, E>({
     getScrollElement: () => internalScrollRef.current,
     estimateSize: () => estimateSize,
     overscan: 12,
+    useAnimationFrameWithResizeObserver: true,
     getItemKey: getItemKey ? (i) => getItemKey(i, visualRows[i]) : undefined,
   })
 
@@ -88,7 +89,7 @@ export default function EventsTable<G, E>({
   const paddingBottom = lastItem ? totalSize - (lastItem.start + lastItem.size) : 0
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto" ref={internalScrollRef}>
+    <div className="events-viewport min-h-0 flex-1 overflow-auto" ref={internalScrollRef} tabIndex={-1}>
       <Table
         className="min-w-[960px] table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap"
         data-density="compact"

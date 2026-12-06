@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
+import { Tooltip, TooltipTrigger, TooltipPopup, TooltipCreateHandle } from '@/components/ui/tooltip'
 import { api } from '../lib/api'
 import { Check, Cross } from './icons'
 import type { HexResult } from '../lib/types'
@@ -23,45 +23,31 @@ interface Props {
  */
 export default function HexView({ fileId, pos }: Props) {
   const [hex, setHex] = useState<HexResult | null>(null)
-  const [winStart, setWinStart] = useState(0)
+  const [window, setWindow] = useState({ fileId, pos, start: 0 })
+  const [retry, setRetry] = useState(0)
   const [err, setErr] = useState('')
-
-  // Reset to the first window when the selected event changes.
-  useEffect(() => {
-    setWinStart(0)
-  }, [fileId, pos])
-
-  const fetchHex = () => {
-    setHex(null)
-    setErr('')
-    api
-      .hex(fileId, pos, winStart, HEX_WINDOW)
-      .then((h) => setHex(h))
-      .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
-  }
+  const [loadedKey, setLoadedKey] = useState('')
+  const [tooltip] = useState(() => TooltipCreateHandle<string>())
+  const winStart = window.fileId === fileId && window.pos === pos ? window.start : 0
+  const resourceKey = `${fileId}:${pos}:${winStart}`
 
   useEffect(() => {
     let cancelled = false
     setHex(null)
     setErr('')
-    api
-      .hex(fileId, pos, winStart, HEX_WINDOW)
-      .then((h) => {
-        if (!cancelled) setHex(h)
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setErr(e instanceof Error ? e.message : String(e))
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [fileId, pos, winStart])
+    setLoadedKey(resourceKey)
+    api.hex(fileId, pos, winStart, HEX_WINDOW)
+      .then((result) => { if (!cancelled) setHex(result) })
+      .catch((error: unknown) => { if (!cancelled) setErr(error instanceof Error ? error.message : String(error)) })
+    return () => { cancelled = true }
+  }, [fileId, pos, winStart, retry, resourceKey])
 
+  if (loadedKey !== resourceKey) return <div className="mb-3 flex flex-wrap items-center gap-2">loading&hellip;</div>
   if (err)
     return (
       <Alert variant="error" role="alert" className="flex items-center justify-between">
         <span>{err}</span>
-        <Button variant="outline" onClick={fetchHex}>
+        <Button variant="outline" onClick={() => setRetry((value) => value + 1)}>
           retry
         </Button>
       </Alert>
@@ -70,35 +56,30 @@ export default function HexView({ fileId, pos }: Props) {
 
   const bytes = atob(hex.bytes)
   const base = hex.win_start
-  const annFor = (abs: number) => hex.annotations.find((a) => abs >= a.start && abs < a.end)
+  const annotations = hex.annotations ?? []
   const lines = []
   for (let off = 0; off < bytes.length; off += 16) {
     const slice = Array.from({ length: Math.min(16, bytes.length - off) }, (_, j) => off + j)
+    const groups: { text: string; label: string }[] = []
+    for (const i of slice) {
+      const label = annotations.filter((a) => base + i >= a.start && base + i < a.end)
+        .map((a) => `${a.field}: ${a.value}`).join('; ')
+      const text = bytes.charCodeAt(i).toString(16).padStart(2, '0') + ' '
+      const last = groups[groups.length - 1]
+      if (last?.label === label) last.text += text
+      else groups.push({ text, label })
+    }
     lines.push(
-      <div key={off}>
-        <span className="mr-3">{(base + off).toString(16).padStart(8, '0')}</span>
-        {slice.map((i) => {
-          const a = annFor(base + i)
-          const byteStr = bytes.charCodeAt(i).toString(16).padStart(2, '0') + ' '
-          return (
-            <Tooltip key={i} disabled={!a}>
-              <TooltipTrigger render={<span aria-label={a ? `${a.field}: ${a.value}` : undefined}>{byteStr}</span>} />
-              {a && (
-                <TooltipPopup side="top" align="center">
-                  {`${a.field}: ${a.value}`}
-                </TooltipPopup>
-              )}
-            </Tooltip>
-          )
-        })}
-        <span className="ml-3">
-          {slice
-            .map((i) => {
-              const c = bytes.charCodeAt(i)
-              return c >= 32 && c < 127 ? bytes[i] : '.'
-            })
-            .join('')}
-        </span>
+      <div className="hex-row" key={off}>
+        <span>{(base + off).toString(16).padStart(8, '0')}</span>
+        <span>{groups.map((group, i) => group.label ? (
+          <TooltipTrigger key={i} handle={tooltip} payload={group.label} aria-label={group.label}
+            render={<button type="button" className="hex-annotation" />}>{group.text}</TooltipTrigger>
+        ) : <span key={i}>{group.text}</span>)}</span>
+        <span>{slice.map((i) => {
+          const c = bytes.charCodeAt(i)
+          return c >= 32 && c < 127 ? bytes[i] : '.'
+        }).join('')}</span>
       </div>,
     )
   }
@@ -117,23 +98,25 @@ export default function HexView({ fileId, pos }: Props) {
             {hex.crc_valid ? 'valid' : 'MISMATCH'}
           </Badge>
         )}
+        {!hex.crc_checked && <Badge variant="secondary">CRC32 unchecked</Badge>}
         {' · '}bytes {base.toLocaleString()}-{winEnd.toLocaleString()} of {hex.total.toLocaleString()}
         {(hasPrev || hasMore) && (
           <span className="ml-3 inline-flex gap-2">
             <Button
               variant="ghost"
               disabled={!hasPrev}
-              onClick={() => setWinStart(Math.max(0, base - HEX_WINDOW))}
+              onClick={() => setWindow({ fileId, pos, start: Math.max(0, base - HEX_WINDOW) })}
             >
               ‹ prev
             </Button>
-            <Button variant="ghost" disabled={!hasMore} onClick={() => setWinStart(base + HEX_WINDOW)}>
+            <Button variant="ghost" disabled={!hasMore} onClick={() => setWindow({ fileId, pos, start: base + HEX_WINDOW })}>
               next ›
             </Button>
           </span>
         )}
       </div>
-      <div className="overflow-x-auto font-mono [&>div]:whitespace-nowrap">{lines}</div>
+      <div className="hex-scroller" tabIndex={0} aria-label="Hex bytes">{lines}</div>
+      <Tooltip handle={tooltip}>{({ payload }) => <TooltipPopup>{payload}</TooltipPopup>}</Tooltip>
     </>
   )
 }

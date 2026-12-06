@@ -171,16 +171,26 @@ export default function DiffView({ diff }: DiffViewProps) {
   const errors = diff.errors ?? {}
   const timing = diff.timing_ms ?? {}
   const errCount = Object.keys(errors).length
+  const comparable = fields.some((field) => Object.keys(field.values).length > 1)
+  const incomplete = fields.some((field) => field.partial || Object.keys(field.values).length < 2)
+  const informational = fields.some((field) => !field.agree && field.severity === 'info')
 
   return (
     <>
       <RowNav>
-        {errCount > 0 ? (
+        {errCount > 0 && (
           <Badge variant="error">
             {errCount} adapter error{errCount > 1 ? 's' : ''}
           </Badge>
-        ) : (diff.disagreement_count ?? 0) > 0 ? (
+        )}
+        {(diff.disagreement_count ?? 0) > 0 ? (
           <Badge variant="warning">{diff.disagreement_count} disagreement(s)</Badge>
+        ) : !comparable ? (
+          <Badge variant="secondary">No comparison</Badge>
+        ) : incomplete || errCount > 0 ? (
+          <Badge variant="secondary">Partial coverage</Badge>
+        ) : informational ? (
+          <Badge variant="secondary">Informational differences</Badge>
         ) : (
           <Badge variant="secondary" data-status="agreement">
             ✓ all adapters agree
@@ -197,11 +207,11 @@ export default function DiffView({ diff }: DiffViewProps) {
       {fields.length === 0 ? (
         <div>no comparable fields for this event type</div>
       ) : (
-        <Table>
+        <Table className="inspector-diff" render={<div role="region" aria-label="Adapter comparison" tabIndex={0} />}>
           <TableHeader>
             <TableRow>
-              <TableHead>status</TableHead>
-              <TableHead>field</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Field</TableHead>
               {adapters.map((a) => (
                 <TableHead key={a}>{a}</TableHead>
               ))}
@@ -220,46 +230,26 @@ export default function DiffView({ diff }: DiffViewProps) {
 
 // ── DiffRow ───────────────────────────────────────────────────────────────
 
-/** The oracle adapter whose value is authoritative for "changed" emphasis. */
-const ORACLE = 'gomysql'
-
 function DiffRow({ field, adapters }: { field: DiffResult['fields'][0]; adapters: string[] }) {
-  const isAgree = field.partial || field.agree
-  const status = field.agree ? 'agreement' : field.partial ? 'partial' : 'disagreement'
+  const status = !field.agree ? (field.severity === 'info' ? 'information' : 'disagreement')
+    : field.partial ? 'partial' : Object.keys(field.values).length < 2 ? 'no-comparison' : 'agreement'
+  const label = status === 'information' ? 'Informational difference' : status === 'partial' ? 'Partial coverage'
+    : status === 'no-comparison' ? 'No comparison' : status === 'agreement' ? 'Agreement' : 'Disagreement'
   const isSQL = field.name === 'decoded.sql'
-  const oracleVal = field.values[ORACLE]
   return (
     <TableRow>
       <TableCell>
-        <Badge variant={isAgree ? 'secondary' : 'error'} data-status={status} aria-label={status}>
-          {isAgree ? '✓' : '✗'}
+        <Badge variant={status === 'disagreement' ? (field.severity === 'header' ? 'error' : 'warning') : 'secondary'} data-status={status}>
+          {label}{status === 'disagreement' ? ` (${field.severity})` : ''}
         </Badge>
       </TableCell>
-      <Tooltip disabled={!field.partial}>
-        <TooltipTrigger render={<TableCell>{field.name}</TableCell>} />
-        <TooltipPopup side="top" align="center">
-          only some adapters decoded this field
-        </TooltipPopup>
-      </Tooltip>
+      <TableCell>{field.name}</TableCell>
       {adapters.map((a) => {
         const raw = field.values[a] ?? '-'
-        const isChanged = !isAgree && oracleVal !== undefined && a !== ORACLE && raw !== oracleVal
+        const isChanged = status === 'disagreement' && Object.prototype.hasOwnProperty.call(field.values, a)
         const value = isSQL ? <pre>{beautifySQL(raw)}</pre> : raw
         return (
-          <TableCell key={a} data-change={isChanged ? 'modified' : undefined}>
-            {isChanged ? (
-              isSQL ? (
-                <>
-                  <Badge variant="error">Changed</Badge>
-                  {value}
-                </>
-              ) : (
-                <Badge variant="error">{value}</Badge>
-              )
-            ) : (
-              value
-            )}
-          </TableCell>
+          <TableCell key={a} data-change={isChanged ? 'modified' : undefined} data-severity={isChanged ? field.severity : undefined}>{value}</TableCell>
         )
       })}
     </TableRow>

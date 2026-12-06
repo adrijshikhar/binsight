@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { fmtInt } from '../lib/format'
+import { useIndexEvents } from '../lib/sse'
 import type { Anomaly, Severity } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
@@ -30,11 +31,17 @@ export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent }: Anomal
   const [reloadKey, setReloadKey] = useState(0)
 
   const [fetchKey, setFetchKey] = useState(0)
+  const identity = useRef('')
+  useIndexEvents(fileId, (event) => {
+    if (event.type === 'anomalies_done' || event.type === 'reconcile') setFetchKey((key) => key + 1)
+  })
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    setAnomalies([])
+    const nextIdentity = `${fileId}:${sev}`
+    if (identity.current !== nextIdentity) setAnomalies([])
+    identity.current = nextIdentity
     api
       .anomalies(fileId, sev)
       .then((a) => {

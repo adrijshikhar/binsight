@@ -261,6 +261,7 @@ func (srv *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		delete(srv.sseSubs, ch)
 		srv.sseMu.Unlock()
 	}()
+	flusher.Flush()
 	for {
 		select {
 		case <-r.Context().Done():

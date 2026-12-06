@@ -107,6 +107,14 @@ describe('Drawer (stock Coss UI)', () => {
     await waitFor(() => expect(vi.mocked(api.detail)).toHaveBeenCalled())
   })
 
+  it('keeps the position-wrap explanation in Details only', async () => {
+    wrap(<Drawer {...makeProps({ event: { ...BASE_EVENT, pos: 4294967290, end_pos: 4294967300 } })} />)
+    expect(screen.getByRole('tabpanel', { name: 'Details' }).textContent).toContain('uint32 end_log_pos overflow')
+    fireEvent.click(screen.getByRole('tab', { name: 'Diff' }))
+    await waitFor(() => expect(screen.queryByText(/uint32 end_log_pos overflow/i)).toBeNull())
+    await waitFor(() => expect(vi.mocked(api.diff)).toHaveBeenCalled())
+  })
+
   it('switching to Diff tab makes it selected', async () => {
     wrap(<Drawer {...makeProps()} />)
     const diffTab = screen.getByRole('tab', { name: /diff/i })

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { fmtBytes, fmtDuration, fmtInt } from '../lib/format'
+import { useIndexEvents } from '../lib/sse'
 import { clickable, clickableRow } from '../lib/a11y'
-import MetricsCharts from '../components/MetricsCharts'
 import type { Anomaly, BinlogFile, FileMetrics, TypeCount } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -13,6 +13,8 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { IconArrowRight, IconCheck, IconRefresh } from '@tabler/icons-react'
 import KindBadge from '../components/KindBadge'
+
+const MetricsCharts = lazy(() => import('../components/MetricsCharts'))
 
 const ROW_TYPES = new Set([
   'WRITE_ROWS_V2',
@@ -50,6 +52,14 @@ export default function OverviewView({
   const [loading, setLoading] = useState(true)
   const [retryKey, setRetryKey] = useState(0)
   const [reindexErr, setReindexErr] = useState('')
+  const previousFile = useRef(file.id)
+  const onOpenTypeRef = useRef(onOpenType)
+  onOpenTypeRef.current = onOpenType
+  const openType = useCallback((type: string) => onOpenTypeRef.current(type), [])
+  const retry = useCallback(() => setRetryKey((key) => key + 1), [])
+  useIndexEvents(file.id, (event) => {
+    if (event.type === 'index_done' || event.type === 'reconcile') retry()
+  })
 
   // Re-decode + re-index this file: rebuilds the event index, parsed schema, and
   // anomalies. The file transitions to "indexing" (reflected via SSE in file.state)
@@ -63,14 +73,17 @@ export default function OverviewView({
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    setCounts([])
-    setMetrics(null)
+    if (previousFile.current !== file.id) {
+      previousFile.current = file.id
+      setCounts([])
+      setMetrics(null)
+    }
     setErr('')
     Promise.all([api.typeCounts(file.id), api.metrics(file.id)])
       .then(([c, m]) => {
         if (cancelled) return
-        setCounts(c)
-        setMetrics(m)
+        setCounts((previous) => JSON.stringify(previous) === JSON.stringify(c) ? previous : c)
+        setMetrics((previous) => JSON.stringify(previous) === JSON.stringify(m) ? previous : m)
         setErr('')
       })
       .catch((e: unknown) => {
@@ -306,14 +319,11 @@ export default function OverviewView({
           </div>
 
           <div className="section-heading">Event activity</div>
-          <MetricsCharts
+          <Suspense fallback={<div role="status">Loading charts...</div>}><MetricsCharts
             series={metrics.series}
             byType={metrics.by_type}
-            onOpenType={onOpenType}
-            loading={loading}
-            error={err || undefined}
-            onRetry={() => setRetryKey((k) => k + 1)}
-          />
+            onOpenType={openType}
+          /></Suspense>
         </>
       )}
 

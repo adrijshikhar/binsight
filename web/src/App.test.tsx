@@ -3,6 +3,7 @@ import { render, screen, within, fireEvent, waitFor, act } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { ColorSchemeProvider } from './lib/colorScheme'
+import { TooltipProvider } from './components/ui/tooltip'
 import { api } from './lib/api'
 
 // jsdom doesn't implement matchMedia - Mantine's color-scheme hook needs it.
@@ -29,9 +30,15 @@ Object.defineProperty(window, 'matchMedia', {
 
 // Stub EventSource - not available in jsdom
 const eventSourceUrls: string[] = []
+const eventSources: MockEventSource[] = []
+let autoOpen = true
 class MockEventSource {
-  constructor(url: string) { eventSourceUrls.push(url) }
+  constructor(url: string) {
+    eventSourceUrls.push(url); eventSources.push(this)
+    if (autoOpen) queueMicrotask(() => this.onopen?.(new Event('open')))
+  }
   onmessage: ((e: MessageEvent) => void) | null = null
+  onopen: ((e: Event) => void) | null = null
   onerror: ((e: Event) => void) | null = null
   close() {}
 }
@@ -43,6 +50,8 @@ vi.mock('./lib/api', async (importOriginal) => ({
   api: {
     files: vi.fn(() => Promise.resolve([])),
     events: vi.fn(() => Promise.resolve({ events: [], next_cursor: 0, total: 0 })),
+    typeCounts: vi.fn(() => Promise.resolve([])),
+    metrics: vi.fn(() => Promise.reject(new Error('unavailable'))),
     tables: vi.fn(() => Promise.resolve([])),
     detail: vi.fn(() => Promise.reject(new Error('unavailable'))),
     diff: vi.fn(() => Promise.reject(new Error('unavailable'))),
@@ -107,6 +116,25 @@ describe('App - AppShell + tab routing', () => {
     window.history.replaceState(null, '', '/')
   })
 
+  it('reveals the complete header path on keyboard focus', async () => {
+    const file = { id: 1, path: '/a/long/location/mysql-bin.000001', size: 1, magic_ok: true, format_version: 4, server_version: '', checksum_algo: '', indexed_by_adapter: '', adapter_version: '', last_indexed_offset: 0, indexed_at: '', state: 'ready' as const, error: '' }
+    vi.mocked(api.files).mockResolvedValueOnce([file])
+    render(<TooltipProvider delay={0}><ColorSchemeProvider><App /></ColorSchemeProvider></TooltipProvider>)
+    const name = await within(screen.getByRole('banner')).findByText('mysql-bin.000001')
+    const trigger = name.closest('[data-slot="tooltip-trigger"]') as HTMLElement
+    expect(trigger.tagName).toBe('SPAN')
+    trigger.focus()
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(file.path))
+  })
+
+  it('loads adapter metadata only when Settings opens', async () => {
+    vi.mocked(api.adapters).mockClear()
+    await renderApp()
+    expect(api.adapters).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await waitFor(() => expect(api.adapters).toHaveBeenCalled())
+  })
+
   it('lets the first keyboard tab skip to the main content', async () => {
     const user = userEvent.setup()
     await renderApp()
@@ -121,11 +149,87 @@ describe('App - AppShell + tab routing', () => {
     expect(window.history.length).toBe(historyLength)
   })
 
+  it('resizes the sidebar with the keyboard using its displayed width', async () => {
+    localStorage.removeItem('sidebar.collapsed')
+    localStorage.removeItem('sidebar.width')
+    await renderApp()
+    const handle = screen.getByRole('separator', { name: 'Resize sidebar' })
+    expect(handle.getAttribute('aria-valuenow')).toBe('200')
+    fireEvent.keyDown(handle, { key: 'ArrowRight' })
+    expect(handle.getAttribute('aria-valuenow')).toBe('220')
+    expect(localStorage.getItem('sidebar.width')).toBe('220')
+    localStorage.removeItem('sidebar.width')
+  })
+
   it('connects the actual EventSource to the configured API base', async () => {
     vi.stubEnv('VITE_API_BASE', 'https://example.test/')
     await renderApp()
     expect(eventSourceUrls[eventSourceUrls.length - 1]).toBe('https://example.test/api/stream')
     vi.unstubAllEnvs()
+  })
+
+  it('takes one initial snapshot after SSE opens and reconciles again on reconnect', async () => {
+    vi.mocked(api.files).mockClear()
+    vi.mocked(api.streamStatus).mockClear()
+    autoOpen = false
+    await renderApp()
+    autoOpen = true
+    const source = eventSources[eventSources.length - 1]!
+    expect(api.files).not.toHaveBeenCalled()
+    expect(api.streamStatus).not.toHaveBeenCalled()
+    await act(async () => source.onopen?.(new Event('open')))
+    expect(api.files).toHaveBeenCalledTimes(1)
+    expect(api.streamStatus).toHaveBeenCalledTimes(1)
+    await act(async () => source.onerror?.(new Event('error')))
+    await act(async () => source.onopen?.(new Event('open')))
+    expect(api.files).toHaveBeenCalledTimes(2)
+    expect(api.streamStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('falls back when SSE stalls and reconciles after a late open', async () => {
+    vi.mocked(api.files).mockClear()
+    vi.mocked(api.streamStatus).mockClear()
+    autoOpen = false
+    vi.useFakeTimers()
+    try {
+      await act(async () => { render(<ColorSchemeProvider><App /></ColorSchemeProvider>) })
+      autoOpen = true
+      const source = eventSources[eventSources.length - 1]!
+      expect(api.files).not.toHaveBeenCalled()
+      await act(async () => vi.advanceTimersByTime(1000))
+      expect(api.files).toHaveBeenCalledTimes(1)
+      expect(api.streamStatus).toHaveBeenCalledTimes(1)
+      await act(async () => source.onopen?.(new Event('open')))
+      expect(api.files).toHaveBeenCalledTimes(2)
+      expect(api.streamStatus).toHaveBeenCalledTimes(2)
+    } finally {
+      autoOpen = true
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts the fallback immediately when SSE fails', async () => {
+    vi.mocked(api.files).mockClear()
+    vi.mocked(api.streamStatus).mockClear()
+    autoOpen = false
+    await renderApp()
+    autoOpen = true
+    const source = eventSources[eventSources.length - 1]!
+    await act(async () => source.onerror?.(new Event('error')))
+    expect(api.files).toHaveBeenCalledTimes(1)
+    expect(api.streamStatus).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads direct-file anomalies once after the initial subscription', async () => {
+    window.history.replaceState(null, '', '/?file=1')
+    vi.mocked(api.anomalies).mockClear()
+    autoOpen = false
+    await renderApp()
+    autoOpen = true
+    expect(api.anomalies).not.toHaveBeenCalled()
+    await act(async () => eventSources[eventSources.length - 1]!.onopen?.(new Event('open')))
+    expect(api.anomalies).toHaveBeenCalledTimes(1)
+    expect(api.anomalies).toHaveBeenCalledWith(1)
   })
 
   it('preserves unrelated URL state and restores navigation with Back and Forward', async () => {
@@ -232,6 +336,41 @@ describe('App - AppShell + tab routing', () => {
     expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true')
   })
 
+  it('ignores progress bursts and refreshes anomalies after their completion', async () => {
+    const file = { id: 1, path: '/file', size: 1, magic_ok: true, format_version: 4, server_version: '', checksum_algo: '', indexed_by_adapter: '', adapter_version: '', last_indexed_offset: 0, indexed_at: '', state: 'ready' as const, error: '' }
+    vi.mocked(api.files).mockResolvedValueOnce([file])
+    vi.mocked(api.anomalies).mockClear()
+    await renderApp()
+    await waitFor(() => expect(api.anomalies).toHaveBeenCalledWith(1))
+    const source = eventSources[eventSources.length - 1]!
+    const calls = vi.mocked(api.anomalies).mock.calls.length
+    const fileCalls = vi.mocked(api.files).mock.calls.length
+    act(() => {
+      for (let i = 0; i < 100; i++) source.onmessage?.({ data: JSON.stringify({ type: 'index_progress', file_id: 2 }) } as MessageEvent)
+    })
+    expect(api.files).toHaveBeenCalledTimes(fileCalls)
+    expect(api.anomalies).toHaveBeenCalledTimes(calls)
+    act(() => source.onmessage?.({ data: JSON.stringify({ type: 'anomalies_done', file_id: 1 }) } as MessageEvent))
+    await waitFor(() => expect(api.anomalies).toHaveBeenCalledTimes(calls + 1))
+  })
+
+  it('ignores an older file poll that resolves after a newer poll', async () => {
+    const file = { id: 1, path: '/newer', size: 1, magic_ok: true, format_version: 4, server_version: '', checksum_algo: '', indexed_by_adapter: '', adapter_version: '', last_indexed_offset: 0, indexed_at: '', state: 'ready' as const, error: '' }
+    let resolveOld!: (files: typeof file[]) => void
+    vi.mocked(api.files).mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+      .mockResolvedValueOnce([])
+    await renderApp()
+    vi.useFakeTimers()
+    try {
+      act(() => eventSources[eventSources.length - 1]!.onmessage?.({ data: JSON.stringify({ type: 'index_done', file_id: 1 }) } as MessageEvent))
+      await act(async () => { vi.advanceTimersByTime(750) })
+      await act(async () => resolveOld([{ ...file, path: '/older' }]))
+      expect(screen.queryByText('older')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('renders the 6 data tabs', async () => {
     await renderApp()
     const tabs = screen.getAllByRole('tab')
@@ -313,7 +452,7 @@ describe('App - AppShell + tab routing', () => {
     fireEvent.click(eventsTab)
 
     // Live switch should now appear in the FilterBar
-    const switchEl = screen.getByRole('switch', { name: /follow new events as they are indexed/i })
+    const switchEl = await screen.findByRole('switch', { name: /follow new events as they are indexed/i })
     expect(switchEl).toBeTruthy()
     expect(switchEl.getAttribute('aria-checked')).toBe('false')
 

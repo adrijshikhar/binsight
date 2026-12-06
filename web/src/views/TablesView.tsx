@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { fmtBytes, fmtInt } from '../lib/format'
+import { useIndexEvents } from '../lib/sse'
 import { clickable } from '../lib/a11y'
 import type { TableStat } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
@@ -15,12 +16,17 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
   const [loading, setLoading] = useState(true)
 
   const [fetchKey, setFetchKey] = useState(0)
+  const loadedFile = useRef(props.fileId)
+  useIndexEvents(props.fileId, (event) => {
+    if (event.type === 'index_done' || event.type === 'reconcile') setFetchKey((key) => key + 1)
+  })
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setErr('')
-    setTables([])
+    if (loadedFile.current !== props.fileId) setTables([])
+    loadedFile.current = props.fileId
     api
       .tables(props.fileId)
       .then((t) => {
