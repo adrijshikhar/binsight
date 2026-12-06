@@ -16,6 +16,10 @@ interface AnomaliesViewProps {
   onOpenTxn: (id: number) => void
   onOpenEvent: (pos: number) => void
   onViewEvents?: () => void
+  anomalies?: Anomaly[]
+  anomaliesLoading?: boolean
+  anomaliesError?: string
+  onRetryAnomalies?: () => void
 }
 
 const severityToBadgeVariant = (sev: Severity): 'destructive' | 'warning' | 'secondary' => {
@@ -24,13 +28,13 @@ const severityToBadgeVariant = (sev: Severity): 'destructive' | 'warning' | 'sec
   return 'secondary'
 }
 
-export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent, onViewEvents }: AnomaliesViewProps) {
-  const [anomalies, setAnomalies] = useState<Anomaly[]>([])
+export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent, onViewEvents, anomalies: sharedAnomalies, anomaliesLoading, anomaliesError, onRetryAnomalies }: AnomaliesViewProps) {
+  const [localAnomalies, setAnomalies] = useState<Anomaly[]>([])
   const [sev, setSev] = useState<Severity | ''>('')
-  const [err, setErr] = useState('')
-  const [detectionError, setDetectionError] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [detecting, setDetecting] = useState(false)
+  const [localError, setErr] = useState('')
+  const [detectionError, setDetectionError] = useState('')
+  const [localLoading, setLoading] = useState(true)
+  const [detectingFile, setDetectingFile] = useState<number | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   const [fetchKey, setFetchKey] = useState(0)
@@ -40,15 +44,21 @@ export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent, onViewEv
   })
   const currentFile = useRef(fileId)
   currentFile.current = fileId
+  const shared = !sev && !!onRetryAnomalies
+  const localMatches = identity.current === `${fileId}:${sev}`
+  const anomalies = shared ? sharedAnomalies ?? [] : localMatches ? localAnomalies : []
+  const loading = shared ? !!anomaliesLoading : !localMatches || localLoading
+  const err = shared ? anomaliesError ?? '' : localMatches ? localError : ''
+  const detecting = detectingFile === fileId
 
   useEffect(() => {
+    if (shared) return
     let cancelled = false
     setLoading(true)
     const nextIdentity = `${fileId}:${sev}`
     if (identity.current !== nextIdentity) setAnomalies([])
     identity.current = nextIdentity
     setErr('')
-    setDetectionError(false)
     api
       .anomalies(fileId, sev)
       .then((a) => {
@@ -65,19 +75,20 @@ export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent, onViewEv
     return () => {
       cancelled = true
     }
-  }, [fileId, sev, reloadKey, fetchKey])
+  }, [fileId, sev, reloadKey, fetchKey, shared])
+
+  useEffect(() => { setDetectionError('') }, [fileId])
 
   const rerunDetection = () => {
     if (detecting) return
-    setDetecting(true)
-    setErr('')
-    setDetectionError(false)
+    setDetectingFile(fileId)
+    setDetectionError('')
     const requestedFile = fileId
     api
       .detect(fileId)
-      .then(() => { if (currentFile.current === requestedFile) setReloadKey((k) => k + 1) })
-      .catch((e: unknown) => { if (currentFile.current === requestedFile) { setErr(e instanceof Error ? e.message : String(e)); setDetectionError(true) } })
-      .finally(() => setDetecting(false))
+      .then(() => { if (currentFile.current === requestedFile) { if (shared) onRetryAnomalies?.(); else setReloadKey((k) => k + 1) } })
+      .catch((e: unknown) => { if (currentFile.current === requestedFile) setDetectionError(e instanceof Error ? e.message : String(e)) })
+      .finally(() => setDetectingFile((current) => current === requestedFile ? null : current))
   }
 
   return (
@@ -90,21 +101,24 @@ export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent, onViewEv
             <SelectValue />
           </SelectTrigger>
           <SelectPopup>
-            <SelectItem value="all">all</SelectItem>
-            <SelectItem value="critical">critical</SelectItem>
-            <SelectItem value="high">high</SelectItem>
-            <SelectItem value="medium">medium</SelectItem>
-            <SelectItem value="low">low</SelectItem>
+            <SelectItem value="all">All</SelectItem>
+            <SelectItem value="critical">Critical</SelectItem>
+            <SelectItem value="high">High</SelectItem>
+            <SelectItem value="medium">Medium</SelectItem>
+            <SelectItem value="low">Low</SelectItem>
           </SelectPopup>
         </Select>
         <Button variant="outline" onClick={rerunDetection} disabled={detecting}>
           {detecting ? 'Detecting…' : 'Re-run detection'}
         </Button>
       </div>
+      {detectionError && (
+        <Alert variant="error" role="alert"><AlertDescription>{detectionError}</AlertDescription><AlertAction><Button variant="outline" onClick={rerunDetection}>Retry detection</Button></AlertAction></Alert>
+      )}
       {err && (
         <Alert variant="error" role="alert" className="flex items-center justify-between mb-0">
           <AlertDescription>{err}</AlertDescription>
-          <AlertAction><Button variant="outline" onClick={detectionError ? rerunDetection : () => setFetchKey((k) => k + 1)}>{detectionError ? 'Retry detection' : 'Retry anomalies'}</Button></AlertAction>
+          <AlertAction><Button variant="outline" onClick={shared ? onRetryAnomalies : () => setFetchKey((k) => k + 1)}>Retry anomalies</Button></AlertAction>
         </Alert>
       )}
       {loading && anomalies.length === 0 ? (
@@ -118,15 +132,16 @@ export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent, onViewEv
         </Empty>
       ) : !err && anomalies.length > 0 ? (
         <div className="min-h-0 flex-1 overflow-auto">
-          <Table>
+          <Table className="anomalies-table">
+            <colgroup><col /><col /><col /><col /><col /><col /></colgroup>
             <TableHeader>
               <TableRow>
-                <TableHead>severity</TableHead>
-                <TableHead>detector</TableHead>
-                <TableHead>db.table</TableHead>
-                <TableHead className="text-right">metric / threshold</TableHead>
-                <TableHead>message</TableHead>
-                <TableHead>link</TableHead>
+                <TableHead>Severity</TableHead>
+                <TableHead>Detector</TableHead>
+                <TableHead>Db.table</TableHead>
+                <TableHead className="text-right">Metric / threshold</TableHead>
+                <TableHead>Message</TableHead>
+                <TableHead>Link</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

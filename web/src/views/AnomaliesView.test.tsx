@@ -50,6 +50,29 @@ beforeEach(() => {
 })
 
 describe('AnomaliesView', () => {
+  it('uses the shared unfiltered resource and retries through its owner', async () => {
+    const request = vi.spyOn(apiModule.api, 'anomalies')
+    const retry = vi.fn()
+    const props = makeProps({ anomalies: [], anomaliesLoading: false, anomaliesError: 'offline', onRetryAnomalies: retry })
+    const view = wrap(<AnomaliesView {...props} />)
+    await userEvent.click(screen.getByRole('button', { name: /retry anomalies/i }))
+    expect(retry).toHaveBeenCalledOnce()
+    expect(request).not.toHaveBeenCalled()
+    view.rerender(<AnomaliesView {...props} anomalies={MOCK_ANOMALIES} anomaliesError="" />)
+    expect(screen.getByText('huge_txn_rows')).toBeTruthy()
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('retains a detection failure across list reconciliation', async () => {
+    vi.spyOn(apiModule.api, 'detect').mockRejectedValueOnce(new Error('detection failed'))
+    const bus = createIndexEventBus()
+    render(<IndexEventBusContext.Provider value={bus}><AnomaliesView {...makeProps()} /></IndexEventBusContext.Provider>)
+    await screen.findByText('huge_txn_rows')
+    await userEvent.click(screen.getByRole('button', { name: /re-run detection/i }))
+    await screen.findByText('detection failed')
+    act(() => bus.reconcile())
+    await waitFor(() => expect(screen.getByText('detection failed')).toBeTruthy())
+  })
   it('refreshes only for this file after anomaly completion and keeps rows during refresh', async () => {
     let resolveRefresh!: (value: Anomaly[]) => void
     const request = vi.spyOn(apiModule.api, 'anomalies').mockResolvedValueOnce(MOCK_ANOMALIES).mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve }))

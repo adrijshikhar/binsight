@@ -82,6 +82,9 @@ vi.mock('./lib/api', async (importOriginal) => ({
       }),
     ),
     adapters: vi.fn(() => Promise.resolve([])),
+    saveSettings: vi.fn(),
+    restartStreamFromCurrent: vi.fn(),
+    rescan: vi.fn(),
   },
 }))
 
@@ -114,6 +117,52 @@ describe('App - AppShell + tab routing', () => {
   afterEach(() => {
     // Reset URL so tests don't pollute each other via readUrlState().
     window.history.replaceState(null, '', '/')
+  })
+
+  it('keeps a pending save disabled across close and reopen without closing the new session', async () => {
+    let finish!: (settings: Awaited<ReturnType<typeof api.settings>>) => void
+    vi.mocked(api.saveSettings).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    await renderApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(await screen.findByText('Loading…')).toBeTruthy()
+    expect(api.saveSettings).toHaveBeenCalledTimes(1)
+    await act(async () => finish(await api.settings()))
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
+  })
+
+  it('keeps a pending rescan disabled across close and reopen', async () => {
+    let finish!: () => void
+    vi.mocked(api.rescan).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    await renderApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Watch' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rescan now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect((await screen.findByRole('button', { name: 'Rescan now' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(api.rescan).toHaveBeenCalledTimes(1)
+    await act(async () => finish())
+  })
+
+  it('keeps a pending restart disabled across close and reopen', async () => {
+    let finish!: () => void
+    vi.mocked(api.restartStreamFromCurrent).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const settings = await api.settings()
+    vi.mocked(api.settings).mockResolvedValueOnce({ ...settings, stream: { ...settings.stream, enabled: true } })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await renderApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Remote streaming' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restart from current position' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restart streaming' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect((await screen.findByRole('button', { name: 'Restart from current position' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(api.restartStreamFromCurrent).toHaveBeenCalledTimes(1)
+    await act(async () => finish())
   })
 
   it('reveals the complete header path on keyboard focus', async () => {
@@ -291,15 +340,20 @@ describe('App - AppShell + tab routing', () => {
 
   it('keeps a selected row without requiring a second event request', async () => {
     const row = { id: 7, file_id: 1, pos: 7, end_pos: 8, size: 1, ts: 0, type_code: 0, type_name: 'QUERY', server_id: 0, flags: 0, rows_count: 0, summary: 'seeded row', decode_confidence: '' }
+    vi.mocked(api.files).mockResolvedValueOnce([{ id: 1, path: '/sample.binlog', state: 'ready', size: 10 } as Awaited<ReturnType<typeof api.files>>[number]])
     vi.mocked(api.events).mockImplementation((args) => args.from_pos === 7
       ? Promise.reject(new Error('seek unavailable'))
       : Promise.resolve({ events: [row], next_cursor: 0, total: 1 }))
     window.history.replaceState(null, '', '/?file=1&tab=events')
     await renderApp()
     await waitFor(() => expect(api.events).toHaveBeenCalled())
+    await waitFor(() => expect(screen.queryByText('Loading events…')).toBeNull())
     fireEvent.keyDown(window, { key: 'j' })
     expect(await screen.findByText(/pos 7/)).toBeTruthy()
     expect(api.events).not.toHaveBeenCalledWith(expect.objectContaining({ from_pos: 7, to_pos: 7 }))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByText(/pos 7/)).toBeNull())
+    expect(new URLSearchParams(window.location.search).has('event')).toBe(false)
     vi.mocked(api.events).mockReset().mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
   })
 
@@ -392,6 +446,20 @@ describe('App - AppShell + tab routing', () => {
     expect(screen.queryByText('No binlog files found.')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Retry file list' }))
     expect(await screen.findByText('No binlog files found.')).toBeTruthy()
+  })
+
+  it('reports anomaly loading and errors in Events and retries', async () => {
+    const file = { id: 1, path: '/sample.binlog', state: 'ready', size: 10 } as Awaited<ReturnType<typeof api.files>>[number]
+    let reject!: (error: Error) => void
+    vi.mocked(api.files).mockResolvedValueOnce([file])
+    vi.mocked(api.anomalies).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail })).mockResolvedValueOnce([])
+    window.history.replaceState(null, '', '/?file=1&tab=events')
+    await renderApp()
+    expect(await screen.findByText('Loading anomalies…')).toBeTruthy()
+    await act(async () => reject(new Error('offline')))
+    expect(await screen.findByText('Anomalies unavailable: offline')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry anomalies' }))
+    await waitFor(() => expect(screen.queryByText('Anomalies unavailable: offline')).toBeNull())
   })
 
   it('moves keyboard focus to Events after a cross-view action without stealing pointer focus', async () => {

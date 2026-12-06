@@ -97,6 +97,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(
     initialUrl.tab === 'settings',
   )
+  const settingsVisited = useRef(settingsOpen)
+  if (settingsOpen) settingsVisited.current = true
   const [architectureOpen, setArchitectureOpen] = useState(
     initialUrl.tab === 'architecture' || initialUrl.tab === 'how-it-works',
   )
@@ -141,9 +143,13 @@ export default function App() {
   const navigate = () => { pushNext.current = true; setNavAction((n) => n + 1) }
   const [filesErr, setFilesErr] = useState<string>('')
   const [filesResolved, setFilesResolved] = useState(false)
+  const [filesRetrying, setFilesRetrying] = useState(false)
   const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null)
   const [transportStatus, setTransportStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting')
-  const [anomalies, setAnomalies] = useState<Anomaly[]>([])
+  const [anomalyState, setAnomalyState] = useState<{ fileId: number, items: Anomaly[], loaded: boolean, loading: boolean, error: string }>({ fileId: 0, items: [], loaded: false, loading: false, error: '' })
+  const anomalies = anomalyState.fileId === fileId ? anomalyState.items : []
+  const anomaliesLoading = !!fileId && (anomalyState.fileId !== fileId || anomalyState.loading)
+  const anomaliesError = anomalyState.fileId === fileId ? anomalyState.error : ''
   const [live, setLive] = useState(false)
   const [indexBus] = useState(createIndexEventBus)
 
@@ -236,23 +242,33 @@ export default function App() {
 
   const refreshAnomalies = useCallback((id: number) => {
     const request = ++anomaliesRequest.current
+    setAnomalyState(previous => ({ fileId: id, items: previous.fileId === id ? previous.items : [], loaded: previous.fileId === id && previous.loaded, loading: previous.fileId !== id || !previous.loaded || !!previous.error, error: '' }))
     api.anomalies(id).then((items) => {
       if (request === anomaliesRequest.current && fileIdRef.current === id) {
-        setAnomalies((previous) => JSON.stringify(previous) === JSON.stringify(items) ? previous : items)
+        setAnomalyState(previous => ({ fileId: id, items: previous.fileId === id && JSON.stringify(previous.items) === JSON.stringify(items) ? previous.items : items, loaded: true, loading: false, error: '' }))
       }
-    }).catch(() => {})
+    }).catch((error: unknown) => {
+      if (request === anomaliesRequest.current && fileIdRef.current === id) {
+        setAnomalyState(previous => ({ fileId: id, items: previous.fileId === id ? previous.items : [], loaded: previous.fileId === id && previous.loaded, loading: false, error: error instanceof Error ? error.message : String(error) }))
+      }
+    })
   }, [])
+
+  const retryAnomalies = () => {
+    document.getElementById('main-content')?.focus()
+    refreshAnomalies(fileId)
+  }
 
   useEffect(() => {
     ++anomaliesRequest.current
-    setAnomalies([])
+    setAnomalyState({ fileId, items: [], loaded: false, loading: !!fileId, error: '' })
     if (fileId && bootstrapReady) refreshAnomalies(fileId)
   }, [fileId, bootstrapReady, refreshAnomalies])
 
   const refreshFiles = useCallback(() => {
     const request = ++filesRequest.current
     const requestedFile = fileIdRef.current
-    api
+    return api
       .files()
       .then((fs) => {
         if (request !== filesRequest.current) return
@@ -275,6 +291,13 @@ export default function App() {
       })
       .catch((e: unknown) => { if (request === filesRequest.current) { setFilesResolved(true); setFilesErr(e instanceof Error ? e.message : String(e)) } })
   }, [])
+
+  const retryFiles = async () => {
+    setFilesRetrying(true)
+    await refreshFiles()
+    setFilesRetrying(false)
+    document.getElementById('main-content')?.focus()
+  }
 
   useEffect(() => {
     const es = new EventSource(apiUrl('/api/stream'))
@@ -407,8 +430,8 @@ export default function App() {
     const txn = new Map<number, Severity>()
     const pos = new Map<number, Severity>()
     for (const a of anomalies) {
-      if (a.txn_id) txn.set(a.txn_id, a.severity)
-      if (a.event_pos) pos.set(a.event_pos, a.severity)
+      if (a.txn_id && !txn.has(a.txn_id)) txn.set(a.txn_id, a.severity)
+      if (a.event_pos && !pos.has(a.event_pos)) pos.set(a.event_pos, a.severity)
     }
     return { txnSeverity: txn, posSeverity: pos }
   }, [anomalies])
@@ -417,6 +440,12 @@ export default function App() {
     focusEventsTab.current = tab !== 'events' && keyboardNavigation.current &&
       !!activePanelRef.current?.contains(document.activeElement)
     setTab('events')
+  }
+
+  const closeInspector = () => {
+    navigate()
+    setSelected(null)
+    setSelectedPos(undefined)
   }
 
   const openEvent = (pos: number) => {
@@ -570,10 +599,11 @@ export default function App() {
               <Alert variant="error">
                 <IconAlertTriangle size={16} />
                 <AlertDescription>File list unavailable: {filesErr}</AlertDescription>
-                <AlertAction><Button variant="outline" onClick={refreshFiles} aria-label="Retry file list">Retry</Button></AlertAction>
+                <AlertAction><Button variant="outline" onClick={retryFiles} disabled={filesRetrying} aria-label="Retry file list">Retry</Button></AlertAction>
               </Alert>
             )}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {!filesResolved && <div role="status">Loading files…</div>}
               {true && (
                 <Tabs
                   value={tab}
@@ -628,6 +658,9 @@ export default function App() {
                           showEvents()
                         }}
                         anomalies={anomalies}
+                        anomaliesLoading={anomaliesLoading}
+                        anomaliesError={anomaliesError}
+                        onRetryAnomalies={retryAnomalies}
                         onShowAnomalies={() => { navigate(); setTab('anomalies') }}
                       />
                     ) : null}
@@ -641,6 +674,8 @@ export default function App() {
                     tabIndex={0}
                     className="flex min-h-0 flex-1 flex-col overflow-auto"
                   >
+                    {anomaliesError && <Alert variant="error"><IconAlertTriangle size={16} /><AlertDescription>Anomalies unavailable: {anomaliesError}</AlertDescription><AlertAction><Button variant="outline" onClick={retryAnomalies} aria-label="Retry anomalies">Retry</Button></AlertAction></Alert>}
+                    {anomaliesLoading && <div role="status">Loading anomalies…</div>}
                     {fileId > 0 && <EventsView
                       fileId={fileId}
                       txnIds={txnIds}
@@ -648,6 +683,7 @@ export default function App() {
                       onFiltersChange={setFilters}
                       selectedPos={selectedPos ?? -1}
                       onSelect={(e) => { navigate(); setSelected(e); setSelectedPos(e.pos) }}
+                      onCloseInspector={closeInspector}
                       posSeverity={posSeverity}
                       onRemoveTxn={(id) => setTxnIds((ids) => ids.filter((i) => i !== id))}
                       live={live}
@@ -695,7 +731,7 @@ export default function App() {
                     tabIndex={0}
                     className="flex min-h-0 flex-1 flex-col overflow-auto"
                   >
-                    {fileId > 0 && <AnomaliesView fileId={fileId} onOpenTxn={openTxn} onOpenEvent={openEvent} onViewEvents={showEvents} />}
+                    {fileId > 0 && <AnomaliesView fileId={fileId} anomalies={anomalies} anomaliesLoading={anomaliesLoading} anomaliesError={anomaliesError} onRetryAnomalies={retryAnomalies} onOpenTxn={openTxn} onOpenEvent={openEvent} onViewEvents={showEvents} />}
                   </div>
                 )}
                 {tab === 'schema' && (
@@ -722,13 +758,13 @@ export default function App() {
                 width={panes.drawer}
                 onResizeStart={(e) => startDrag(e, panes.drawer, setInspectorWidth, -1)}
                 onWidthChange={setInspectorWidth}
-                onClose={() => { navigate(); setSelected(null); setSelectedPos(undefined) }}
+                onClose={closeInspector}
               /></Suspense>
             </div>
           )}
         </div>
       </div>
-      {settingsOpen && <Suspense fallback={null}><SettingsView opened onClose={() => { navigate(); setSettingsOpen(false) }} initialSection={settingsSection} onOpenArchitecture={() => { navigate(); setSettingsOpen(false); setArchitectureOpen(true) }} /></Suspense>}
+      {settingsVisited.current && <Suspense fallback={null}><SettingsView opened={settingsOpen} onClose={() => { navigate(); setSettingsOpen(false) }} initialSection={settingsSection} onOpenArchitecture={() => { navigate(); setSettingsOpen(false); setArchitectureOpen(true) }} /></Suspense>}
       <Dialog open={architectureOpen} onOpenChange={(open) => { navigate(); setArchitectureOpen(open) }}>
         <DialogPopup className="max-w-5xl" closeProps={{ 'aria-label': 'Close architecture' }}>
           <DialogHeader>

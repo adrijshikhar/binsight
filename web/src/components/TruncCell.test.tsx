@@ -137,9 +137,23 @@ describe('TruncCell', () => {
     resolveA({ decoded: { sql: 'statement A stale' } } as Awaited<ReturnType<typeof api.detail>>)
     expect(await screen.findByText(/unable to load/i)).toBeTruthy()
     expect(screen.queryByText('statement A stale')).toBeNull()
-    await user.unhover(screen.getByRole('cell', { name: 'B…' }))
-    screen.getByRole('cell', { name: 'B…' }).focus()
+    expect(screen.getByText(/press Enter or Space to retry/i)).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('cell', { name: 'B…' }), { key: 'Enter' })
     expect(await screen.findByText('statement B complete')).toBeTruthy()
+  })
+
+  it.each(['click', 'Enter', ' '])('retries with %s without activating the enclosing row', async (action) => {
+    const rowActivate = vi.fn()
+    vi.mocked(api.detail).mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ decoded: { sql: 'Recovered SQL' } } as Awaited<ReturnType<typeof api.detail>>)
+    wrap(<table><tbody><tr onClick={rowActivate} onKeyDown={rowActivate}><TruncCell label="preview" className="tbl" fileId={1} pos={3} /></tr></tbody></table>)
+    const cell = screen.getByRole('cell', { name: 'preview' })
+    fireEvent.mouseEnter(cell)
+    expect(await screen.findByText(/unable to load/i)).toBeTruthy()
+    if (action === 'click') fireEvent.click(cell)
+    else fireEvent.keyDown(cell, { key: action })
+    expect(await screen.findByText('Recovered SQL')).toBeTruthy()
+    expect(rowActivate).not.toHaveBeenCalled()
   })
 
   it('does not fetch api.detail when fileId or pos is missing', () => {

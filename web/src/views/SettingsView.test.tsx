@@ -60,6 +60,52 @@ describe('SettingsView', () => {
   })
 
   it('keeps the same dialog while settings load', async () => {
+    let finish!: (settings: Settings) => void
+    vi.spyOn(apiModule.api, 'settings').mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    wrap(<SettingsView onClose={() => {}} />)
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    await act(async () => finish(MOCK_SETTINGS))
+    await waitForLoad()
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBe(dialog)
+  })
+
+  it('reloads the saved value after reopening while a save is pending', async () => {
+    let finish!: (settings: Settings) => void
+    vi.spyOn(apiModule.api, 'saveSettings').mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const user = userEvent.setup()
+    const ui = (opened: boolean) => <ToastProvider><DisplayPreferencesProvider><SettingsView opened={opened} onClose={() => {}} /></DisplayPreferencesProvider></ToastProvider>
+    const view = render(ui(true))
+    await waitForLoad()
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    const input = screen.getByRole('textbox', { name: /page size/i })
+    await user.clear(input)
+    await user.type(input, '321')
+    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    view.rerender(ui(false))
+    view.rerender(ui(true))
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    await act(async () => finish({ ...MOCK_SETTINGS, page_size: 321 }))
+    await waitFor(() => expect((screen.getByRole('textbox', { name: /page size/i }) as HTMLInputElement).value).toBe('321'))
+  })
+
+  it('ignores an older import that resolves after a newer selection', async () => {
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    fireEvent.click(screen.getByRole('tab', { name: 'Backup & transfer' }))
+    let finishOld!: (text: string) => void
+    const old = new File([], 'old.json')
+    Object.defineProperty(old, 'text', { value: () => new Promise<string>((resolve) => { finishOld = resolve }) })
+    const recent = new File([], 'recent.json')
+    Object.defineProperty(recent, 'text', { value: () => Promise.resolve(JSON.stringify({ ...MOCK_SETTINGS, page_size: 250 })) })
+    const input = document.getElementById('import-json')!
+    fireEvent.change(input, { target: { files: [old] } })
+    fireEvent.change(input, { target: { files: [recent] } })
+    await act(async () => finishOld(JSON.stringify({ ...MOCK_SETTINGS, page_size: 999 })))
+    fireEvent.click(screen.getByRole('tab', { name: 'Display' }))
+    expect((screen.getByRole('textbox', { name: /page size/i }) as HTMLInputElement).value).toBe('250')
+  })
+
+  it('keeps the same dialog while settings load', async () => {
     let resolve!: (settings: Settings) => void
     vi.spyOn(apiModule.api, 'settings').mockReturnValue(new Promise((done) => { resolve = done }))
     wrap(<SettingsView onClose={() => {}} />)
@@ -71,7 +117,6 @@ describe('SettingsView', () => {
 
   it('asks before discarding an edited draft', async () => {
     const close = vi.fn()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     wrap(<SettingsView onClose={close} />)
     await waitForLoad()
@@ -80,8 +125,25 @@ describe('SettingsView', () => {
     await user.clear(input)
     await user.type(input, '750')
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(confirm).toHaveBeenCalled()
+    expect(screen.getByText('Discard unsaved settings changes?')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
     expect(close).not.toHaveBeenCalled()
+  })
+
+  it('confirms discarding before opening Architecture', async () => {
+    const openArchitecture = vi.fn()
+    const user = userEvent.setup()
+    wrap(<SettingsView onClose={() => {}} onOpenArchitecture={openArchitecture} />)
+    await waitForLoad()
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    const input = screen.getByRole('textbox', { name: /page size/i })
+    await user.clear(input)
+    await user.type(input, '750')
+    await user.click(screen.getByRole('tab', { name: 'Adapters & roles' }))
+    await user.click(screen.getByRole('button', { name: /explore architecture/i }))
+    expect(openArchitecture).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(openArchitecture).toHaveBeenCalledOnce()
   })
 
   it('exposes Theme as a named choice without tabs that lack panels', async () => {
@@ -156,7 +218,6 @@ describe('SettingsView', () => {
 
   it('guards Escape when a draft has changed', async () => {
     const close = vi.fn()
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     wrap(<SettingsView onClose={close} />)
     await waitForLoad()
@@ -165,7 +226,9 @@ describe('SettingsView', () => {
     await user.clear(input)
     await user.type(input, '750')
     await user.keyboard('{Escape}')
-    expect(window.confirm).toHaveBeenCalled()
+    expect(screen.getByText('Discard unsaved settings changes?')).toBeTruthy()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByText('Discard unsaved settings changes?')).toBeNull()
     expect(close).not.toHaveBeenCalled()
   })
 
@@ -460,7 +523,6 @@ describe('SettingsView', () => {
 
   it('performs no restart when confirmation is canceled', async () => {
     const restartSpy = vi.spyOn(apiModule.api, 'restartStreamFromCurrent')
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
 
     // Mock settings with stream enabled
@@ -478,12 +540,12 @@ describe('SettingsView', () => {
     const restartBtn = await screen.findByRole('button', { name: /restart from current position/i })
     await user.click(restartBtn)
 
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
     expect(restartSpy).not.toHaveBeenCalled()
   })
 
   it('restarts streaming when confirmation is accepted', async () => {
     const restartSpy = vi.spyOn(apiModule.api, 'restartStreamFromCurrent').mockResolvedValue()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     vi.spyOn(apiModule.api, 'settings').mockResolvedValue({
       ...MOCK_SETTINGS,
       stream: { ...MOCK_SETTINGS.stream, enabled: true },
@@ -494,6 +556,7 @@ describe('SettingsView', () => {
 
     fireEvent.click(screen.getAllByRole('tab').find((t) => t.textContent === 'Remote streaming')!)
     fireEvent.click(await screen.findByRole('button', { name: /restart from current position/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restart streaming' }))
 
     await waitFor(() => expect(restartSpy).toHaveBeenCalledOnce())
   })

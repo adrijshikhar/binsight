@@ -98,12 +98,31 @@ export default function SettingsView(props: SettingsViewProps) {
   const [saving, setSaving] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const [rescanning, setRescanning] = useState(false)
+  const [confirmation, setConfirmation] = useState<'close' | 'architecture' | 'restart' | null>(null)
+  const confirmationOrigin = useRef<HTMLElement | null>(null)
   const [adapterError, setAdapterError] = useState('')
   const [adapterAttempt, setAdapterAttempt] = useState(0)
   const originalRef = useRef<Settings | null>(null)
   const [active, setActive] = useState<SectionId>(props.initialSection ?? 'decoding')
   const importInputRef = useRef<HTMLInputElement | null>(null)
   const adaptersRequested = useRef(false)
+  const session = useRef(0)
+  const wasOpen = useRef(false)
+  const loadedSession = useRef(-1)
+  const importRequest = useRef(0)
+  const savingRef = useRef(false)
+  const saveSessionRef = useRef(-1)
+  const restartingRef = useRef(false)
+  const rescanningRef = useRef(false)
+  const isOpen = props.opened !== false
+  if (wasOpen.current !== isOpen) {
+    wasOpen.current = isOpen
+    session.current++
+    importRequest.current++
+  }
+  useEffect(() => {
+    if (!isOpen) setConfirmation(null)
+  }, [isOpen])
 
   // Number fields as numbers or null when clearing input
   const [pageSize, setPageSize] = useState<number | null>(500)
@@ -118,12 +137,15 @@ export default function SettingsView(props: SettingsViewProps) {
 
   useEffect(() => {
     if (props.opened === false) return
+    if (saving && saveSessionRef.current !== session.current) return
+    if (loadedSession.current === session.current) return
     let live = true
     setLoadError('')
     const load = source ? (source.settings ? Promise.resolve(source.settings) : null) : api.settings()
     load
       ?.then((s) => {
         if (!live) return
+        loadedSession.current = session.current
         originalRef.current = s
         setSettings(s)
         setPageSize(s.page_size)
@@ -142,7 +164,7 @@ export default function SettingsView(props: SettingsViewProps) {
     return () => {
       live = false
     }
-  }, [loadAttempt, props.opened, source?.settings])
+  }, [loadAttempt, props.opened, source?.settings, saving])
 
   useEffect(() => {
     if (props.opened === false || active !== 'decoding' || adaptersRequested.current) return
@@ -153,39 +175,9 @@ export default function SettingsView(props: SettingsViewProps) {
     })
   }, [props.opened, active, adapterAttempt])
 
-  if (props.opened === false) return null
-
-  if (!settings)
-    return (
-      <Dialog
-        open={true}
-        onOpenChange={(open) => {
-          if (!open) props.onClose()
-        }}
-      >
-        <DialogPopup className="max-w-4xl sm:h-[min(80vh,640px)]" closeProps={{ 'aria-label': 'Close settings' }}>
-          <DialogHeader>
-            <DialogTitle>Settings</DialogTitle>
-          </DialogHeader>
-          <DialogPanel className="min-h-0 flex-1">
-            {(loadError || source?.error) ? (
-              <Alert variant="error">
-                <AlertDescription>{loadError || source?.error}</AlertDescription>
-                <AlertAction><Button variant="outline" onClick={() => {
-                  if (source) {
-                    setLoadError('')
-                    source.retry()
-                  } else setLoadAttempt((n) => n + 1)
-                }}>Retry settings</Button></AlertAction>
-              </Alert>
-            ) : (
-              'loading...'
-            )}
-          </DialogPanel>
-        </DialogPopup>
-      </Dialog>
-    )
-
+  const requestCloseRef = useRef(props.onClose)
+  requestCloseRef.current = props.onClose
+  const renderLoaded = (settings: Settings) => {
   const indexerOptions = adapters.filter((a) => a.capabilities.FullScan).map((a) => ({ value: a.name, label: a.name }))
   const detailOptions = adapters
     .filter((a) => a.capabilities.FullScan || a.capabilities.SeekDecode)
@@ -228,21 +220,26 @@ export default function SettingsView(props: SettingsViewProps) {
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setSettings({ ...settings, [k]: v })
 
   const save = () => {
-    if (!canSave) return
+    if (!canSave || savingRef.current) return
     const payload = buildPayload()
     if (!payload) return
+    const saveSession = session.current
+    saveSessionRef.current = saveSession
+    savingRef.current = true
     setSaving(true)
     api
       .saveSettings(payload)
       .then((saved) => {
-        setSettings(saved)
         source?.setSettings(saved)
         toastManager.add({
           type: 'info',
           title: 'Settings saved',
           description: 'Settings saved successfully',
         })
-        props.onClose?.()
+        if (session.current === saveSession && wasOpen.current) {
+          setSettings(saved)
+          props.onClose()
+        }
       })
       .catch((e: unknown) => {
         toastManager.add({
@@ -251,16 +248,18 @@ export default function SettingsView(props: SettingsViewProps) {
           description: e instanceof Error ? e.message : String(e),
         })
       })
-      .finally(() => setSaving(false))
+      .finally(() => { savingRef.current = false; setSaving(false) })
   }
 
   const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     setImportError('')
     const file = e.target.files?.[0]
     if (!file) return
+    const request = ++importRequest.current
     file
       .text()
       .then((txt) => {
+        if (request !== importRequest.current) return
         let parsed: unknown
         try {
           parsed = JSON.parse(txt)
@@ -290,6 +289,7 @@ export default function SettingsView(props: SettingsViewProps) {
         })
       })
       .catch((err: unknown) => {
+        if (request !== importRequest.current) return
         setImportError(err instanceof Error ? err.message : 'failed to read file')
       })
   }
@@ -302,24 +302,41 @@ export default function SettingsView(props: SettingsViewProps) {
     txnBytes !== original.anomaly.txn_bytes || txnRows !== original.anomaly.txn_rows ||
     txnSeconds !== original.anomaly.txn_seconds || eventRows !== original.anomaly.event_rows
   )
+  const cancelConfirmation = () => {
+    setConfirmation(null)
+    requestAnimationFrame(() => confirmationOrigin.current?.focus())
+  }
+  const askConfirmation = (action: 'close' | 'architecture' | 'restart') => {
+    confirmationOrigin.current = document.activeElement as HTMLElement | null
+    setConfirmation(action)
+  }
   const requestClose = () => {
-    if (!dirty || window.confirm('Discard unsaved settings changes?')) props.onClose()
+    if (confirmation) cancelConfirmation()
+    else if (dirty) askConfirmation('close')
+    else props.onClose()
+  }
+  const restart = () => {
+    if (restartingRef.current) return
+    restartingRef.current = true
+    setRestarting(true)
+    api.restartStreamFromCurrent()
+      .then(() => toastManager.add({ type: 'info', title: 'Restart scheduled', description: 'Streaming restart scheduled' }))
+      .catch((e: unknown) => toastManager.add({ type: 'error', title: 'Restart failed', description: e instanceof Error ? e.message : String(e) }))
+      .finally(() => { restartingRef.current = false; setRestarting(false) })
+  }
+  const confirmAction = () => {
+    const action = confirmation
+    setConfirmation(null)
+    if (action === 'close') props.onClose()
+    else if (action === 'architecture') props.onOpenArchitecture?.()
+    else if (action === 'restart') { restart(); requestAnimationFrame(() => confirmationOrigin.current?.focus()) }
   }
 
+  requestCloseRef.current = requestClose
   const txnBytesHint = humanizeBytes(txnBytes)
 
   return (
-    <Dialog
-      open={props.opened ?? true}
-      onOpenChange={(open) => {
-        if (!open) requestClose()
-      }}
-    >
-      <DialogPopup className="max-w-4xl sm:h-[min(80vh,640px)]" closeProps={{ 'aria-label': 'Close settings' }}>
-        <DialogHeader>
-          <DialogTitle>Settings</DialogTitle>
-        </DialogHeader>
-
+    <>
         <DialogPanel className="min-h-0 flex-1">
           <Tabs
             value={active}
@@ -344,7 +361,8 @@ export default function SettingsView(props: SettingsViewProps) {
                     Decoders available to the viewer and what each can do. Hover a capability for a one-line definition,
                     or{' '}
                     <Button variant="link" onClick={() => {
-                      if (!dirty || window.confirm('Discard unsaved settings changes?')) props.onOpenArchitecture?.()
+                      if (dirty) askConfirmation('architecture')
+                      else props.onOpenArchitecture?.()
                     }}>
                       explore Architecture
                     </Button>.
@@ -353,8 +371,8 @@ export default function SettingsView(props: SettingsViewProps) {
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead className="text-left whitespace-nowrap">name</TableHead>
-                        <TableHead className="text-left">capabilities</TableHead>
+                        <TableHead className="text-left whitespace-nowrap">Name</TableHead>
+                        <TableHead className="text-left">Capabilities</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -393,7 +411,7 @@ export default function SettingsView(props: SettingsViewProps) {
                   <div className="flex flex-col gap-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                       <div className="flex flex-col gap-1.5 w-full">
-                        <Label htmlFor="select-indexer">indexer</Label>
+                        <Label htmlFor="select-indexer">Indexer</Label>
                         <Select
                           value={settings.roles.indexer}
                           onValueChange={(v) => v && set('roles', { ...settings.roles, indexer: v })}
@@ -411,7 +429,7 @@ export default function SettingsView(props: SettingsViewProps) {
                         </Select>
                       </div>
                       <div className="flex flex-col gap-1.5 w-full">
-                        <Label htmlFor="select-detail">detail</Label>
+                        <Label htmlFor="select-detail">Detail</Label>
                         <Select
                           value={settings.roles.detail}
                           onValueChange={(v) => v && set('roles', { ...settings.roles, detail: v })}
@@ -431,7 +449,7 @@ export default function SettingsView(props: SettingsViewProps) {
                     </div>
 
                     <div className="flex flex-col gap-2">
-                      <Label>diff set</Label>
+                      <Label>Diff set</Label>
                       <div className="flex flex-wrap items-center gap-4 mt-1.5">
                         {adapters.map((a) => {
                           const isChecked = settings.roles.diff.includes(a.name)
@@ -483,7 +501,7 @@ export default function SettingsView(props: SettingsViewProps) {
                   <p className="mb-3">Pagination and timestamp display.</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="field-page-size">page size</Label>
+                      <Label htmlFor="field-page-size">Page size</Label>
                       <NumberField
                         value={pageSize}
                         onValueChange={(v) => setPageSize(v)}
@@ -500,7 +518,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       {!isNumericValid(pageSize, 1) && <span id="field-page-size-error">Enter a number at least 1.</span>}
                     </div>
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="field-timezone">timezone</Label>
+                      <Label htmlFor="field-timezone">Timezone</Label>
                       <Select
                         value={settings.timezone}
                         onValueChange={(v) => v && set('timezone', v as Settings['timezone'])}
@@ -510,7 +528,7 @@ export default function SettingsView(props: SettingsViewProps) {
                         </SelectTrigger>
                         <SelectPopup>
                           <SelectItem value="utc">UTC</SelectItem>
-                          <SelectItem value="local">local</SelectItem>
+                          <SelectItem value="local">Local</SelectItem>
                         </SelectPopup>
                       </Select>
                     </div>
@@ -530,7 +548,7 @@ export default function SettingsView(props: SettingsViewProps) {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div className="flex flex-col gap-1.5 w-full">
                       <div className="flex items-center gap-1.5">
-                        <Label htmlFor="field-txn-bytes">txn bytes</Label>
+                        <Label htmlFor="field-txn-bytes">Txn bytes</Label>
                         {txnBytesHint && <span id="txn-bytes-hint">{txnBytesHint}</span>}
                       </div>
                       <NumberField
@@ -549,7 +567,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       {!isNumericValid(txnBytes, 0) && <span id="field-txn-bytes-error">Enter a number at least 0.</span>}
                     </div>
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="field-txn-rows">txn rows</Label>
+                      <Label htmlFor="field-txn-rows">Txn rows</Label>
                       <NumberField
                         value={txnRows}
                         onValueChange={(v) => setTxnRows(v)}
@@ -569,7 +587,7 @@ export default function SettingsView(props: SettingsViewProps) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="field-txn-seconds">txn seconds</Label>
+                      <Label htmlFor="field-txn-seconds">Txn seconds</Label>
                       <NumberField
                         value={txnSeconds}
                         onValueChange={(v) => setTxnSeconds(v)}
@@ -586,7 +604,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       {!isNumericValid(txnSeconds, 0) && <span id="field-txn-seconds-error">Enter a number at least 0.</span>}
                     </div>
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="field-event-rows">event rows</Label>
+                      <Label htmlFor="field-event-rows">Event rows</Label>
                       <NumberField
                         value={eventRows}
                         onValueChange={(v) => setEventRows(v)}
@@ -624,7 +642,7 @@ export default function SettingsView(props: SettingsViewProps) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="stream-host">host</Label>
+                      <Label htmlFor="stream-host">Host</Label>
                       <Input
                         id="stream-host"
                         aria-invalid={settings.stream.enabled && !settings.stream.host.trim()}
@@ -637,7 +655,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       {settings.stream.enabled && !settings.stream.host.trim() && <span id="stream-host-error">Enter a host when streaming is enabled.</span>}
                     </div>
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="field-port">port</Label>
+                      <Label htmlFor="field-port">Port</Label>
                       <NumberField value={port} onValueChange={(v) => setPort(v)} min={1} step={1} className="w-full">
                         <NumberFieldGroup>
                           <NumberFieldDecrement aria-label="Decrease port" />
@@ -651,7 +669,7 @@ export default function SettingsView(props: SettingsViewProps) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="stream-user">user</Label>
+                      <Label htmlFor="stream-user">User</Label>
                       <Input
                         id="stream-user"
                         aria-invalid={settings.stream.enabled && !settings.stream.user.trim()}
@@ -664,7 +682,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       {settings.stream.enabled && !settings.stream.user.trim() && <span id="stream-user-error">Enter a user when streaming is enabled.</span>}
                     </div>
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="stream-password">password</Label>
+                      <Label htmlFor="stream-password">Password</Label>
                       <Input
                         id="stream-password"
                         aria-label="password"
@@ -681,7 +699,7 @@ export default function SettingsView(props: SettingsViewProps) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="stream-flavor">flavor</Label>
+                      <Label htmlFor="stream-flavor">Flavor</Label>
                       <Select
                         value={settings.stream.flavor}
                         onValueChange={(v) =>
@@ -698,7 +716,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       </Select>
                     </div>
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="field-server-id">server id</Label>
+                      <Label htmlFor="field-server-id">Server id</Label>
                       <NumberField
                         value={serverId}
                         onValueChange={(v) => setServerId(v)}
@@ -718,7 +736,7 @@ export default function SettingsView(props: SettingsViewProps) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div className="flex flex-col gap-1.5 w-full">
-                      <Label htmlFor="field-max-spool">max spool (GB)</Label>
+                      <Label htmlFor="field-max-spool">Max spool (GB)</Label>
                       <NumberField
                         value={maxSpoolGb}
                         onValueChange={(v) => { setMaxSpoolGb(v); setSpoolEdited(true) }}
@@ -742,32 +760,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       variant="outline"
                       disabled={restarting}
                       aria-busy={restarting}
-                      onClick={() => {
-                        if (
-                          !window.confirm(
-                            'Restart streaming from the current server position? This will discard the spool.',
-                          )
-                        )
-                          return
-                        setRestarting(true)
-                        api
-                          .restartStreamFromCurrent()
-                          .then(() =>
-                            toastManager.add({
-                              type: 'info',
-                              title: 'Restart scheduled',
-                              description: 'Streaming restart scheduled',
-                            }),
-                          )
-                          .catch((e: unknown) =>
-                            toastManager.add({
-                              type: 'error',
-                              title: 'Restart failed',
-                              description: e instanceof Error ? e.message : String(e),
-                            }),
-                          )
-                          .finally(() => setRestarting(false))
-                      }}
+                      onClick={() => askConfirmation('restart')}
                     >
                       Restart from current position
                     </Button>
@@ -789,6 +782,8 @@ export default function SettingsView(props: SettingsViewProps) {
                   disabled={rescanning}
                   aria-busy={rescanning}
                   onClick={() => {
+                    if (rescanningRef.current) return
+                    rescanningRef.current = true
                     setRescanning(true)
                     api
                       .rescan()
@@ -806,7 +801,7 @@ export default function SettingsView(props: SettingsViewProps) {
                           description: e instanceof Error ? e.message : String(e),
                         }),
                       )
-                      .finally(() => setRescanning(false))
+                      .finally(() => { rescanningRef.current = false; setRescanning(false) })
                   }}
                 >
                   Rescan now
@@ -860,6 +855,15 @@ export default function SettingsView(props: SettingsViewProps) {
 
         {/* Modal footer: Cancel / Save */}
         <DialogFooter>
+          {confirmation ? (
+            <Alert role="alert">
+              <AlertDescription>{confirmation === 'restart' ? 'Restart streaming from the current server position? This will discard the spool.' : 'Discard unsaved settings changes?'}</AlertDescription>
+              <AlertAction>
+                <Button variant="outline" autoFocus onClick={cancelConfirmation}>Keep editing</Button>
+                <Button onClick={confirmAction}>{confirmation === 'restart' ? 'Restart streaming' : 'Discard changes'}</Button>
+              </AlertAction>
+            </Alert>
+          ) : <>
           <span className="sr-only" role="status">{saving ? 'Saving settings' : restarting ? 'Restarting streaming' : rescanning ? 'Scheduling rescan' : ''}</span>
           <Button variant="outline" onClick={requestClose}>
             Cancel
@@ -868,7 +872,31 @@ export default function SettingsView(props: SettingsViewProps) {
           <Button onClick={save} disabled={saving || !canSave} aria-busy={saving} aria-label="Save settings">
             Save
           </Button>
+          </>}
         </DialogFooter>
+    </>
+  )
+  }
+
+  return (
+    <Dialog open={props.opened ?? true} onOpenChange={(open) => { if (!open) requestCloseRef.current() }}>
+      <DialogPopup className="max-w-4xl sm:h-[min(80vh,640px)]" closeProps={{ 'aria-label': 'Close settings' }} onKeyDownCapture={(event) => {
+        if (event.key === 'Escape' && confirmation) { event.preventDefault(); event.stopPropagation(); setConfirmation(null); requestAnimationFrame(() => confirmationOrigin.current?.focus()) }
+      }}>
+        <DialogHeader><DialogTitle>Settings</DialogTitle></DialogHeader>
+        {settings && !(saving && saveSessionRef.current !== session.current) ? renderLoaded(settings) : (
+          <DialogPanel className="min-h-0 flex-1">
+            {(loadError || source?.error) ? (
+              <Alert variant="error">
+                <AlertDescription>{loadError || source?.error}</AlertDescription>
+                <AlertAction><Button variant="outline" onClick={() => {
+                  if (source) { setLoadError(''); source.retry() }
+                  else setLoadAttempt((n) => n + 1)
+                }}>Retry settings</Button></AlertAction>
+              </Alert>
+            ) : 'Loading…'}
+          </DialogPanel>
+        )}
       </DialogPopup>
     </Dialog>
   )

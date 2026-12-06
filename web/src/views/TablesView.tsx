@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardDescription, CardPanel } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@/components/ui/empty'
+import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 
 export default function TablesView(props: { fileId: number; onOpenTable: (db: string, table: string) => void; onViewEvents?: () => void }) {
   const [tables, setTables] = useState<TableStat[]>([])
@@ -97,7 +98,7 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
           </div>
         </div>
       )}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="tables-grid">
         {tables.map((t) => {
           let cols: string[] = []
           try {
@@ -108,8 +109,11 @@ export default function TablesView(props: { fileId: number; onOpenTable: (db: st
           return (
             <Card key={t.id} data-density="compact">
               <CardHeader>
-                <CardTitle className="wrap-anywhere" translate="no">
-                  <Button variant="link" className="whitespace-normal wrap-anywhere text-left" onClick={() => props.onOpenTable(t.db_name, t.table_name)}>{t.db_name}.{t.table_name}</Button>
+                <CardTitle className="min-w-0" translate="no">
+                  <Tooltip>
+                    <TooltipTrigger render={<Button variant="link" className="max-w-full min-w-0" onClick={() => props.onOpenTable(t.db_name, t.table_name)}><span className="truncate">{t.db_name}.{t.table_name}</span></Button>} />
+                    <TooltipPopup align="start"><span className="wrap-anywhere" translate="no">{t.db_name}.{t.table_name}</span></TooltipPopup>
+                  </Tooltip>
                 </CardTitle>
                 <CardDescription>{cols.length > 0 ? cols.join(', ') : 'no TABLE_MAP seen'}</CardDescription>
               </CardHeader>

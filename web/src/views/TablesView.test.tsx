@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { TooltipProvider } from '../components/ui/tooltip'
 import TablesView from './TablesView'
 import * as apiModule from '../lib/api'
 import type { TableStat } from '../lib/types'
@@ -53,7 +55,7 @@ beforeEach(() => {
 describe('TablesView', () => {
   it('exposes a native table action and a named retry on failure', async () => {
     vi.spyOn(apiModule.api, 'tables').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(MOCK_TABLES)
-    wrap(<TablesView {...makeProps()} />)
+    wrap(<TooltipProvider delay={0}><TablesView {...makeProps()} /></TooltipProvider>)
     await screen.findByRole('alert')
     screen.getByRole('button', { name: /retry tables/i }).click()
     const button = await screen.findByRole('button', { name: /mydb.users/i })
@@ -134,6 +136,14 @@ describe('TablesView', () => {
         ),
       ).toBeTruthy()
     })
+  })
+
+  it('exposes the full table name on keyboard focus', async () => {
+    wrap(<TooltipProvider delay={0}><TablesView {...makeProps()} /></TooltipProvider>)
+    const action = await screen.findByRole('button', { name: 'mydb.users' })
+    await userEvent.tab()
+    expect(document.activeElement).toBe(action)
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain('mydb.users'))
   })
 
   it('shows empty state when no tables', async () => {
