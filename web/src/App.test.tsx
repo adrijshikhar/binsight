@@ -199,6 +199,39 @@ describe('App - AppShell + tab routing', () => {
     vi.mocked(api.events).mockReset().mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
   })
 
+  it('infers Events for direct evidence links and restores overlay history state', async () => {
+    const row = { id: 7, file_id: 1, pos: 7, end_pos: 8, size: 1, ts: 0, type_code: 0, type_name: 'QUERY', server_id: 0, flags: 0, rows_count: 0, summary: '', decode_confidence: '' }
+    vi.mocked(api.events).mockImplementation((args) => Promise.resolve({ events: args.from_pos === 7 ? [row] : [], next_cursor: 0, total: 0 }))
+    window.history.replaceState(null, '', '/?file=1&event=7&q=orders')
+    await renderApp()
+    expect(screen.getByRole('tab', { name: 'Events' }).getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByText(/pos 7/)).toBeTruthy()
+    expect((screen.getByPlaceholderText(/search/i) as HTMLInputElement).value).toBe('orders')
+    await act(async () => {
+      window.history.replaceState({ binsightDataTab: 'events' }, '', '/?file=1&tab=settings')
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
+    })
+    expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('tab', { name: 'Events' }).getAttribute('aria-selected')).toBe('true')
+    vi.mocked(api.events).mockReset().mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
+  })
+
+  it('infers Events from filters but honors an explicit data tab', async () => {
+    window.history.replaceState(null, '', '/?file=1&db=shop')
+    const app = await renderApp()
+    expect(screen.getByRole('tab', { name: 'Events' }).getAttribute('aria-selected')).toBe('true')
+    app.unmount()
+    window.history.replaceState(null, '', '/?file=1&tab=overview&event=7&db=shop')
+    const overview = await renderApp()
+    expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true')
+    expect(new URLSearchParams(window.location.search).has('event')).toBe(false)
+    expect(new URLSearchParams(window.location.search).has('db')).toBe(false)
+    overview.unmount()
+    await renderApp()
+    expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true')
+  })
+
   it('renders the 6 data tabs', async () => {
     await renderApp()
     const tabs = screen.getAllByRole('tab')

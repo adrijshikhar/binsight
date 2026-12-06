@@ -26,6 +26,28 @@ import { toastManager } from '@/components/ui/toast'
 
 const GIB = 1073741824
 
+function isSettings(value: unknown): value is Settings {
+  if (!value || typeof value !== 'object') return false
+  const s = value as Record<string, unknown>
+  if (!s.roles || typeof s.roles !== 'object' || !s.anomaly || typeof s.anomaly !== 'object' ||
+      !s.stream || typeof s.stream !== 'object') return false
+  const roles = s.roles as Record<string, unknown>
+  const anomaly = s.anomaly as Record<string, unknown>
+  const stream = s.stream as Record<string, unknown>
+  const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n)
+  return finite(s.port) && finite(s.page_size) &&
+    typeof s.data_dir === 'string' && typeof s.watch_dir === 'string' && typeof s.mysqlbinlog_path === 'string' &&
+    (s.timezone === 'utc' || s.timezone === 'local') &&
+    typeof roles.indexer === 'string' && typeof roles.detail === 'string' &&
+    Array.isArray(roles.diff) && roles.diff.every((item) => typeof item === 'string') &&
+    [anomaly.txn_bytes, anomaly.txn_rows, anomaly.txn_seconds, anomaly.event_rows,
+      stream.port, stream.server_id, stream.max_spool_bytes].every(finite) &&
+    typeof stream.enabled === 'boolean' && typeof stream.host === 'string' &&
+    typeof stream.user === 'string' && typeof stream.password === 'string' &&
+    (stream.flavor === 'mysql' || stream.flavor === 'mariadb') &&
+    (s.stream_password_set === undefined || typeof s.stream_password_set === 'boolean')
+}
+
 /** What each adapter capability means - surfaced as a tooltip on the badge so
  *  the opaque UPPERCASE labels (FULLSCAN, SEEKDECODE, etc.) are self-explaining. */
 const CAP_DESC: Record<string, string> = {
@@ -227,20 +249,11 @@ export default function SettingsView(props: SettingsViewProps) {
           setImportError('invalid settings JSON')
           return
         }
-        if (
-          typeof parsed !== 'object' ||
-          parsed === null ||
-          !('port' in parsed) ||
-          !('roles' in parsed) ||
-          !('anomaly' in parsed) ||
-          !('timezone' in parsed) ||
-          !('page_size' in parsed) ||
-          !('stream' in parsed)
-        ) {
-          setImportError('malformed settings: missing required fields')
+        if (!isSettings(parsed)) {
+          setImportError('malformed settings: invalid or missing fields')
           return
         }
-        const s = parsed as Settings
+        const s = parsed
         setSettings(s)
         setPageSize(s.page_size)
         setPort(s.stream.port)

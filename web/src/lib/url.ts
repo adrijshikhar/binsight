@@ -76,8 +76,7 @@ export function readUrlState(): UrlState {
 
 /**
  * Write state to the URL query string without adding a history entry.
- * Merges over the current URL so partial writers (App writes file/tab/event,
- * EventsView writes file/type/db/table/q) don't strip each other's keys.
+ * Merges the supplied state over the current URL and preserves unrelated keys.
  * Pass a key as `undefined` to clear it.
  */
 export function writeUrlState(state: UrlState, historyState: unknown = window.history.state): void {

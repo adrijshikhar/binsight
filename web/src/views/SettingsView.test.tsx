@@ -388,6 +388,30 @@ describe('SettingsView', () => {
     await waitFor(() => expect(restartSpy).toHaveBeenCalledOnce())
   })
 
+  it.each([
+    { ...MOCK_SETTINGS, stream: null },
+    { ...MOCK_SETTINGS, roles: { ...MOCK_SETTINGS.roles, diff: [42] } },
+    { ...MOCK_SETTINGS, anomaly: { ...MOCK_SETTINGS.anomaly, txn_rows: 'bad' } },
+  ])('rejects invalid nested imports without changing the current draft', async (invalid) => {
+    const user = userEvent.setup()
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    const pageSize = screen.getByRole('textbox', { name: /page size/i })
+    await user.clear(pageSize)
+    await user.type(pageSize, '750')
+    await user.click(screen.getByRole('tab', { name: 'Backup & transfer' }))
+    const input = document.getElementById('import-json') as HTMLInputElement
+    const file = new File([''], 'settings.json', { type: 'application/json' })
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(JSON.stringify(invalid)) })
+    fireEvent.change(input, { target: { files: [file] } })
+    expect((await screen.findByRole('alert')).textContent).toContain('malformed settings')
+    const href = screen.getByRole('link', { name: /export json/i }).getAttribute('href')!
+    const exported = JSON.parse(decodeURIComponent(href.split(',')[1]))
+    expect(exported.page_size).toBe(750)
+    expect(exported.stream.max_spool_bytes).toBe(MOCK_SETTINGS.stream.max_spool_bytes)
+  })
+
   it('shows an inline error for malformed settings JSON imports', async () => {
     wrap(<SettingsView onClose={() => {}} />)
     await waitForLoad()

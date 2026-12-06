@@ -75,6 +75,15 @@ function normalizeTab(s: string | undefined): MainTab {
   return 'overview'
 }
 
+function tabFromUrl(u: UrlState, historyTab?: string): MainTab {
+  if (u.tab === 'settings' || u.tab === 'architecture' || u.tab === 'how-it-works') {
+    return normalizeTab(u.view ?? historyTab)
+  }
+  if (u.tab || u.view) return normalizeTab(u.tab ?? u.view)
+  const filters = filtersFromUrl(u)
+  return u.event !== undefined || filters.types.length || filters.dbs.length || filters.tables.length || filters.q || txnFromUrl(u).length ? 'events' : 'overview'
+}
+
 export default function App() {
   const [agentationAvailable, setAgentationAvailable] = useState(false)
   useEffect(() => {
@@ -84,7 +93,8 @@ export default function App() {
   const [initialUrl] = useState(readUrlState)
   const [files, setFiles] = useState<BinlogFile[]>([])
   const [fileId, setFileId] = useState<number>(initialUrl.file ?? 0)
-  const [tab, setTab] = useState<MainTab>(normalizeTab(initialUrl.view ?? initialUrl.tab))
+  const [initialTab] = useState(() => tabFromUrl(initialUrl, window.history.state?.binsightDataTab))
+  const [tab, setTab] = useState<MainTab>(initialTab)
   const [settingsOpen, setSettingsOpen] = useState(
     initialUrl.tab === 'settings',
   )
@@ -100,11 +110,11 @@ export default function App() {
   const [selected, setSelected] = useState<EventRow | null>(null)
   const selectedRef = useRef(selected)
   selectedRef.current = selected
-  const [selectedPos, setSelectedPos] = useState<number | undefined>(initialUrl.event)
+  const [selectedPos, setSelectedPos] = useState<number | undefined>(initialTab === 'events' ? initialUrl.event : undefined)
   const selectedPosRef = useRef(selectedPos)
   selectedPosRef.current = selectedPos
-  const [txnIds, setTxnIds] = useState<number[]>(() => txnFromUrl(initialUrl))
-  const [filters, setFilters] = useState<Filters>(() => filtersFromUrl(initialUrl))
+  const [txnIds, setTxnIds] = useState<number[]>(() => initialTab === 'events' ? txnFromUrl(initialUrl) : [])
+  const [filters, setFilters] = useState<Filters>(() => initialTab === 'events' ? filtersFromUrl(initialUrl) : emptyFilters)
   const pushNext = useRef(false)
   const [navAction, setNavAction] = useState(0)
   const navigate = () => { pushNext.current = true; setNavAction((n) => n + 1) }
@@ -275,7 +285,7 @@ export default function App() {
       file: fileId || undefined,
       tab: settingsOpen ? 'settings' : architectureOpen ? 'architecture' : tab !== 'overview' ? tab : undefined,
       view: settingsOpen || architectureOpen ? tab : undefined,
-      event: selectedPos,
+      event: tab === 'events' ? selectedPos : undefined,
       txn: tab === 'events' && txnIds.length ? txnIds.join(',') : undefined,
       type: tab === 'events' && filters.types.length ? filters.types.join(',') : undefined,
       db: tab === 'events' && filters.dbs.length ? filters.dbs.join(',') : undefined,
@@ -293,13 +303,15 @@ export default function App() {
       const u = readUrlState()
       pushNext.current = false
       setFileId(u.file ?? 0)
-      setTab(normalizeTab(u.tab === 'settings' || u.tab === 'architecture' || u.tab === 'how-it-works' ? u.view ?? window.history.state?.binsightDataTab : u.tab))
+      const nextTab = tabFromUrl(u, window.history.state?.binsightDataTab)
+      const nextPos = nextTab === 'events' ? u.event : undefined
+      setTab(nextTab)
       setSettingsOpen(u.tab === 'settings')
       setArchitectureOpen(u.tab === 'architecture' || u.tab === 'how-it-works')
-      setFilters(filtersFromUrl(u))
-      setTxnIds(txnFromUrl(u))
-      if (fileIdRef.current !== (u.file ?? 0) || selectedPosRef.current !== u.event) setSelected(null)
-      setSelectedPos(u.event)
+      setFilters(nextTab === 'events' ? filtersFromUrl(u) : emptyFilters)
+      setTxnIds(nextTab === 'events' ? txnFromUrl(u) : [])
+      if (fileIdRef.current !== (u.file ?? 0) || selectedPosRef.current !== nextPos) setSelected(null)
+      setSelectedPos(nextPos)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
