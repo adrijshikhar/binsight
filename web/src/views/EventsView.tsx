@@ -541,7 +541,7 @@ export default function EventsView(props: EventsViewProps) {
             props.txnIds.forEach(props.onRemoveTxn)
             searchRef.current?.focus()
           }}>Clear filters</Button>
-        ) : <Button variant="outline" onClick={() => load(0, false)}>Retry</Button>}
+        ) : <Button variant="outline" aria-label="Retry loading events" onClick={() => load(0, false)}>Retry</Button>}
       </EmptyContent>
     </Empty>
   )
@@ -568,7 +568,7 @@ export default function EventsView(props: EventsViewProps) {
       {err && (
         <Alert variant="error">
           <AlertDescription>{err.append ? 'Could not load more events' : 'Could not load events'}: {err.message}</AlertDescription>
-          <AlertAction><Button variant="outline" onClick={(event) => {
+          <AlertAction><Button variant="outline" aria-label={err.append ? 'Retry loading more events' : 'Retry loading events'} onClick={(event) => {
             if (event.detail === 0 && document.activeElement === event.currentTarget) scrollRef.current?.focus()
             load(err.cursor, err.append, err.seekPos)
           }}>Retry</Button></AlertAction>

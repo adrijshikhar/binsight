@@ -304,8 +304,10 @@ export default function SettingsView(props: SettingsViewProps) {
     txnSeconds !== original.anomaly.txn_seconds || eventRows !== original.anomaly.event_rows
   )
   const cancelConfirmation = () => {
+    const origin = confirmationOrigin.current
+    if (origin?.isConnected) origin.focus()
+    else document.querySelector<HTMLButtonElement>('[aria-label="Close settings"]')?.focus()
     setConfirmation(null)
-    requestAnimationFrame(() => confirmationOrigin.current?.focus())
   }
   const askConfirmation = (action: 'close' | 'architecture' | 'restart') => {
     confirmationOrigin.current = lastFocused.current

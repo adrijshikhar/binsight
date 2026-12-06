@@ -189,7 +189,7 @@ describe('EventsView live mode', () => {
     fireEvent.click(await screen.findByRole('button', { name: /load more/i }))
     expect((await screen.findByRole('alert')).textContent).toContain('page unavailable')
     expect(screen.getByText('2 events')).toBeTruthy()
-    const retry = screen.getByRole('button', { name: /retry/i })
+    const retry = screen.getByRole('button', { name: 'Retry loading more events' })
     retry.focus()
     await userEvent.keyboard('{Enter}')
     expect(document.activeElement).toBe(screen.getByLabelText('Events table'))
@@ -202,7 +202,7 @@ describe('EventsView live mode', () => {
     renderView(null)
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load events: offline')
     expect(screen.queryByText(/No events match/)).toBeNull()
-    const retry = screen.getByRole('button', { name: 'Retry' })
+    const retry = screen.getByRole('button', { name: 'Retry loading events' })
     retry.focus()
     await userEvent.keyboard('{Enter}')
     expect(document.activeElement).toBe(screen.getByLabelText('Events table'))
@@ -213,7 +213,7 @@ describe('EventsView live mode', () => {
   it('does not move focus to the table after pointer retry', async () => {
     eventsMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ events: [], next_cursor: 0, total: 0 })
     renderView(null)
-    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry loading events' }))
     expect(document.activeElement).not.toBe(screen.getByLabelText('Events table'))
   })
 

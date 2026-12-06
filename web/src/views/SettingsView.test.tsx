@@ -229,6 +229,7 @@ describe('SettingsView', () => {
     expect(screen.getByText('Discard unsaved settings changes?')).toBeTruthy()
     await user.keyboard('{Escape}')
     expect(screen.queryByText('Discard unsaved settings changes?')).toBeNull()
+    expect(document.activeElement).toBe(input)
     expect(close).not.toHaveBeenCalled()
   })
 
