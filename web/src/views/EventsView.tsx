@@ -491,7 +491,7 @@ export default function EventsView(props: EventsViewProps) {
       <col className="events-col-summary" />
       <col className="events-col-rows" />
       <col className="events-col-size" />
-      <col className="events-col-position" />
+      <col className="events-col-end-position" />
     </colgroup>
   )
 
