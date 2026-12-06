@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import EventsView from './EventsView'
-import { SSEContext, type IndexEvent } from '../lib/sse'
+import { createIndexEventBus, IndexEventBusContext, type IndexEvent } from '../lib/sse'
 import type { EventRow, Severity } from '../lib/types'
 import { emptyFilters } from '../components/FilterBar'
 
@@ -70,6 +70,8 @@ function baseProps(fileId = ACTIVE_FILE) {
   }
 }
 
+const eventBus = createIndexEventBus()
+
 function EventsViewHarness({ ev, fileId = ACTIVE_FILE }: { ev: IndexEvent | null; fileId?: number }) {
   const [live, setLive] = useState(false)
   const [currentFileId, setCurrentFileId] = useState(fileId)
@@ -81,11 +83,16 @@ function EventsViewHarness({ ev, fileId = ACTIVE_FILE }: { ev: IndexEvent | null
     }
   }, [fileId, currentFileId])
 
+  const lastSeq = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (ev && ev.seq !== lastSeq.current) { lastSeq.current = ev.seq; eventBus.publish(ev) }
+  }, [ev])
+
   return (
     <div data-theme="dark">
-      <SSEContext.Provider value={ev}>
+      <IndexEventBusContext.Provider value={eventBus}>
         <EventsView {...baseProps(fileId)} live={live} onToggleLive={setLive} />
-      </SSEContext.Provider>
+      </IndexEventBusContext.Provider>
     </div>
   )
 }
@@ -143,6 +150,80 @@ describe('EventsView live mode', () => {
     displayPreferences.timezone = 'local'
     view.rerender(wrapEv(null))
     expect(eventsMock).toHaveBeenCalledTimes(calls)
+  })
+
+  it('debounces search changes without delaying the initial restored query', async () => {
+    const props = baseProps()
+    const view = render(<EventsView {...props} live={false} onToggleLive={() => {}} />)
+    await settleInitialLoad()
+    expect(eventsMock.mock.calls[0][0].q).toBe('restored')
+    view.rerender(<EventsView {...props} filters={{ ...STABLE_FILTERS, q: 'a' }} live={false} onToggleLive={() => {}} />)
+    view.rerender(<EventsView {...props} filters={{ ...STABLE_FILTERS, q: 'ab' }} live={false} onToggleLive={() => {}} />)
+    expect(eventsMock.mock.calls.some((call) => call[0].q === 'a')).toBe(false)
+    await waitFor(() => expect(eventsMock.mock.calls.some((call) => call[0].q === 'ab')).toBe(true))
+    expect(eventsMock.mock.calls.some((call) => call[0].q === 'a')).toBe(false)
+  })
+
+  it('seeks an externally selected event beyond the loaded page', async () => {
+    const props = { ...baseProps(), selectedPos: 9000 }
+    render(<EventsView {...props} live={false} onToggleLive={() => {}} />)
+    await waitFor(() => expect(eventsMock.mock.calls.some((call) => call[0].from_pos === 9000)).toBe(true))
+  })
+
+  it('aborts an obsolete request on file change', async () => {
+    eventsMock.mockImplementation(() => new Promise(() => {}))
+    const view = renderView(null, ACTIVE_FILE)
+    await settleInitialLoad()
+    const signal = eventsMock.mock.calls[0][1] as AbortSignal
+    expect(signal).toBeInstanceOf(AbortSignal)
+    view.rerender(wrapEv(null, OTHER_FILE))
+    expect(signal.aborted).toBe(true)
+  })
+
+  it('requests a cursor only once while its page is pending', async () => {
+    eventsMock.mockResolvedValueOnce({ events: [], next_cursor: 42, total: 2 })
+    eventsMock.mockImplementationOnce(() => new Promise(() => {}))
+    renderView(null)
+    const button = await screen.findByRole('button', { name: /load more/i })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(eventsMock.mock.calls.filter((c) => c[0].cursor === 42)).toHaveLength(1)
+  })
+
+  it('does not unlock a newer append when an obsolete append settles', async () => {
+    let finishOld!: (page: object) => void
+    eventsMock.mockResolvedValueOnce({ events: [], next_cursor: 42, total: 2 })
+    eventsMock.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve }))
+    eventsMock.mockResolvedValueOnce({ events: [], next_cursor: 42, total: 2 })
+    eventsMock.mockImplementationOnce(() => new Promise(() => {}))
+    const props = baseProps()
+    const view = render(<EventsView {...props} live={false} onToggleLive={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: /load more/i }))
+    view.rerender(<EventsView {...props} filters={{ ...STABLE_FILTERS, types: ['XID'] }} live={false} onToggleLive={() => {}} />)
+    const button = await screen.findByRole('button', { name: /load more/i })
+    fireEvent.click(button)
+    await act(async () => { finishOld({ events: [], next_cursor: 0, total: 2 }) })
+    fireEvent.click(button)
+    expect(eventsMock.mock.calls.filter((call) => call[0].cursor === 42)).toHaveLength(2)
+  })
+
+  it('does not use an old cursor while replacement filters are loading', async () => {
+    eventsMock.mockResolvedValueOnce({ events: [], next_cursor: 42, total: 2 })
+    eventsMock.mockImplementationOnce(() => new Promise(() => {}))
+    const props = baseProps()
+    const view = render(<EventsView {...props} live={false} onToggleLive={() => {}} />)
+    await screen.findByRole('button', { name: /load more/i })
+    view.rerender(<EventsView {...props} filters={{ ...STABLE_FILTERS, types: ['XID'] }} live={false} onToggleLive={() => {}} />)
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull()
+    expect(eventsMock.mock.calls.some((call) => call[0].cursor === 42)).toBe(false)
+  })
+
+  it('keeps a sought position anchored during a later live refresh', async () => {
+    const props = { ...baseProps(), selectedPos: 9000 }
+    const view = render(<EventsView {...props} live={false} onToggleLive={() => {}} />)
+    await waitFor(() => expect(eventsMock.mock.calls.some((call) => call[0].from_pos === 9000)).toBe(true))
+    view.rerender(<EventsView {...props} live onToggleLive={() => {}} />)
+    await waitFor(() => expect(eventsMock.mock.calls[eventsMock.mock.calls.length - 1]?.[0].from_pos).toBe(9000))
   })
 
   it('ignores an old file response after switching files', async () => {

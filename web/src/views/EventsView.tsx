@@ -16,7 +16,7 @@ import { Table, TableHeader, TableRow, TableHead, TableCell } from '@/components
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { IconChevronRight, IconChevronUp, IconChevronDown } from '@tabler/icons-react'
 import { api } from '../lib/api'
-import { useIndexEvent } from '../lib/sse'
+import { useIndexEvents } from '../lib/sse'
 import { clickableRow } from '../lib/a11y'
 import { fmtBytes, fmtTimestamp } from '../lib/format'
 import { useDisplayPreferences } from '../lib/displayPreferences'
@@ -64,6 +64,7 @@ export default function EventsView(props: EventsViewProps) {
   const { filters, onFiltersChange: setFilters } = props
   const { timezone, page_size, ready } = useDisplayPreferences()
   const pageSize = Math.max(1, Math.min(1000, page_size || 500))
+  const [query, setQuery] = useState(filters.q)
   const [events, setEvents] = useState<EventRow[]>([])
   const [nextCursor, setNextCursor] = useState(0)
   const [total, setTotal] = useState(0)
@@ -74,8 +75,6 @@ export default function EventsView(props: EventsViewProps) {
   // refs forwarded into EventsTable so the parent can drive virtualizer + scroll
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const indexEvent = useIndexEvent()
-  const lastHandledSeqRef = useRef(0)
   // db / table option lists for the multi-select dropdowns
   const [dbOptions, setDbOptions] = useState<string[]>([])
   const [tableOptions, setTableOptions] = useState<string[]>([])
@@ -83,6 +82,17 @@ export default function EventsView(props: EventsViewProps) {
   const searchRef = useRef<HTMLInputElement>(null)
   // Generation counter: incremented each time a non-append load fires
   const loadGenRef = useRef(0)
+  const requestRef = useRef<AbortController | null>(null)
+  const appendRequestRef = useRef<AbortController | null>(null)
+  const soughtRef = useRef<string>('')
+  const selectedRef = useRef(props.selectedPos)
+  selectedRef.current = props.selectedPos
+  const previousSelectionRef = useRef(-1)
+  const revealedRef = useRef('')
+  const pinnedRef = useRef(false)
+  const appendCursorRef = useRef<number | null>(null)
+  const hasRowsRef = useRef(false)
+  hasRowsRef.current = events.length > 0
   const seenGroupIdsRef = useRef(new Set<string>())
 
   // Client-side column sort
@@ -117,10 +127,29 @@ export default function EventsView(props: EventsViewProps) {
     seenGroupIdsRef.current.clear()
   }, [props.fileId])
 
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(filters.q), 150)
+    return () => clearTimeout(timer)
+  }, [filters.q])
+
   const load = useCallback(
-    (fromCursor: number, append: boolean) => {
-      if (!append) setLoading(true)
-      if (!append) loadGenRef.current += 1
+    (fromCursor: number, append: boolean, seekPos?: number) => {
+      if (append && appendCursorRef.current === fromCursor) return
+      if (!append && seekPos === undefined && soughtRef.current === `${props.fileId}:${selectedRef.current}` && selectedRef.current >= 0) {
+        seekPos = selectedRef.current
+      }
+      if (append) appendCursorRef.current = fromCursor
+      else {
+        requestRef.current?.abort()
+        appendRequestRef.current?.abort()
+        appendCursorRef.current = null
+        setNextCursor(0)
+        loadGenRef.current += 1
+        if (!hasRowsRef.current) setLoading(true)
+      }
+      const controller = new AbortController()
+      if (append) appendRequestRef.current = controller
+      else requestRef.current = controller
       const gen = loadGenRef.current
       api
         .events({
@@ -128,46 +157,45 @@ export default function EventsView(props: EventsViewProps) {
           type: filters.types.length ? filters.types.join(',') : undefined,
           db: filters.dbs.length ? filters.dbs.join(',') : undefined,
           table: filters.tables.length ? filters.tables.join(',') : undefined,
-          q: filters.q || undefined,
+          q: query || undefined,
           txn: props.txnIds.length ? props.txnIds.join(',') : undefined,
-          from_pos: filters.from_pos || undefined,
+          from_pos: seekPos ?? (filters.from_pos || undefined),
           to_pos: filters.to_pos || undefined,
           cursor: live ? undefined : fromCursor || undefined,
           limit: pageSize,
-          tail: live ? pageSize : undefined,
-        })
+          tail: live && seekPos === undefined ? pageSize : undefined,
+        }, controller.signal)
         .then((page) => {
           if (loadGenRef.current !== gen) return
+          const el = scrollRef.current
+          pinnedRef.current = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 40
           setEvents((prev) => (append ? [...prev, ...page.events] : page.events))
           setNextCursor(page.next_cursor)
           setTotal(page.total)
           setErr('')
         })
         .catch((e: unknown) => {
-          if (loadGenRef.current !== gen) return
+          if (loadGenRef.current !== gen || controller.signal.aborted) return
           setErr(e instanceof Error ? e.message : String(e))
         })
         .finally(() => {
+          if (append && appendRequestRef.current === controller) { appendCursorRef.current = null; appendRequestRef.current = null }
           if (!append && loadGenRef.current === gen) setLoading(false)
         })
     },
-    [props.fileId, props.txnIds, filters, live, pageSize],
+    [props.fileId, props.txnIds, filters.types, filters.dbs, filters.tables, filters.from_pos, filters.to_pos, query, live, pageSize],
   )
 
   useEffect(() => {
     if (!ready) return
+    if (query !== filters.q) { setNextCursor(0); return }
     load(0, false)
-    return () => { loadGenRef.current += 1 }
-  }, [load, ready])
+    return () => { loadGenRef.current += 1; requestRef.current?.abort(); appendRequestRef.current?.abort() }
+  }, [load, ready, query, filters.q])
 
-  // Live tail: refetch on index_done for the active file only
-  useEffect(() => {
-    if (!ready || !live || !indexEvent) return
-    if (indexEvent.type !== 'index_done' || indexEvent.file_id !== props.fileId) return
-    if (indexEvent.seq === lastHandledSeqRef.current) return
-    lastHandledSeqRef.current = indexEvent.seq
-    load(0, false)
-  }, [indexEvent, live, props.fileId, load, ready])
+  useIndexEvents(props.fileId, (event) => {
+    if (ready && query === filters.q && live && (event.type === 'index_done' || event.type === 'reconcile')) load(0, false)
+  })
 
   const treeRows = useMemo<EventTreeRow[]>(() => {
     if (!grouped) return events.map((event) => ({ id: `event:${event.pos}`, event }))
@@ -253,13 +281,47 @@ export default function EventsView(props: EventsViewProps) {
     return m
   }, [visualRows])
 
+  useEffect(() => {
+    const pos = props.selectedPos
+    const previous = previousSelectionRef.current
+    previousSelectionRef.current = pos
+    if (pos < 0) {
+      soughtRef.current = ''
+      revealedRef.current = ''
+      if (previous >= 0) {
+        const row = scrollRef.current?.querySelector<HTMLElement>(`[data-event-pos="${previous}"]`)
+        ;(row ?? scrollRef.current)?.focus()
+      }
+      return
+    }
+    if (loading) return
+    const group = treeRows.find((row) => row.group?.events.some((event) => event.pos === pos))
+    if (group && !table.getRow(group.id).getIsExpanded()) {
+      revealedRef.current = ''
+      setExpanded((current) => current === true ? current : { ...current, [group.id]: true })
+      return
+    }
+    const index = posToVisualIndex.get(pos)
+    if (index !== undefined) {
+      const key = `${props.fileId}:${pos}`
+      if (revealedRef.current !== key) virtualizerRef.current?.scrollToIndex(index, { align: 'center' })
+      revealedRef.current = key
+      return
+    }
+    const key = `${props.fileId}:${pos}`
+    if (soughtRef.current !== key && ready && query === filters.q) {
+      soughtRef.current = key
+      load(0, false, pos)
+    }
+  }, [props.fileId, props.selectedPos, loading, treeRows, posToVisualIndex, expanded, ready, load, query, filters.q])
+
   // Auto-scroll to newest row while live
   useEffect(() => {
     if (!live) return
     const el = scrollRef.current
     if (!el) return
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40
-    if (nearBottom && visualRows.length > 0) {
+    const focusedRow = document.activeElement instanceof Element && document.activeElement.closest('tr')
+    if (pinnedRef.current && visualRows.length > 0 && props.selectedPos < 0 && !focusedRow) {
       virtualizerRef.current?.scrollToIndex(visualRows.length - 1)
     }
   }, [events, live, visualRows.length])
@@ -342,6 +404,7 @@ export default function EventsView(props: EventsViewProps) {
         key={e.pos}
         data-index={index}
         ref={measureRef}
+        data-event-pos={e.pos}
         data-state={e.pos === props.selectedPos ? 'selected' : undefined}
         {...clickableRow(() => props.onSelect(e))}
       >

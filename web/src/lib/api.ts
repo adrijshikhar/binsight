@@ -20,8 +20,8 @@ export function apiUrl(path: string): string {
   return `${(import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')}${path}`
 }
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(apiUrl(path))
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const res = signal ? await fetch(apiUrl(path), { signal }) : await fetch(apiUrl(path))
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }))
     throw new Error(body.error ?? res.statusText)
@@ -80,7 +80,7 @@ export function eventQueryString(q: EventQuery): string {
 
 export const api = {
   files: () => get<BinlogFile[]>('/api/files'),
-  events: (q: EventQuery) => get<EventPage>(`/api/events?${eventQueryString(q)}`),
+  events: (q: EventQuery, signal?: AbortSignal) => get<EventPage>(`/api/events?${eventQueryString(q)}`, signal),
   detail: (file: number, pos: number) => getDetail(`/api/events/${file}/${pos}`),
   hex: (file: number, pos: number, off = 0, len = 0) =>
     get<HexResult>(`/api/events/${file}/${pos}/hex?off=${off}&len=${len}`),
