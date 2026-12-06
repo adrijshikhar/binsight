@@ -539,20 +539,22 @@ export default function EventsView(props: EventsViewProps) {
 
   return (
     <>
-      <FilterBar
-        filters={filters}
-        grouped={grouped}
-        txnIds={props.txnIds}
-        dbOptions={dbOptions}
-        tableOptions={tableOptions}
-        onChange={setFilters}
-        onRemoveTxn={props.onRemoveTxn}
-        onToggleGrouped={() => setGrouped((g) => !g)}
-        onJump={(pos) => setFilters({ ...filters, from_pos: pos, to_pos: 0 })}
-        searchRef={searchRef}
-        live={props.live}
-        onToggleLive={props.onToggleLive}
-      />
+      <div className="events-toolbar">
+        <FilterBar
+          filters={filters}
+          grouped={grouped}
+          txnIds={props.txnIds}
+          dbOptions={dbOptions}
+          tableOptions={tableOptions}
+          onChange={setFilters}
+          onRemoveTxn={props.onRemoveTxn}
+          onToggleGrouped={() => setGrouped((g) => !g)}
+          onJump={(pos) => setFilters({ ...filters, from_pos: pos, to_pos: 0 })}
+          searchRef={searchRef}
+          live={props.live}
+          onToggleLive={props.onToggleLive}
+        />
+      </div>
       {err && (
         <Alert variant="error" className="flex items-center justify-between">
           <span>{err}</span>

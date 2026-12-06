@@ -898,6 +898,19 @@ td.tabular-nums {
   }
 }
 
+@media (max-height: 500px) {
+  .events-toolbar {
+    max-height: 25vh;
+    overflow: auto;
+    flex-shrink: 0;
+  }
+
+  .events-viewport {
+    min-height: 128px;
+    flex-shrink: 0;
+  }
+}
+
 .hex-scroller {
   min-width: 0;
   overflow-x: auto;
