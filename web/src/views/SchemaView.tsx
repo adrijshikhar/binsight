@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { fmtTimestamp } from '../lib/format'
+import { useDisplayPreferences } from '../lib/displayPreferences'
 import { clickableRow } from '../lib/a11y'
 import type { EventRow } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
@@ -15,32 +17,17 @@ function ddlKind(sql: string): string | null {
   return DDL_PREFIXES.find((p) => u.startsWith(p)) ?? null
 }
 
-// Split a unix-seconds timestamp into [date, clock] so the time column can
-// render two clean lines (date over clock) instead of wrapping mid-token.
-function fmtTimeParts(ts: number): [string, string] {
-  if (!ts) return ['', '']
-  const iso = new Date(ts * 1000).toISOString()
-  return [iso.slice(0, 10), iso.slice(11, 19)]
-}
-
 // One DDL row. The statement column uses the shared TruncCell, which shows the
 // COMPLETE decoded statement in its tooltip (lazily fetched via fileId+pos) since
 // the list only carries a truncated `summary` preview.
 function DdlRow({ fileId, e, onOpen }: { fileId: number; e: EventRow; onOpen: (pos: number) => void }) {
   const kind = ddlKind(e.summary)
+  const { timezone } = useDisplayPreferences()
   return (
     <TableRow {...clickableRow(() => onOpen(e.pos))} className="cursor-pointer">
       <TableCell className="tabular-nums">{e.pos}</TableCell>
       <TableCell className="w-fit data-text">
-        {(() => {
-          const [date, clock] = fmtTimeParts(e.ts)
-          return (
-            <>
-              <div>{date}</div>
-              <span>{clock}</span>
-            </>
-          )
-        })()}
+        {fmtTimestamp(e.ts, timezone)}
       </TableCell>
       <TableCell className="w-fit">
         <KindBadge typeName={kind ?? 'DDL'} size="sm" />

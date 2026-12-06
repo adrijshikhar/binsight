@@ -8,7 +8,8 @@ import { IconAlertTriangle, IconArrowLeft, IconBinary, IconDatabase, IconSetting
 import { api, apiUrl } from './lib/api'
 import type { Anomaly, BinlogFile, EventRow, Severity, StreamStatus } from './lib/types'
 import Sidebar from './components/Sidebar'
-import { readUrlState, writeUrlState, pushUrlState } from './lib/url'
+import { readUrlState, writeUrlState, pushUrlState, type UrlState } from './lib/url'
+import { emptyFilters, type Filters } from './components/FilterBar'
 import { SSEContext, type IndexEvent } from './lib/sse'
 import {
   loadPrefs,
@@ -56,8 +57,14 @@ const VALID_TABS = new Set<MainTab>([
   'how-it-works',
 ])
 
-// tab strip (file views) vs full-page views shown without the strip
-const FULL_PAGE_TABS = new Set<MainTab>()
+function filtersFromUrl(u: UrlState): Filters {
+  const csv = (v?: string) => v ? v.split(',').map((x) => x.trim()).filter(Boolean) : []
+  return { ...emptyFilters, types: csv(u.type), dbs: csv(u.db), tables: csv(u.table), q: u.q ?? '' }
+}
+
+function txnFromUrl(u: UrlState): number[] {
+  return (u.txn ?? '').split(',').filter((x) => /^\d+$/.test(x)).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0)
+}
 
 function isValidTab(s: string | undefined): s is MainTab {
   return VALID_TABS.has(s as MainTab)
@@ -66,6 +73,15 @@ function isValidTab(s: string | undefined): s is MainTab {
 function normalizeTab(s: string | undefined): MainTab {
   if (isValidTab(s) && s !== 'settings' && s !== 'architecture' && s !== 'how-it-works') return s
   return 'overview'
+}
+
+function tabFromUrl(u: UrlState, historyTab?: string): MainTab {
+  if (u.tab === 'settings' || u.tab === 'architecture' || u.tab === 'how-it-works') {
+    return normalizeTab(u.view ?? historyTab)
+  }
+  if (u.tab || u.view) return normalizeTab(u.tab ?? u.view)
+  const filters = filtersFromUrl(u)
+  return u.event !== undefined || filters.types.length || filters.dbs.length || filters.tables.length || filters.q || txnFromUrl(u).length ? 'events' : 'overview'
 }
 
 export default function App() {
@@ -77,9 +93,10 @@ export default function App() {
   const [initialUrl] = useState(readUrlState)
   const [files, setFiles] = useState<BinlogFile[]>([])
   const [fileId, setFileId] = useState<number>(initialUrl.file ?? 0)
-  const [tab, setTab] = useState<MainTab>(normalizeTab(initialUrl.tab))
+  const [initialTab] = useState(() => tabFromUrl(initialUrl, window.history.state?.binsightDataTab))
+  const [tab, setTab] = useState<MainTab>(initialTab)
   const [settingsOpen, setSettingsOpen] = useState(
-    initialUrl.tab === 'settings' || initialUrl.tab === 'architecture' || initialUrl.tab === 'how-it-works',
+    initialUrl.tab === 'settings',
   )
   const [architectureOpen, setArchitectureOpen] = useState(
     initialUrl.tab === 'architecture' || initialUrl.tab === 'how-it-works',
@@ -89,31 +106,18 @@ export default function App() {
   >(() => {
     return 'decoding'
   })
-  const [lastInspectorTab, setLastInspectorTab] = useState<MainTab>(() => {
-    const t = normalizeTab(initialUrl.tab)
-    return t
-  })
-
-  // Remember the last active inspector tab so closing Settings/Architecture returns to it
-  useEffect(() => {
-    setLastInspectorTab(tab)
-  }, [tab])
-
   const activePanelRef = useRef<HTMLDivElement | null>(null)
-
   const [selected, setSelected] = useState<EventRow | null>(null)
-  const [txnIds, setTxnIds] = useState<number[]>(() => {
-    const t = readUrlState().txn
-    return t
-      ? t
-          .split(',')
-          .map(Number)
-          .filter((n) => n > 0)
-      : []
-  })
-  const [dbFilter, setDbFilter] = useState<string>('')
-  const [tableFilter, setTableFilter] = useState<string>('')
-  const [typeFilter, setTypeFilter] = useState<string>('')
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
+  const [selectedPos, setSelectedPos] = useState<number | undefined>(initialTab === 'events' ? initialUrl.event : undefined)
+  const selectedPosRef = useRef(selectedPos)
+  selectedPosRef.current = selectedPos
+  const [txnIds, setTxnIds] = useState<number[]>(() => initialTab === 'events' ? txnFromUrl(initialUrl) : [])
+  const [filters, setFilters] = useState<Filters>(() => initialTab === 'events' ? filtersFromUrl(initialUrl) : emptyFilters)
+  const pushNext = useRef(false)
+  const [navAction, setNavAction] = useState(0)
+  const navigate = () => { pushNext.current = true; setNavAction((n) => n + 1) }
   const [filesErr, setFilesErr] = useState<string>('')
   const [lastIndexEvent, setLastIndexEvent] = useState<IndexEvent | null>(null)
   const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null)
@@ -173,14 +177,13 @@ export default function App() {
     window.addEventListener('pointerup', onUp)
   }
 
-  // Load anomalies whenever the active file changes (or after SSE triggers a
-  // file-list refresh that may update anomaly_count).
   useEffect(() => {
-    if (!fileId) return
-    api
-      .anomalies(fileId)
-      .then(setAnomalies)
-      .catch(() => setAnomalies([]))
+    let current = true
+    setAnomalies([])
+    if (fileId) api.anomalies(fileId)
+      .then((items) => { if (current) setAnomalies(items) })
+      .catch(() => { if (current) setAnomalies([]) })
+    return () => { current = false }
   }, [fileId])
 
   // Ref to the current fileId so refreshFiles stays referentially stable - the
@@ -189,20 +192,31 @@ export default function App() {
   const fileIdRef = useRef(fileId)
   fileIdRef.current = fileId
 
+  const filesRequest = useRef(0)
   const refreshFiles = useCallback(() => {
+    const request = ++filesRequest.current
+    const requestedFile = fileIdRef.current
     api
       .files()
       .then((fs) => {
+        if (request !== filesRequest.current) return
         setFiles(fs)
         setFilesErr('')
         const fid = fileIdRef.current
+        if (fid !== requestedFile) return
         if (!fid && fs.length > 0) setFileId(fs[0].id)
         // If the selected file was deleted/staled out of the list, reset selection.
         // Guard on a non-empty list so a transient empty poll response doesn't
         // blank the current selection.
-        if (fid && fs.length > 0 && !fs.some((f) => f.id === fid)) setFileId(fs[0].id)
+        if (fid && fs.length > 0 && !fs.some((f) => f.id === fid)) {
+          setFileId(fs[0].id)
+          setSelected(null)
+          setSelectedPos(undefined)
+          setFilters(emptyFilters)
+          setTxnIds([])
+        }
       })
-      .catch((e: unknown) => setFilesErr(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => { if (request === filesRequest.current) setFilesErr(e instanceof Error ? e.message : String(e)) })
   }, [])
 
   useEffect(() => {
@@ -252,90 +266,52 @@ export default function App() {
     }
   }, [refreshFiles])
 
-  // Open a deep-linked event (?event=<pos>) once files are available.
-  // Fires at most once (ref guard): initialUrl is a mount snapshot, so without
-  // this the effect would re-run on every close (selected→null) and reopen the
-  // drawer from the stale URL pos.
-  const deepLinked = useRef(false)
+  // Resolve the selected pair together; stale responses never replace a newer selection.
   useEffect(() => {
-    if (deepLinked.current || !initialUrl.event || !fileId) return
-    deepLinked.current = true
-    api
-      .events({ file: fileId, from_pos: initialUrl.event, to_pos: initialUrl.event, limit: 1 })
-      .then((page) => {
-        if (page.events[0]) setSelected(page.events[0])
-      })
-      .catch(() => {
-        /* deep-linked event not found - ignore */
-      })
-  }, [fileId, initialUrl.event])
-
-  // Sync file / tab / selected event to URL. The first sync (mount) and any
-  // sync triggered by a Back/Forward (popstate) only REPLACE - they must not
-  // add history. Every other navigation PUSHES a history entry so the browser
-  // Back button returns to the previous in-app view instead of leaving the site.
-  const firstSync = useRef(true)
-  const fromPop = useRef(false)
-  const [navKey, setNavKey] = useState(0)
-  useEffect(() => {
-    const isGlobal = FULL_PAGE_TABS.has(tab)
-    const s = isGlobal
-      ? {
-          tab,
-          file: undefined,
-          event: undefined,
-          txn: undefined,
-          type: undefined,
-          db: undefined,
-          table: undefined,
-          q: undefined,
-        }
-      : {
-          file: fileId || undefined,
-          tab: tab !== 'overview' ? tab : undefined,
-          event: selected?.pos || undefined,
-          txn: txnIds.length ? txnIds.join(',') : undefined,
-        }
-    if (firstSync.current) {
-      firstSync.current = false
-      writeUrlState(s)
-      return
+    let current = true
+    if (selectedRef.current?.file_id === fileId && selectedRef.current.pos === selectedPos) return
+    setSelected(null)
+    if (fileId && selectedPos !== undefined) {
+      api.events({ file: fileId, from_pos: selectedPos, to_pos: selectedPos, limit: 1 })
+        .then((page) => { if (current) setSelected(page.events.find((event) => event.pos === selectedPos) ?? null) })
+        .catch(() => { if (current) setSelected(null) })
     }
-    if (fromPop.current) {
-      fromPop.current = false
-      return
-    } // URL already restored by the browser
-    pushUrlState(s)
-  }, [fileId, tab, selected, txnIds])
+    return () => { current = false }
+  }, [fileId, selectedPos])
 
-  // Back/Forward: restore view state from the URL and remount EventsView so its
-  // filters re-derive from the restored query string.
+  // Navigation actions push; initial state, fallback, and filter edits replace.
+  useEffect(() => {
+    const state: UrlState = {
+      file: fileId || undefined,
+      tab: settingsOpen ? 'settings' : architectureOpen ? 'architecture' : tab !== 'overview' ? tab : undefined,
+      view: settingsOpen || architectureOpen ? tab : undefined,
+      event: tab === 'events' ? selectedPos : undefined,
+      txn: tab === 'events' && txnIds.length ? txnIds.join(',') : undefined,
+      type: tab === 'events' && filters.types.length ? filters.types.join(',') : undefined,
+      db: tab === 'events' && filters.dbs.length ? filters.dbs.join(',') : undefined,
+      table: tab === 'events' && filters.tables.length ? filters.tables.join(',') : undefined,
+      q: tab === 'events' ? filters.q || undefined : undefined,
+    }
+    const historyState = { ...window.history.state, binsightDataTab: tab }
+    if (pushNext.current) pushUrlState(state, historyState)
+    else writeUrlState(state, historyState)
+    pushNext.current = false
+  }, [fileId, tab, selectedPos, txnIds, filters, settingsOpen, architectureOpen, navAction])
+
   useEffect(() => {
     const onPop = () => {
       const u = readUrlState()
-      fromPop.current = true
+      pushNext.current = false
       setFileId(u.file ?? 0)
-      setTab(normalizeTab(u.tab))
-      setDbFilter('')
-      setTableFilter('')
-      setTypeFilter('')
-      setTxnIds(
-        u.txn
-          ? u.txn
-              .split(',')
-              .map(Number)
-              .filter((n) => n > 0)
-          : [],
-      )
-      setNavKey((k) => k + 1)
-      if (u.event) {
-        api
-          .events({ file: u.file ?? 0, from_pos: u.event, to_pos: u.event, limit: 1 })
-          .then((page) => setSelected(page.events[0] ?? null))
-          .catch(() => setSelected(null))
-      } else {
-        setSelected(null)
-      }
+      const nextTab = tabFromUrl(u, window.history.state?.binsightDataTab)
+      const nextPos = nextTab === 'events' ? u.event : undefined
+      setTab(nextTab)
+      setSettingsOpen(u.tab === 'settings')
+      setArchitectureOpen(u.tab === 'architecture' || u.tab === 'how-it-works')
+      setFilters(nextTab === 'events' ? filtersFromUrl(u) : emptyFilters)
+      setTxnIds(nextTab === 'events' ? txnFromUrl(u) : [])
+      if (fileIdRef.current !== (u.file ?? 0) || selectedPosRef.current !== nextPos) setSelected(null)
+      setSelectedPos(nextPos)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -353,21 +329,14 @@ export default function App() {
     return { txnSeverity: txn, posSeverity: pos }
   }, [anomalies])
 
-  // Open a single event by pos: switch to Events tab and open the drawer.
   const openEvent = (pos: number) => {
+    navigate()
     setTab('events')
-    api
-      .events({ file: fileId, from_pos: pos, to_pos: pos, limit: 1 })
-      .then((page) => {
-        if (page.events[0]) setSelected(page.events[0])
-      })
-      .catch(() => {
-        /* event not found - ignore */
-      })
+    setSelectedPos(pos)
   }
 
-  // Add a txn to the multi-select filter and switch to Events tab.
   const openTxn = (id: number) => {
+    navigate()
     setTxnIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
     setTab('events')
   }
@@ -423,13 +392,14 @@ export default function App() {
 
           {/* Right side: Settings button */}
           <div className="flex items-center gap-2">
-            <Button className="command-action" variant="ghost" onClick={() => setArchitectureOpen(true)} aria-label="Architecture">
+            <Button className="command-action" variant="ghost" onClick={() => { navigate(); setArchitectureOpen(true) }} aria-label="Architecture">
               Architecture
             </Button>
             <Button
               className="command-action"
               variant="ghost"
               onClick={() => {
+                navigate()
                 setSettingsSection('decoding')
                 setSettingsOpen(true)
               }}
@@ -442,7 +412,7 @@ export default function App() {
         </header>
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          {!FULL_PAGE_TABS.has(tab) && (
+          {true && (
             <nav
               className="relative h-full shrink-0 overflow-hidden border-r"
               style={{ width: sidebar.collapsed ? 48 : sidebar.width }}
@@ -454,14 +424,21 @@ export default function App() {
                 collapsed={sidebar.collapsed}
                 onToggle={toggleSidebar}
                 onSelect={(id) => {
+                  navigate()
                   setFileId(id)
+                  setSelectedPos(undefined)
+                  setSelected(null)
+                  setFilters(emptyFilters)
+                  setTxnIds([])
                   setTab('overview')
                 }}
                 onSettings={() => {
+                  navigate()
                   setSettingsSection('decoding')
                   setSettingsOpen(true)
                 }}
                 onArchitecture={() => {
+                  navigate()
                   setArchitectureOpen(true)
                 }}
                 streamStatus={streamStatus ?? undefined}
@@ -494,7 +471,7 @@ export default function App() {
           )}
 
           <main id="main-content" tabIndex={-1} className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
-            {filesErr && !FULL_PAGE_TABS.has(tab) && (
+            {filesErr && true && (
               <Alert variant="error">
                 <IconAlertTriangle size={16} />
                 <AlertDescription className="flex items-center justify-between">
@@ -506,11 +483,12 @@ export default function App() {
               </Alert>
             )}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              {!FULL_PAGE_TABS.has(tab) && (
+              {true && (
                 <Tabs
                   value={tab}
                   onValueChange={(value) => {
-                    if (value !== 'events') setSelected(null)
+                    navigate()
+                    if (value !== 'events') { setSelectedPos(undefined); setSelected(null); setFilters(emptyFilters); setTxnIds([]) }
                     setTab(value as MainTab)
                   }}
                   className="shrink-0 overflow-x-auto"
@@ -524,7 +502,7 @@ export default function App() {
                   </TabsList>
                 </Tabs>
               )}
-              {files.length === 0 && !filesErr && !FULL_PAGE_TABS.has(tab) && (
+              {files.length === 0 && !filesErr && true && (
                 <div role="status" className="p-6">
                   No binlog files found.
                 </div>
@@ -544,24 +522,18 @@ export default function App() {
                       <OverviewView
                         file={file}
                         onOpenType={(type) => {
-                          setTypeFilter(type)
+                          navigate()
+                          setFilters({ ...emptyFilters, types: [type] })
                           setTab('events')
                         }}
-                        onOpenEvent={(pos) => {
-                          setTab('events')
-                          api
-                            .events({ file: fileId, from_pos: pos, to_pos: pos, limit: 1 })
-                            .then((page) => {
-                              if (page.events[0]) setSelected(page.events[0])
-                            })
-                            .catch(() => {})
-                        }}
+                        onOpenEvent={openEvent}
                         onOpenTxn={(id) => {
+                          navigate()
                           setTxnIds([id])
                           setTab('events')
                         }}
                         anomalies={anomalies}
-                        onShowAnomalies={() => setTab('anomalies')}
+                        onShowAnomalies={() => { navigate(); setTab('anomalies') }}
                       />
                     ) : (
                       <div className="p-6">no file selected</div>
@@ -577,20 +549,13 @@ export default function App() {
                     className="flex min-h-0 flex-1 flex-col overflow-auto"
                   >
                     <EventsView
-                      key={navKey}
                       fileId={fileId}
                       txnIds={txnIds}
-                      dbFilter={dbFilter}
-                      tableFilter={tableFilter}
-                      typeFilter={typeFilter}
-                      selectedPos={selected?.pos ?? -1}
-                      onSelect={(e) => setSelected(e)}
+                      filters={filters}
+                      onFiltersChange={setFilters}
+                      selectedPos={selectedPos ?? -1}
+                      onSelect={(e) => { navigate(); setSelected(e); setSelectedPos(e.pos) }}
                       posSeverity={posSeverity}
-                      onConsumeFilters={() => {
-                        setDbFilter('')
-                        setTableFilter('')
-                        setTypeFilter('')
-                      }}
                       onRemoveTxn={(id) => setTxnIds((ids) => ids.filter((i) => i !== id))}
                       live={live}
                       onToggleLive={setLive}
@@ -620,8 +585,8 @@ export default function App() {
                       <TablesView
                         fileId={fileId}
                         onOpenTable={(db, table) => {
-                          setDbFilter(db)
-                          setTableFilter(table)
+                          navigate()
+                          setFilters({ ...emptyFilters, dbs: [db], tables: [table] })
                           setTab('events')
                         }}
                       />
@@ -662,14 +627,14 @@ export default function App() {
                 width={drawerWidth}
                 onResizeStart={startDrawerResize}
                 onWidthChange={setDrawerWidth}
-                onClose={() => setSelected(null)}
+                onClose={() => { navigate(); setSelected(null); setSelectedPos(undefined) }}
               />
             </div>
           )}
         </div>
       </div>
-      <SettingsView opened={settingsOpen} onClose={() => setSettingsOpen(false)} initialSection={settingsSection} onOpenArchitecture={() => { setSettingsOpen(false); setArchitectureOpen(true) }} />
-      <Dialog open={architectureOpen} onOpenChange={setArchitectureOpen}>
+      <SettingsView opened={settingsOpen} onClose={() => { navigate(); setSettingsOpen(false) }} initialSection={settingsSection} onOpenArchitecture={() => { navigate(); setSettingsOpen(false); setArchitectureOpen(true) }} />
+      <Dialog open={architectureOpen} onOpenChange={(open) => { navigate(); setArchitectureOpen(open) }}>
         <DialogPopup className="max-w-5xl" closeProps={{ 'aria-label': 'Close architecture' }}>
           <DialogHeader>
             <DialogTitle className="sr-only">Architecture</DialogTitle>

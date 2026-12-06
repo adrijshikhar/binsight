@@ -18,8 +18,8 @@ import { IconChevronRight, IconChevronUp, IconChevronDown } from '@tabler/icons-
 import { api } from '../lib/api'
 import { useIndexEvent } from '../lib/sse'
 import { clickableRow } from '../lib/a11y'
-import { fmtBytes } from '../lib/format'
-import { readUrlState, writeUrlState } from '../lib/url'
+import { fmtBytes, fmtTimestamp } from '../lib/format'
+import { useDisplayPreferences } from '../lib/displayPreferences'
 import type { EventRow, Severity } from '../lib/types'
 import EventsTable, { type VisualRow } from '../components/EventsTable'
 import FilterBar, { type Filters, emptyFilters } from '../components/FilterBar'
@@ -46,43 +46,14 @@ function kindToDataAttr(typeName: string): string {
 /** Number of body columns (kept in sync with the <colgroup> / colSpan usage). */
 const COL_COUNT = 9
 
-function fmtTime(ts: number): string {
-  if (!ts) return ''
-  return new Date(ts * 1000).toISOString().replace('T', ' ').slice(0, 19)
-}
-
-/** Split a comma-separated URL param into a non-empty list. */
-function csv(s: string | undefined): string[] {
-  return s
-    ? s
-        .split(',')
-        .map((x) => x.trim())
-        .filter(Boolean)
-    : []
-}
-
-/** Derive initial filters from URL params (restored on mount). */
-function initialFilters(): Filters {
-  const u = readUrlState()
-  return {
-    ...emptyFilters,
-    types: csv(u.type),
-    dbs: csv(u.db),
-    tables: csv(u.table),
-    q: u.q ?? '',
-  }
-}
-
 export interface EventsViewProps {
   fileId: number
   txnIds: number[]
-  dbFilter: string
-  tableFilter: string
-  typeFilter: string
+  filters: Filters
+  onFiltersChange: (filters: Filters) => void
   selectedPos: number
   onSelect: (e: EventRow) => void
   posSeverity: Map<number, Severity>
-  onConsumeFilters: () => void
   onRemoveTxn: (id: number) => void
   live: boolean
   onToggleLive: (live: boolean) => void
@@ -90,7 +61,9 @@ export interface EventsViewProps {
 
 export default function EventsView(props: EventsViewProps) {
   const { live, onToggleLive } = props
-  const [filters, setFilters] = useState<Filters>(initialFilters)
+  const { filters, onFiltersChange: setFilters } = props
+  const { timezone, page_size, ready } = useDisplayPreferences()
+  const pageSize = Math.max(1, Math.min(1000, page_size || 500))
   const [events, setEvents] = useState<EventRow[]>([])
   const [nextCursor, setNextCursor] = useState(0)
   const [total, setTotal] = useState(0)
@@ -135,37 +108,14 @@ export default function EventsView(props: EventsViewProps) {
     }
   }, [props.fileId])
 
-  // Apply incoming navigation filters once, then tell the parent to clear them
-  useEffect(() => {
-    if (props.dbFilter || props.tableFilter || props.typeFilter) {
-      setFilters((f) => ({
-        ...f,
-        dbs: props.dbFilter && !f.dbs.includes(props.dbFilter) ? [...f.dbs, props.dbFilter] : f.dbs,
-        tables:
-          props.tableFilter && !f.tables.includes(props.tableFilter) ? [...f.tables, props.tableFilter] : f.tables,
-        types: props.typeFilter && !f.types.includes(props.typeFilter) ? [...f.types, props.typeFilter] : f.types,
-      }))
-      props.onConsumeFilters()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.dbFilter, props.tableFilter, props.typeFilter])
-
   // Reset collapsed groups on file switch
   useEffect(() => {
     setExpanded(true)
+    setEvents([])
+    setNextCursor(0)
+    setTotal(0)
     seenGroupIdsRef.current.clear()
   }, [props.fileId])
-
-  // Sync filter state to URL
-  useEffect(() => {
-    writeUrlState({
-      file: props.fileId,
-      type: filters.types.length ? filters.types.join(',') : undefined,
-      db: filters.dbs.length ? filters.dbs.join(',') : undefined,
-      table: filters.tables.length ? filters.tables.join(',') : undefined,
-      q: filters.q || undefined,
-    })
-  }, [props.fileId, filters])
 
   const load = useCallback(
     (fromCursor: number, append: boolean) => {
@@ -183,8 +133,8 @@ export default function EventsView(props: EventsViewProps) {
           from_pos: filters.from_pos || undefined,
           to_pos: filters.to_pos || undefined,
           cursor: live ? undefined : fromCursor || undefined,
-          limit: 500,
-          tail: live ? 500 : undefined,
+          limit: pageSize,
+          tail: live ? pageSize : undefined,
         })
         .then((page) => {
           if (loadGenRef.current !== gen) return
@@ -201,21 +151,23 @@ export default function EventsView(props: EventsViewProps) {
           if (!append && loadGenRef.current === gen) setLoading(false)
         })
     },
-    [props.fileId, props.txnIds, filters, live],
+    [props.fileId, props.txnIds, filters, live, pageSize],
   )
 
   useEffect(() => {
+    if (!ready) return
     load(0, false)
-  }, [load])
+    return () => { loadGenRef.current += 1 }
+  }, [load, ready])
 
   // Live tail: refetch on index_done for the active file only
   useEffect(() => {
-    if (!live || !indexEvent) return
+    if (!ready || !live || !indexEvent) return
     if (indexEvent.type !== 'index_done' || indexEvent.file_id !== props.fileId) return
     if (indexEvent.seq === lastHandledSeqRef.current) return
     lastHandledSeqRef.current = indexEvent.seq
     load(0, false)
-  }, [indexEvent, live, props.fileId, load])
+  }, [indexEvent, live, props.fileId, load, ready])
 
   const treeRows = useMemo<EventTreeRow[]>(() => {
     if (!grouped) return events.map((event) => ({ id: `event:${event.pos}`, event }))
@@ -425,7 +377,7 @@ export default function EventsView(props: EventsViewProps) {
           )}
         </TableCell>
         <TableCell className="text-right tabular-nums">{e.pos}</TableCell>
-        <TableCell className="data-text">{fmtTime(e.ts)}</TableCell>
+        <TableCell className="data-text">{fmtTimestamp(e.ts, timezone)}</TableCell>
         <TableCell>
           <KindBadge typeName={e.type_name} size="sm" />
         </TableCell>
@@ -533,7 +485,7 @@ export default function EventsView(props: EventsViewProps) {
         onChange={setFilters}
         onRemoveTxn={props.onRemoveTxn}
         onToggleGrouped={() => setGrouped((g) => !g)}
-        onJump={(pos) => setFilters((f) => ({ ...f, from_pos: pos, to_pos: 0 }))}
+        onJump={(pos) => setFilters({ ...filters, from_pos: pos, to_pos: 0 })}
         searchRef={searchRef}
         live={props.live}
         onToggleLive={props.onToggleLive}

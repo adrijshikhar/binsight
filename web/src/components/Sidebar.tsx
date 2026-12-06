@@ -4,16 +4,11 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import type { BinlogFile, StreamStatus } from '../lib/types'
+import { fmtBytes } from '../lib/format'
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function fmtSize(n: number): string {
-  if (n > 1 << 20) return (n / (1 << 20)).toFixed(1) + ' MB'
-  if (n > 1 << 10) return (n / (1 << 10)).toFixed(1) + ' KB'
-  return n + ' B'
-}
 
 // ---------------------------------------------------------------------------
 // StreamChip
@@ -194,7 +189,7 @@ export default function Sidebar({
                       <div className="flex flex-col min-w-0">
                         <span className="truncate">{fileName}</span>
                         <span className="flex items-center gap-2">
-                          <span>{fmtSize(f.size)}</span>
+                          <span>{fmtBytes(f.size)}</span>
                           <Badge
                             size="sm"
                             data-status={f.state}

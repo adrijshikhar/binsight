@@ -1,3 +1,4 @@
+import { ExactInteger } from './types'
 import type {
   AdapterInfo,
   Anomaly,
@@ -28,6 +29,30 @@ async function get<T>(path: string): Promise<T> {
   return res.json()
 }
 
+function parseDetail(rawJSON: string): EventDetail {
+  const normalized = JSON.stringify(JSON.parse(rawJSON))
+  let marker = '__binsight_integer__'
+  while (normalized.includes(marker)) marker += '_'
+  const protectedJSON = rawJSON.replace(/"(?:[^"\\]|\\.)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (token) => {
+    if (token[0] === '"' || !/^-?\d+$/.test(token) || Number.isSafeInteger(Number(token))) return token
+    return JSON.stringify(marker + token)
+  })
+  const detail = JSON.parse(protectedJSON, (_key, value: unknown) =>
+    typeof value === 'string' && value.startsWith(marker) ? new ExactInteger(value.slice(marker.length)) : value,
+  ) as EventDetail
+  detail.rawJSON = rawJSON
+  return detail
+}
+
+async function getDetail(path: string): Promise<EventDetail> {
+  const res = await fetch(apiUrl(path))
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: res.statusText }))
+    throw new Error(body.error ?? res.statusText)
+  }
+  return parseDetail(await res.text())
+}
+
 export interface EventQuery {
   file: number
   type?: string // comma-separated for multi-select
@@ -56,7 +81,7 @@ export function eventQueryString(q: EventQuery): string {
 export const api = {
   files: () => get<BinlogFile[]>('/api/files'),
   events: (q: EventQuery) => get<EventPage>(`/api/events?${eventQueryString(q)}`),
-  detail: (file: number, pos: number) => get<EventDetail>(`/api/events/${file}/${pos}`),
+  detail: (file: number, pos: number) => getDetail(`/api/events/${file}/${pos}`),
   hex: (file: number, pos: number, off = 0, len = 0) =>
     get<HexResult>(`/api/events/${file}/${pos}/hex?off=${off}&len=${len}`),
   diff: (file: number, pos: number) => get<DiffResult>(`/api/events/${file}/${pos}/diff`),

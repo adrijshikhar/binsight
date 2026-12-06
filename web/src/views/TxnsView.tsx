@@ -7,6 +7,8 @@ import {
   type SortingState,
 } from '@tanstack/react-table'
 import { api } from '../lib/api'
+import { fmtDuration, fmtInt, fmtTimestamp } from '../lib/format'
+import { useDisplayPreferences } from '../lib/displayPreferences'
 import { clickableRow } from '../lib/a11y'
 import type { Severity, Txn } from '../lib/types'
 import { Warning } from '../components/icons'
@@ -23,6 +25,7 @@ export default function TxnsView(props: {
   onOpenTxn: (id: number) => void
   txnSeverity: Map<number, Severity>
 }) {
+  const { timezone } = useDisplayPreferences()
   const [txns, setTxns] = useState<Txn[]>([])
   const [sorting, setSorting] = useState<SortingState>([{ id: 'start_pos', desc: false }])
   const [err, setErr] = useState('')
@@ -172,14 +175,14 @@ export default function TxnsView(props: {
                     <span className="ml-1.5">{t.gtid && t.gtid !== 'ANONYMOUS' ? t.gtid : `@ ${t.start_pos}`}</span>
                   </TableCell>
                   <TableCell className="data-text">
-                    {t.start_ts ? new Date(t.start_ts * 1000).toISOString().slice(0, 19).replace('T', ' ') : ''}
+                    {fmtTimestamp(t.start_ts, timezone)}
                   </TableCell>
                   <TableCell className="tabular-nums">
-                    {t.commit_ts && t.start_ts ? `${t.commit_ts - t.start_ts}s` : ''}
+                    {fmtDuration(t.status === 'incomplete' || !t.commit_ts || !t.start_ts ? undefined : t.commit_ts - t.start_ts)}
                   </TableCell>
-                  <TableCell className="tabular-nums">{t.event_count}</TableCell>
+                  <TableCell className="tabular-nums">{fmtInt(t.event_count)}</TableCell>
                   <TableCell className="tabular-nums">
-                    {t.rows_inserted} / {t.rows_updated} / {t.rows_deleted}
+                    {fmtInt(t.rows_inserted)} / {fmtInt(t.rows_updated)} / {fmtInt(t.rows_deleted)}
                   </TableCell>
                   <TableCell>
                     <Badge

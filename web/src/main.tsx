@@ -6,6 +6,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { ColorSchemeProvider, applyInitialScheme } from './lib/colorScheme'
 import { ToastProvider } from './components/ui/toast'
 import { TooltipProvider } from './components/ui/tooltip'
+import { DisplayPreferencesProvider } from './lib/displayPreferences'
 
 // Apply initial scheme before mounting to avoid wrong-theme flash
 applyInitialScheme()
@@ -30,7 +31,9 @@ function RootApp() {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ColorSchemeProvider>
-      <RootApp />
+      <DisplayPreferencesProvider>
+        <RootApp />
+      </DisplayPreferencesProvider>
     </ColorSchemeProvider>
   </StrictMode>,
 )
