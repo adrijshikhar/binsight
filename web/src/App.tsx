@@ -139,9 +139,16 @@ export default function App() {
     if (!pane) return
     const measure = () => setPaneWidth(pane.getBoundingClientRect().width || window.innerWidth)
     measure()
-    const observer = new ResizeObserver(measure)
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(measure)
+    })
     observer.observe(pane)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
   }, [])
   useEffect(() => {
     savePrefs(sidebar)

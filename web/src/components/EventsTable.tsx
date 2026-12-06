@@ -55,6 +55,7 @@ export default function EventsTable<G, E>({
     getScrollElement: () => internalScrollRef.current,
     estimateSize: () => estimateSize,
     overscan: 12,
+    useAnimationFrameWithResizeObserver: true,
     getItemKey: getItemKey ? (i) => getItemKey(i, visualRows[i]) : undefined,
   })
 
