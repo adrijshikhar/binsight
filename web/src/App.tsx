@@ -9,6 +9,7 @@ import { IconAlertTriangle, IconArrowLeft, IconBinary, IconDatabase, IconSetting
 import { api, apiUrl } from './lib/api'
 import type { Anomaly, BinlogFile, EventRow, Severity, StreamStatus } from './lib/types'
 import Sidebar from './components/Sidebar'
+import OverviewView from './views/OverviewView'
 import { readUrlState, writeUrlState, pushUrlState, type UrlState } from './lib/url'
 import { emptyFilters, type Filters } from './components/FilterBar'
 import { IndexEventBusContext, createIndexEventBus } from './lib/sse'
@@ -22,7 +23,6 @@ import {
   resolvePaneWidths,
 } from './lib/sidebarPrefs'
 const EventsView = lazy(() => import('./views/EventsView'))
-const OverviewView = lazy(() => import('./views/OverviewView'))
 const TxnsView = lazy(() => import('./views/TxnsView'))
 const TablesView = lazy(() => import('./views/TablesView'))
 const AnomaliesView = lazy(() => import('./views/AnomaliesView'))
