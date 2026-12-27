@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MantineProvider, Table } from '@mantine/core'
+import userEvent from '@testing-library/user-event'
 import React from 'react'
 import TruncCell from './TruncCell'
 
@@ -28,16 +28,16 @@ vi.mock('../lib/api', () => ({
 import { api } from '../lib/api'
 
 function wrap(ui: React.ReactNode) {
-  return render(<MantineProvider>{ui}</MantineProvider>)
+  return render(<div data-theme="dark">{ui}</div>)
 }
 
 function renderInTable(ui: React.ReactNode) {
   return wrap(
-    <Table>
-      <Table.Tbody>
-        <Table.Tr>{ui}</Table.Tr>
-      </Table.Tbody>
-    </Table>,
+    <table>
+      <tbody>
+        <tr>{ui}</tr>
+      </tbody>
+    </table>,
   )
 }
 
@@ -56,7 +56,7 @@ describe('TruncCell', () => {
     const td = screen.getByText('short')
     // jsdom: scrollWidth == clientWidth == 0 → not truncated
     fireEvent.mouseEnter(td)
-    // With truncated=false, the Tooltip is disabled — no tooltip role in DOM
+    // With truncated=false, the Tooltip is disabled - no tooltip role in DOM
     expect(screen.queryByRole('tooltip')).toBeFalsy()
   })
 
@@ -76,9 +76,7 @@ describe('TruncCell', () => {
   it('applies monospace font family when mono prop is true', () => {
     renderInTable(<TruncCell label="SELECT 1" className="tbl" mono />)
     const td = screen.getByText('SELECT 1')
-    // Mantine renders ff as --mantine-ff- or inline style; check style attribute
-    const style = td.getAttribute('style') ?? ''
-    expect(style).toContain('monospace')
+    expect(td.tagName).toBe('CODE')
   })
 
   it('does not apply monospace font family when mono is not set', () => {
@@ -100,21 +98,34 @@ describe('TruncCell', () => {
     Object.defineProperty(td, 'scrollWidth', { configurable: true, get: () => 300 })
     Object.defineProperty(td, 'clientWidth', { configurable: true, get: () => 100 })
 
-    fireEvent.mouseEnter(td)
+    await userEvent.hover(td)
 
     await waitFor(() => {
       expect(mockDetail).toHaveBeenCalledWith(1, 100)
     })
   })
 
-  it('does not fetch api.detail when not truncated', () => {
+  it.each(['Tab', 'hover'] as const)('reveals complete SQL on the first %s', async (interaction) => {
+    const sql = 'CREATE TABLE table_name (\n  id BIGINT\n) ENGINE=InnoDB'
+    vi.mocked(api.detail).mockResolvedValue({ decoded: { sql } } as Awaited<ReturnType<typeof api.detail>>)
+    renderInTable(<TruncCell label="CREATE TABLE…" className="tbl" fileId={1} pos={100} mono />)
+    const cell = screen.getByRole('cell', { name: 'CREATE TABLE…' })
+    Object.defineProperty(cell, 'scrollWidth', { configurable: true, value: 300 })
+    Object.defineProperty(cell, 'clientWidth', { configurable: true, value: 100 })
+    const user = userEvent.setup()
+    if (interaction === 'Tab') await user.tab()
+    else await user.hover(cell)
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip-popup"][data-open]')?.textContent).toBe(sql))
+    expect(cell.getAttribute('aria-describedby')).toBe(screen.getByRole('tooltip').id)
+    expect(api.detail).toHaveBeenCalledExactlyOnceWith(1, 100)
+  })
+
+  it('does not open or fetch api.detail when keyboard focus lands on an unclipped cell', async () => {
     const mockDetail = vi.mocked(api.detail)
 
     renderInTable(<TruncCell label="short" className="tbl" fileId={1} pos={100} />)
-    const td = screen.getByText('short')
-    // scrollWidth <= clientWidth (jsdom default)
-    fireEvent.mouseEnter(td)
-
+    await userEvent.tab()
+    expect(document.querySelector('[data-slot="tooltip-popup"][data-open]')).toBeNull()
     expect(mockDetail).not.toHaveBeenCalled()
   })
 

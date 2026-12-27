@@ -1,8 +1,15 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type React from 'react'
-import { Group, MultiSelect, TextInput, Button, SegmentedControl, Pill, Stack, Box } from '@mantine/core'
-import { useHotkeys } from '@mantine/hooks'
-import { IconSearch } from '@tabler/icons-react'
+import KindBadge from './KindBadge'
+import FilterMultiSelect from './FilterMultiSelect'
+import { CornerDownRight, ListFilter, Search, XIcon } from 'lucide-react'
+import { Input } from '@/components/ui/input'
+
+import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
+import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
+import { RadioGroupPrimitive, RadioPrimitive } from '@/components/ui/radio-group'
+import { segmentedControlRootClassName, segmentedControlItemVariants } from '@/lib/segmented-control'
 
 export interface Filters {
   types: string[]
@@ -15,19 +22,14 @@ export interface Filters {
 
 export const emptyFilters: Filters = { types: [], dbs: [], tables: [], q: '', from_pos: 0, to_pos: 0 }
 
-// Shared MultiSelect styling: bound the pills area to ~2 rows and scroll inside
-// instead of letting the field balloon and drag the toolbar layout. The pills
-// wrap; once they exceed the cap the field scrolls. Keeps the dense toolbar a
-// stable height no matter how many filters are active.
-const MULTISELECT_STYLES = {
-  input: { maxHeight: 60, overflowY: 'auto' as const, alignContent: 'flex-start' as const },
-} as const
-
 const EVENT_TYPES = [
   'QUERY',
   'TABLE_MAP',
+  'WRITE_ROWS_V1',
   'WRITE_ROWS_V2',
+  'UPDATE_ROWS_V1',
   'UPDATE_ROWS_V2',
+  'DELETE_ROWS_V1',
   'DELETE_ROWS_V2',
   'XID',
   'GTID',
@@ -44,154 +46,331 @@ export interface FilterBarProps {
   txnIds: number[]
   dbOptions: string[]
   tableOptions: string[]
+  tableDatabases?: Map<string, string[]>
+  transactionOrdinals?: ReadonlyMap<number, number>
+  onChangeTxns?: (txnIds: number[]) => void
+  disclosures?: boolean
+  searchShortcut?: string
   onChange: (f: Filters) => void
   onRemoveTxn: (id: number) => void
   onToggleGrouped: () => void
   onJump: (pos: number) => void
   searchRef?: React.RefObject<HTMLInputElement | null>
+  live?: boolean
+  onToggleLive?: (live: boolean) => void
 }
 
 export default function FilterBar(props: FilterBarProps) {
   const { filters, txnIds } = props
+  const jumpId = useId()
+  const filtersId = useId()
+  const [panel, setPanel] = useState<'filters' | 'jump' | null>(null)
   const [jump, setJump] = useState('')
   const [jumpInvalid, setJumpInvalid] = useState(false)
   const internalRef = useRef<HTMLInputElement>(null)
   const qRef = props.searchRef ?? internalRef
 
-  // `/` key focuses the search input
-  useHotkeys([['/', () => qRef.current?.focus()]])
+  const jumpRef = useRef<HTMLInputElement>(null)
+  const jumpTrigger = useRef<HTMLButtonElement>(null)
+  const filtersTrigger = useRef<HTMLButtonElement>(null)
+  const toolsRef = useRef<HTMLDivElement>(null)
 
   const handleJump = () => {
     if (jump.trim() === '') return
-    const p = parseInt(jump, 10)
-    if (Number.isNaN(p) || p < 0) {
+    const p = Number(jump)
+    if (!/^\d+$/.test(jump.trim()) || !Number.isSafeInteger(p)) {
       setJumpInvalid(true)
       return
     }
     setJumpInvalid(false)
     props.onJump(p)
+    if (props.disclosures) {
+      setPanel(null)
+      jumpTrigger.current?.focus()
+    }
   }
 
-  return (
-    <Stack gap={0}>
-      <Group gap="xs" px="sm" py={6} align="flex-start" wrap="wrap" style={{ borderBottom: '1px solid var(--border)' }}>
-        <MultiSelect
-          aria-label="type"
-          placeholder="type"
-          data={EVENT_TYPES}
-          value={filters.types}
-          onChange={(types) => props.onChange({ ...filters, types })}
-          clearable
-          searchable
-          w={200}
-          styles={MULTISELECT_STYLES}
-        />
-        <MultiSelect
-          aria-label="db"
-          placeholder="db"
-          data={props.dbOptions}
-          value={filters.dbs}
-          onChange={(dbs) => props.onChange({ ...filters, dbs })}
-          clearable
-          searchable
-          w={180}
-          styles={MULTISELECT_STYLES}
-        />
-        <MultiSelect
-          aria-label="table"
-          placeholder="table"
-          data={props.tableOptions}
-          value={filters.tables}
-          onChange={(tables) => props.onChange({ ...filters, tables })}
-          clearable
-          searchable
-          w={180}
-          styles={MULTISELECT_STYLES}
-        />
-        <TextInput
-          ref={qRef as React.RefObject<HTMLInputElement>}
-          aria-label="Search event summary"
-          placeholder="search summary…"
-          value={filters.q}
-          onChange={(e) => props.onChange({ ...filters, q: e.target.value })}
-          leftSection={<IconSearch size={14} />}
-          maw={200}
-        />
+  const hasActiveFilters =
+    filters.types.length > 0 ||
+    filters.dbs.length > 0 ||
+    filters.tables.length > 0 ||
+    txnIds.length > 0 ||
+    !!filters.q ||
+    !!filters.from_pos ||
+    !!filters.to_pos
 
-        <SegmentedControl
+  const transactionLabel = (id: number) => {
+    const ordinal = props.transactionOrdinals?.get(id)
+    return ordinal === undefined ? `Transaction ID ${id}` : `Txn ${ordinal}`
+  }
+  const onRemove = (remove: () => void) => {
+    remove()
+    window.requestAnimationFrame(() => {
+      const next = toolsRef.current?.querySelector<HTMLElement>('[data-filter-remove]')
+      ;(next ?? qRef.current)?.focus()
+    })
+  }
+
+  const jumpControls = (
+    <div id={jumpId} className="events-jump-panel" hidden={props.disclosures && panel !== 'jump'}>
+      <div className="events-jump-control flex items-center gap-2">
+        <Input
+          ref={jumpRef}
+          aria-label="Jump to byte position"
+          aria-invalid={jumpInvalid}
+          aria-describedby={jumpInvalid ? `${jumpId}-error` : undefined}
+          placeholder="Byte position"
+          inputMode="numeric"
+          value={jump}
+          onChange={(e) => {
+            setJump(e.target.value)
+            if (jumpInvalid) setJumpInvalid(false)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleJump()
+            if (e.key === 'Escape' && props.disclosures) {
+              e.preventDefault()
+              setPanel(null)
+              jumpTrigger.current?.focus()
+            }
+          }}
+        />
+        <Button
+          type="button"
+          onClick={handleJump}
+          disabled={jump.trim() === ''}
+          aria-label="Go to position"
+          variant="outline"
+        >
+          Go
+        </Button>
+      </div>
+      {jumpInvalid && (
+        <div id={`${jumpId}-error`} role="alert">
+          Enter a valid byte offset.
+        </div>
+      )}
+    </div>
+  )
+
+  return (
+    <div className="events-toolbar" ref={toolsRef}>
+      <div className="events-toolbar-primary">
+        <div className="events-search-field">
+          <Search size={14} aria-hidden="true" />
+          <Input
+            ref={qRef}
+            aria-label="Search event summary"
+            placeholder="Search summary"
+            value={filters.q}
+            onChange={(e) => props.onChange({ ...filters, q: e.target.value })}
+          />
+          {props.searchShortcut && (
+            <kbd className="events-search-shortcut" aria-hidden="true">
+              {props.searchShortcut}
+            </kbd>
+          )}
+        </div>
+        {props.disclosures && (
+          <>
+            <Button
+              ref={filtersTrigger}
+              variant="outline"
+              aria-expanded={panel === 'filters'}
+              aria-controls={filtersId}
+              onClick={() => setPanel(panel === 'filters' ? null : 'filters')}
+            >
+              <ListFilter /> Filters
+            </Button>
+            <Button
+              ref={jumpTrigger}
+              variant="outline"
+              aria-expanded={panel === 'jump'}
+              aria-controls={jumpId}
+              aria-label="Jump to position"
+              onClick={() => {
+                setPanel(panel === 'jump' ? null : 'jump')
+                if (panel !== 'jump') window.requestAnimationFrame(() => jumpRef.current?.focus())
+              }}
+            >
+              <CornerDownRight /> <span className="jump-label">Jump to position</span>
+            </Button>
+          </>
+        )}
+        {props.onToggleLive && (
+          <Tooltip>
+            <TooltipTrigger render={<label className="events-live-control" />}>
+              Live
+              <Switch
+                checked={props.live ?? false}
+                onCheckedChange={props.onToggleLive}
+                aria-label="Follow new events as they are indexed"
+              />
+            </TooltipTrigger>
+            <TooltipPopup>Follow new events as they are indexed</TooltipPopup>
+          </Tooltip>
+        )}
+        <RadioGroupPrimitive
+          aria-label="View mode"
+          className={segmentedControlRootClassName}
           value={props.grouped ? 'grouped' : 'flat'}
-          onChange={(val) => {
+          onValueChange={(val) => {
             const wantsGrouped = val === 'grouped'
             if (wantsGrouped !== props.grouped) props.onToggleGrouped()
           }}
-          data={[
-            { label: 'flat', value: 'flat' },
-            { label: 'grouped', value: 'grouped' },
-          ]}
-          size="xs"
-        />
-
-        <Group gap={4} ml="auto" align="flex-start">
-          <TextInput
-            aria-label="Jump to byte position"
-            aria-invalid={jumpInvalid}
-            aria-describedby={jumpInvalid ? 'jump-err' : undefined}
-            placeholder="jump to position…"
-            value={jump}
-            error={jumpInvalid}
-            onChange={(e) => {
-              setJump(e.target.value)
-              if (jumpInvalid) setJumpInvalid(false)
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleJump()
-            }}
-            w={160}
-          />
-          <Button
-            onClick={handleJump}
-            disabled={jump.trim() === ''}
-            aria-label="Go to position"
-            variant="default"
-            size="xs"
+        >
+          <RadioPrimitive.Root
+            className={segmentedControlItemVariants({ className: 'grow', state: 'checked' })}
+            value="flat"
+            aria-label="Flat"
           >
-            Go
-          </Button>
-          {jumpInvalid && (
-            <Box
-              id="jump-err"
-              role="alert"
-              aria-live="polite"
-              style={{ fontSize: 'var(--fs-sm)', color: 'var(--mantine-color-red-6)', alignSelf: 'center' }}
-            >
-              enter a valid byte offset
-            </Box>
-          )}
-        </Group>
-      </Group>
+            Flat
+          </RadioPrimitive.Root>
+          <RadioPrimitive.Root
+            className={segmentedControlItemVariants({ className: 'grow', state: 'checked' })}
+            value="grouped"
+            aria-label="Grouped"
+          >
+            Grouped
+          </RadioPrimitive.Root>
+        </RadioGroupPrimitive>
+      </div>
+      <div className="events-toolbar-details">
+        {jumpControls}
+        <div
+          id={filtersId}
+          className="events-filter-options"
+          hidden={props.disclosures && panel !== 'filters'}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && props.disclosures && !e.defaultPrevented) {
+              e.preventDefault()
+              setPanel(null)
+              filtersTrigger.current?.focus()
+            }
+          }}
+        >
+          <FilterMultiSelect
+            label="Type"
+            summaryNoun="types"
+            options={EVENT_TYPES}
+            value={filters.types}
+            onChange={(types) => props.onChange({ ...filters, types })}
+            renderOption={(item) => <KindBadge typeName={item} size="sm" />}
+          />
 
-      {txnIds.length > 0 && (
-        <Group gap={6} px="sm" py={6} wrap="wrap">
-          {txnIds.map((id) => (
-            <Pill
-              key={`tx-${id}`}
-              withRemoveButton
-              onRemove={() => props.onRemoveTxn(id)}
-              removeButtonProps={{ 'aria-label': `Remove txn ${id} filter` }}
-              styles={{
-                root: {
-                  background: 'var(--surface-active)',
-                  color: 'var(--accent)',
-                  fontFamily: 'var(--mono)',
-                  fontSize: 'var(--fs-sm)',
-                },
-              }}
-            >
-              txn #{id}
-            </Pill>
-          ))}
-        </Group>
-      )}
-    </Stack>
+          <FilterMultiSelect
+            label="Database"
+            summaryNoun="dbs"
+            options={props.dbOptions}
+            value={filters.dbs}
+            onChange={(dbs) => props.onChange({ ...filters, dbs })}
+          />
+
+          <FilterMultiSelect
+            label="Table"
+            summaryNoun="tables"
+            options={props.tableOptions}
+            value={filters.tables}
+            onChange={(tables) => props.onChange({ ...filters, tables })}
+            renderOption={(table) => (
+              <>
+                {table}
+                {props.tableDatabases?.get(table)?.length ? (
+                  <span className="event-option-context">{props.tableDatabases.get(table)?.join(', ')}</span>
+                ) : null}
+              </>
+            )}
+          />
+          {props.onChangeTxns && (
+            <FilterMultiSelect
+              label="Transaction"
+              summaryNoun="transactions"
+              options={Array.from(props.transactionOrdinals?.keys() ?? [], String)}
+              value={txnIds.map(String)}
+              onChange={(ids) => props.onChangeTxns?.(ids.map(Number))}
+              renderOption={(id) => transactionLabel(Number(id))}
+            />
+          )}
+        </div>
+        {hasActiveFilters && (
+          <div className="events-filter-chips" role="group" aria-label="Active filters">
+            {filters.types.map((t) => (
+              <Button
+                variant="outline"
+                data-filter-remove
+                key={`type-${t}`}
+                aria-label={`Remove ${t} filter`}
+                onClick={() =>
+                  onRemove(() => props.onChange({ ...filters, types: filters.types.filter((x) => x !== t) }))
+                }
+              >
+                <KindBadge typeName={t} size="sm" />
+                <XIcon />
+              </Button>
+            ))}
+            {filters.dbs.map((db) => (
+              <Button
+                variant="outline"
+                data-filter-remove
+                key={`db-${db}`}
+                aria-label={`Remove database ${db} filter`}
+                onClick={() => onRemove(() => props.onChange({ ...filters, dbs: filters.dbs.filter((x) => x !== db) }))}
+              >
+                <span className="filter-choice-label" title={db}>
+                  db: {db}
+                </span>
+                <XIcon />
+              </Button>
+            ))}
+            {filters.tables.map((tbl) => (
+              <Button
+                variant="outline"
+                data-filter-remove
+                key={`tbl-${tbl}`}
+                aria-label={`Remove table ${tbl} filter`}
+                onClick={() =>
+                  onRemove(() => props.onChange({ ...filters, tables: filters.tables.filter((x) => x !== tbl) }))
+                }
+              >
+                <span className="filter-choice-label" title={tbl}>
+                  table: {tbl}
+                </span>
+                <XIcon />
+              </Button>
+            ))}
+
+            {/* Active transaction badges */}
+            {txnIds.map((id) => (
+              <Button
+                variant="outline"
+                data-filter-remove
+                key={`tx-${id}`}
+                aria-label={`Remove ${transactionLabel(id)} filter`}
+                onClick={() => onRemove(() => props.onRemoveTxn(id))}
+              >
+                <span className="filter-choice-label">{transactionLabel(id)}</span>
+                <XIcon />
+              </Button>
+            ))}
+
+            {/* Clear all filters */}
+            {hasActiveFilters && (
+              <Button
+                variant="ghost"
+                type="button"
+                onClick={() => {
+                  props.onChange(emptyFilters)
+                  if (props.onChangeTxns) props.onChangeTxns([])
+                  else txnIds.forEach((id) => props.onRemoveTxn(id))
+                  qRef.current?.focus()
+                }}
+              >
+                Clear filters
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }

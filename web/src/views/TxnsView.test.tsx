@@ -1,40 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
-import { MantineProvider } from '@mantine/core'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import TxnsView from './TxnsView'
-import { theme } from '../theme'
 import * as apiModule from '../lib/api'
 import type { Txn } from '../lib/types'
 
-// jsdom doesn't implement matchMedia — Mantine's color-scheme hook needs it.
-Object.defineProperty(window, 'matchMedia', {
-  writable: true,
-  value: vi.fn().mockImplementation((query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  })),
-})
-
-// jsdom doesn't implement ResizeObserver — Mantine needs it.
-;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class ResizeObserver {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-
 function wrap(ui: React.ReactElement) {
-  return render(
-    <MantineProvider theme={theme} defaultColorScheme="dark">
-      {ui}
-    </MantineProvider>,
-  )
+  return render(ui)
 }
 
 const MOCK_TXNS: Txn[] = [
@@ -91,29 +63,61 @@ describe('TxnsView', () => {
     wrap(<TxnsView {...makeProps()} />)
     await waitFor(() => {
       // Per-file ordinal label (txn 1 = lowest start_pos), anonymous txn shows @ pos
-      expect(screen.getByText('txn 1')).toBeTruthy()
-      expect(screen.getByText('@ 100')).toBeTruthy()
+      expect(screen.getByText('Txn 1')).toBeTruthy()
+      expect(screen.getByText('100')).toBeTruthy()
       // GTID txn shows the gtid as the secondary detail
-      expect(screen.getByText('abc-123-def:1')).toBeTruthy()
+      expect(screen.getByText('Txn 2')).toBeTruthy()
     })
   })
 
-  it('shows status badges', async () => {
+  it('skips the transaction table and places focus on the precision note', async () => {
+    wrap(<TxnsView {...makeProps()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip transactions' }))
+    expect(document.activeElement).toBe(screen.getByText('Timestamps have one-second precision.'))
+    expect(screen.getByText('Txn 2').getAttribute('tabindex')).toBe('0')
+  })
+
+  it('shows status badges with committed and incomplete semantic variants', async () => {
     wrap(<TxnsView {...makeProps()} />)
     await waitFor(() => {
-      expect(screen.getByText('committed')).toBeTruthy()
-      expect(screen.getByText('incomplete')).toBeTruthy()
+      const committedBadge = screen.getByText('committed').closest('[data-slot="badge"]')
+      const incompleteBadge = screen.getByText('incomplete').closest('[data-slot="badge"]')
+      expect(committedBadge).toBeTruthy()
+      expect(incompleteBadge).toBeTruthy()
+      expect(committedBadge?.getAttribute('data-status')).toBe('committed')
+      expect(incompleteBadge?.getAttribute('data-status')).toBe('incomplete')
     })
+  })
+
+  it('shows the start date and distinguishes observed zero duration from absent timing', async () => {
+    vi.spyOn(apiModule.api, 'txns').mockResolvedValue([
+      { ...MOCK_TXNS[0], commit_ts: MOCK_TXNS[0].start_ts },
+      { ...MOCK_TXNS[1], start_ts: 0 },
+    ])
+    wrap(<TxnsView {...makeProps()} />)
+    expect(await screen.findByText(/14 Nov 2023 UTC/)).toBeTruthy()
+    expect(screen.getAllByText('0 s')).toHaveLength(1)
+    expect(screen.queryByText('00:00:00')).toBeNull()
+    expect(screen.getByText('Timestamps have one-second precision.')).toBeTruthy()
   })
 
   it('calls onOpenTxn when a row is clicked', async () => {
     const onOpenTxn = vi.fn()
     wrap(<TxnsView {...makeProps({ onOpenTxn })} />)
-    await waitFor(() => screen.getByText('txn 1'))
+    await waitFor(() => screen.getByText('Txn 1'))
     screen
-      .getByText('txn 1')
+      .getByText('Txn 1')
       .closest('tr')
       ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(onOpenTxn).toHaveBeenCalledWith(1)
+  })
+
+  it('activates transaction callback on Enter or Space key', async () => {
+    const onOpenTxn = vi.fn()
+    wrap(<TxnsView {...makeProps({ onOpenTxn })} />)
+    await waitFor(() => screen.getByText('Txn 1'))
+    const row = screen.getByText('Txn 1').closest('tr')!
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(onOpenTxn).toHaveBeenCalledWith(1)
   })
 
@@ -129,16 +133,16 @@ describe('TxnsView', () => {
   it('shows sortable column headers', async () => {
     wrap(<TxnsView {...makeProps()} />)
     await waitFor(() => {
-      expect(screen.getByText(/txn \/ gtid/i)).toBeTruthy()
+      expect(screen.getByRole('button', { name: /^Transaction$/i })).toBeTruthy()
       expect(screen.getByText(/duration/i)).toBeTruthy()
       expect(screen.getByText(/events/i)).toBeTruthy()
-      expect(screen.getByText(/I \/ U \/ D/i)).toBeTruthy()
+      expect(screen.getByRole('button', { name: /Rows/i })).toBeTruthy()
     })
   })
 
   it('sorts by event_count when events header is clicked', async () => {
     wrap(<TxnsView {...makeProps()} />)
-    await waitFor(() => screen.getByText('txn 1'))
+    await waitFor(() => screen.getByText('Txn 1'))
     // Click on the "events" sortable header
     const eventsHeader = screen.getByText(/events/i)
     eventsHeader.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -149,7 +153,18 @@ describe('TxnsView', () => {
       // Verify sort order: txn 1 with higher event_count (10) should appear first.
       // Ordinal is by start_pos rank (stable across sort), so the @100 txn is "txn 1".
       const firstRowText = rows[0].textContent
-      expect(firstRowText).toContain('txn 1')
+      expect(firstRowText).toContain('Txn 1')
+    })
+  })
+
+  it('reverses event_count sort on a second click', async () => {
+    wrap(<TxnsView {...makeProps()} />)
+    await waitFor(() => screen.getByText('Txn 1'))
+    const eventsHeader = screen.getByRole('button', { name: /events/i })
+    fireEvent.click(eventsHeader)
+    fireEvent.click(eventsHeader)
+    await waitFor(() => {
+      expect(document.querySelectorAll('tbody tr')[0].textContent).toContain('Txn 2')
     })
   })
 
@@ -167,5 +182,14 @@ describe('TxnsView', () => {
     await waitFor(() => {
       expect(screen.getByText(/No transactions in this file/i)).toBeTruthy()
     })
+  })
+
+  it('offers events for an empty file without showing a table', async () => {
+    vi.spyOn(apiModule.api, 'txns').mockResolvedValue([])
+    const onViewEvents = vi.fn()
+    wrap(<TxnsView {...makeProps({ onViewEvents })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'View events' }))
+    expect(onViewEvents).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('table')).toBeNull()
   })
 })

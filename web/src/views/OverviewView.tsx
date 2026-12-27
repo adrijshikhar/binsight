@@ -1,10 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
-import { fmtBytes } from '../lib/format'
-import { clickable, clickableRow } from '../lib/a11y'
+import { fmtBytes, transactionOrdinals } from '../lib/format'
+import { clickableRow } from '../lib/a11y'
 import MetricsCharts from '../components/MetricsCharts'
-import type { Anomaly, BinlogFile, FileMetrics, TypeCount } from '../lib/types'
-import { Alert, Badge, Button, Card, Center, Group, Paper, Stack, Table, Text, Title, Tooltip } from '@mantine/core'
+import { EventSequence, type SequenceSelection } from '../components/EventSequence'
+import type { Anomaly, BinlogFile, FileMetrics, FindingsStatus, Txn, TypeCount } from '../lib/types'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyContent } from '@/components/ui/empty'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
+import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
+import { ArrowRight as IconArrowRight, Check as IconCheck, RefreshCw as IconRefresh } from 'lucide-react'
+import { Info, TriangleAlert } from 'lucide-react'
+import KindBadge from '../components/KindBadge'
+import TruncCell from '../components/TruncCell'
+import { notifySettings } from '@/lib/settingsNotice'
+import { ActionButton, ActionFooter } from '@/components/ActionFooter'
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from '@/components/ui/dialog'
 
 const ROW_TYPES = new Set([
   'WRITE_ROWS_V2',
@@ -14,8 +28,9 @@ const ROW_TYPES = new Set([
   'DELETE_ROWS_V2',
   'DELETE_ROWS_V1',
 ])
+const SEVERITIES = ['critical', 'high', 'medium', 'low']
 
-// fmtDuration renders a second count compactly, e.g. 5 → "5s", 3700 → "1h 1m".
+// fmtDuration renders a second count compactly, e.g. 5 -> "5s", 3700 -> "1h 1m".
 function fmtDuration(sec: number): string {
   if (sec < 60) return `${sec}s`
   if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`
@@ -26,9 +41,22 @@ export interface OverviewViewProps {
   file: BinlogFile
   onOpenType: (type: string) => void
   onOpenEvent: (pos: number) => void
+  onOpenChartEvent?: (pos: number, selection: SequenceSelection) => void
+  chartRestore?: SequenceSelection
   onOpenTxn: (id: number) => void
   anomalies: Anomaly[]
+  findingsState?: FindingsStatus
+  onRetryFindings?: () => void
   onShowAnomalies: () => void
+  timezone?: 'utc' | 'local'
+  indexRevision?: number
+}
+
+type ReindexJob = {
+  phase: 'requesting' | 'scheduled' | 'failed'
+  revision: number
+  indexedAt: string
+  error?: string
 }
 
 // OverviewView is the readable per-file dashboard: file metadata, computed
@@ -39,24 +67,62 @@ export default function OverviewView({
   file,
   onOpenType,
   onOpenEvent,
+  onOpenChartEvent,
+  chartRestore,
   onOpenTxn,
   anomalies,
+  findingsState = { status: 'ready' },
+  onRetryFindings,
   onShowAnomalies,
+  timezone = 'utc',
+  indexRevision = 0,
 }: OverviewViewProps) {
   const [counts, setCounts] = useState<TypeCount[]>([])
   const [metrics, setMetrics] = useState<FileMetrics | null>(null)
+  const [transactions, setTransactions] = useState<Txn[]>([])
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
   const [retryKey, setRetryKey] = useState(0)
-  const [reindexErr, setReindexErr] = useState('')
+  const [reindexJobs, setReindexJobs] = useState<Record<number, ReindexJob>>({})
+  const [confirmFile, setConfirmFile] = useState<number>()
+  const cancelReindex = useRef<HTMLButtonElement>(null)
+  const reindexInvoker = useRef<HTMLButtonElement | null>(null)
+  const pendingReindex = useRef(new Set<number>())
+  const requestReindex = (button: HTMLButtonElement) => {
+    reindexInvoker.current = button
+    setConfirmFile(file.id)
+  }
 
-  // Re-decode + re-index this file: rebuilds the event index, parsed schema, and
-  // anomalies. The file transitions to "indexing" (reflected via SSE in file.state)
-  // and back to "ready"; the metrics effect re-runs on that state change.
-  const reindexing = file.state === 'indexing'
-  const doReindex = () => {
-    setReindexErr('')
-    api.reindex(file.id).catch((e: unknown) => setReindexErr(e instanceof Error ? e.message : String(e)))
+  const job = reindexJobs[file.id]
+  const completed = job && (job.revision !== indexRevision || job.indexedAt !== file.indexed_at)
+  const scheduled = job?.phase === 'scheduled' && !completed
+  const reindexing = file.state === 'indexing' || job?.phase === 'requesting' || scheduled
+  const reindexErr =
+    job?.phase === 'failed'
+      ? job.error
+      : job?.phase === 'scheduled' && completed && file.state === 'error'
+        ? file.error || 'The file could not be re-indexed.'
+        : ''
+  const doReindex = async () => {
+    if (reindexing || confirmFile !== file.id || pendingReindex.current.has(file.id)) return
+    pendingReindex.current.add(file.id)
+    setConfirmFile(undefined)
+    const updateJob = (phase: ReindexJob['phase'], error?: string) => {
+      setReindexJobs((jobs) => ({
+        ...jobs,
+        [file.id]: { phase, revision: indexRevision, indexedAt: file.indexed_at, error },
+      }))
+    }
+    updateJob('requesting')
+    try {
+      await api.reindex(file.id)
+      updateJob('scheduled')
+      notifySettings('Re-index scheduled')
+    } catch (error) {
+      updateJob('failed', error instanceof Error ? error.message : String(error))
+    } finally {
+      pendingReindex.current.delete(file.id)
+    }
   }
 
   useEffect(() => {
@@ -81,178 +147,350 @@ export default function OverviewView({
     return () => {
       cancelled = true
     }
-  }, [file.id, file.state, retryKey])
+  }, [file.id, file.state, file.indexed_at, indexRevision, retryKey])
 
   const totalEvents = counts.reduce((n, c) => n + c.count, 0)
+  const ordinals = useMemo(() => transactionOrdinals(transactions, file.id), [transactions, file.id])
+  const transactionLabel = (id: number) => (ordinals.has(id) ? `Txn ${ordinals.get(id)}` : `Transaction ID ${id}`)
+  const observedSpan =
+    metrics != null &&
+    metrics.events > 0 &&
+    metrics.first_ts > 0 &&
+    metrics.last_ts > metrics.first_ts &&
+    metrics.span_sec > 0
+  const oneTimestamp =
+    metrics != null && metrics.events > 0 && metrics.first_ts > 0 && metrics.first_ts === metrics.last_ts
   const totalRows = counts.reduce((n, c) => n + c.rows_total, 0)
   const bytesByType = new Map((metrics?.by_type ?? []).map((b) => [b.type_name, b.bytes]))
   const decodeWarn = metrics ? metrics.decode.partial + metrics.decode.none + metrics.decode.errors > 0 : false
 
   const meta: [string, string][] = [
-    ['Path', file.path],
-    ['Size', fmtBytes(file.size)],
-    ['Server version', file.server_version || '—'],
-    ['Format', file.format_version ? `v${file.format_version}` : '—'],
+    ['Server', file.server_version || 'Unknown'],
+    ['Binlog format', file.format_version ? `v${file.format_version}` : 'Unknown'],
     ['Checksum', file.checksum_algo || 'none'],
-    ['Indexed by', file.indexed_by_adapter || '—'],
-    ['State', file.state],
+    ['Indexed by', file.indexed_by_adapter || 'Unknown'],
+    [
+      'Fully decoded',
+      metrics ? `${metrics.decode.full.toLocaleString()} / ${metrics.events.toLocaleString()}` : 'Unknown',
+    ],
   ]
+  const firstEvent =
+    metrics && metrics.events > 0 && metrics.first_ts > 0
+      ? new Intl.DateTimeFormat('en-GB', {
+          dateStyle: 'medium',
+          timeStyle: 'medium',
+          timeZone: timezone === 'utc' ? 'UTC' : undefined,
+        }).format(metrics.first_ts * 1000)
+      : ''
+  const mutationsTotal = counts.reduce((n, c) => n + (ROW_TYPES.has(c.type_name) ? c.rows_total : 0), 0)
 
-  const total = anomalies.length
-  const byDetector = Object.entries(
-    anomalies.reduce<Record<string, number>>((m, a) => {
-      m[a.detector] = (m[a.detector] ?? 0) + 1
-      return m
-    }, {}),
-  ).sort((a, b) => b[1] - a[1])
+  const knownFindings = findingsState.status === 'ready' || findingsState.status === 'stale'
+  const orderedFindings = (knownFindings ? [...anomalies] : []).sort(
+    (a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity),
+  )
+  const eventFindings = new Map(
+    [...orderedFindings]
+      .reverse()
+      .flatMap(({ event_pos, severity }) => (event_pos == null ? [] : [[event_pos, severity] as const])),
+  )
+
+  const mutationCounts = counts.filter((c) => ROW_TYPES.has(c.type_name) && c.count > 0)
 
   return (
-    <Stack p="md" gap="md" style={{ width: '100%', overflowY: 'auto' }}>
-      <Group justify="space-between" align="flex-start" gap="sm">
-        <Title order={2} ff="monospace" c="blue.4" style={{ overflowWrap: 'anywhere' }}>
-          {file.path.split('/').pop()}
-        </Title>
+    <div className="overview-view p-4 flex flex-col gap-4 w-full overflow-auto">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h1 className="view-heading">Overview</h1>
+          <p className="overview-metadata">
+            {metrics
+              ? [
+                  `${metrics.events.toLocaleString()} ${metrics.events === 1 ? 'event' : 'events'}`,
+                  `${metrics.txns.count.toLocaleString()} ${metrics.txns.count === 1 ? 'transaction' : 'transactions'}`,
+                  fmtBytes(file.size),
+                  firstEvent && `${firstEvent} ${timezone === 'utc' ? 'UTC' : 'local time'}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : file.path.split('/').pop()}
+          </p>
+        </div>
         <Button
-          variant="default"
-          size="xs"
-          ff="monospace"
-          onClick={doReindex}
+          variant="outline"
+          onClick={(event) => requestReindex(event.currentTarget)}
           disabled={reindexing}
+          aria-describedby={reindexErr ? 'overview-reindex-error' : undefined}
           title="Re-decode and re-index this file (rebuilds the event index, parsed schema, and anomalies)"
         >
-          {reindexing ? 'indexing…' : '↻ re-index'}
+          <IconRefresh size={16} strokeWidth={1.8} />
+          {file.state === 'indexing'
+            ? 'Indexing...'
+            : job?.phase === 'requesting'
+              ? 'Scheduling...'
+              : scheduled
+                ? 'Re-index scheduled'
+                : reindexErr
+                  ? 'Retry re-index'
+                  : 'Re-index'}
         </Button>
-      </Group>
+      </div>
 
       {reindexErr && (
-        <Alert color="red" role="alert">
+        <Alert id="overview-reindex-error" variant="error" role="alert">
           {reindexErr}
         </Alert>
       )}
 
-      {/* File metadata grid */}
-      <Paper withBorder p="sm" style={{ maxWidth: 720 }}>
-        <Table withRowBorders={false} style={{ tableLayout: 'fixed' }}>
-          <Table.Tbody>
-            {meta.map(([k, v]) => (
-              <Table.Tr key={k}>
-                <Table.Td w={140} c="dimmed">
-                  {k}
-                </Table.Td>
-                <Table.Td ff="monospace" style={{ overflowWrap: 'anywhere' }}>
-                  {v}
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </Paper>
+      <section className="overview-findings" aria-label="File findings">
+        <div className="event-sequence-heading">
+          <h2 className="section-heading">
+            Anomalies{' '}
+            {findingsState.status === 'ready' && orderedFindings.length > 0 && <span>{orderedFindings.length}</span>}
+          </h2>
+          {orderedFindings.length > 0 && (
+            <div className="overview-findings-actions">
+              <span className="overview-metadata data-text">
+                {[...new Set(orderedFindings.map((finding) => finding.detector))].join(' · ')}
+              </span>
+              <Button variant="ghost" onClick={onShowAnomalies}>
+                View all
+              </Button>
+            </div>
+          )}
+        </div>
+        {findingsState.status === 'loading' && <p role="status">Checking findings…</p>}
+        {findingsState.status === 'ready' && orderedFindings.length === 0 && (
+          <Alert role="status">
+            <IconCheck size={16} aria-hidden="true" />
+            <span>No anomalies detected in this binlog.</span>
+          </Alert>
+        )}
+        {(findingsState.status === 'error' || findingsState.status === 'stale') && (
+          <Alert variant={findingsState.status === 'error' ? 'error' : 'warning'} role="status">
+            <TriangleAlert aria-hidden="true" />
+            <AlertTitle>
+              {findingsState.status === 'error' ? 'Findings unavailable' : 'Previously loaded findings'}
+            </AlertTitle>
+            <AlertDescription>
+              {findingsState.status === 'stale'
+                ? 'These findings may be out of date.'
+                : 'Could not read findings for this file.'}
+            </AlertDescription>
+            {onRetryFindings && (findingsState.status === 'error' || findingsState.error) && (
+              <AlertAction>
+                <Button variant="outline" onClick={onRetryFindings}>
+                  Retry
+                </Button>
+              </AlertAction>
+            )}
+          </Alert>
+        )}
+        {orderedFindings.slice(0, 4).map((anomaly, index) => (
+          <div
+            key={anomaly.id}
+            className="overview-finding"
+            data-primary={index === 0 || undefined}
+            data-severity={anomaly.severity}
+          >
+            <span className="overview-severity">
+              {anomaly.severity === 'low' ? <Info aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}
+              {anomaly.severity}
+            </span>
+            <span className="overview-finding-message data-text" title={anomaly.message}>
+              {anomaly.message.replace(/^DDL alongside DML: /, '') || anomaly.detector}
+            </span>
+            {anomaly.event_pos != null && (
+              <Button variant={index === 0 ? 'default' : 'link'} onClick={() => onOpenEvent(anomaly.event_pos!)}>
+                {index === 0 ? 'Open event' : 'Event'} {anomaly.event_pos}
+                {index === 0 && <IconArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />}
+              </Button>
+            )}
+          </div>
+        ))}
+      </section>
+      <EventSequence
+        key={file.id}
+        fileId={file.id}
+        indexRevision={indexRevision}
+        indexedAt={file.indexed_at}
+        onOpenEvent={onOpenChartEvent ?? onOpenEvent}
+        restore={chartRestore}
+        onOpenTxn={onOpenTxn}
+        onTransactions={setTransactions}
+        findings={eventFindings}
+      />
 
-      {/* Anomaly summary strip */}
-      <Tooltip label="view anomalies" openDelay={150} withinPortal disabled={total === 0}>
-        <Paper
-          withBorder
-          p="xs"
-          style={{
-            borderLeft: total > 0 ? '3px solid var(--mantine-color-red-6)' : undefined,
-            cursor: total > 0 ? 'pointer' : undefined,
-          }}
-          {...(total > 0 ? clickable(onShowAnomalies) : {})}
-        >
-          <Group gap="xs" wrap="wrap" align="center">
-            <Text size="sm">Anomalies: {total}</Text>
-            {byDetector.map(([det, n]) => (
-              <Badge key={det} color="gray" variant="light" size="sm" ff="monospace">
-                {det} <strong>{n}</strong>
-              </Badge>
-            ))}
-          </Group>
-        </Paper>
-      </Tooltip>
+      <div className="overview-summary-grid">
+        <section>
+          <div className="event-sequence-heading">
+            <h2 className="section-heading">Row mutations</h2>
+            {!loading && !err && (
+              <span className="overview-metadata">
+                {mutationsTotal.toLocaleString()} {mutationsTotal === 1 ? 'row change' : 'row changes'}
+              </span>
+            )}
+          </div>
+          {mutationsTotal > 0 && (
+            <div className="overview-mutation-share" aria-hidden="true">
+              {mutationCounts
+                .filter((item) => item.rows_total > 0)
+                .map((item) => (
+                  <span
+                    key={item.type_name}
+                    data-kind={item.type_name.split('_')[0]}
+                    style={{ flexGrow: item.rows_total }}
+                  />
+                ))}
+            </div>
+          )}
+          {err ? (
+            <Alert variant="error" role="alert">
+              <TriangleAlert aria-hidden="true" />
+              <AlertTitle>Row mutations unavailable</AlertTitle>
+              <AlertDescription>{err}</AlertDescription>
+              <AlertAction>
+                <Button variant="outline" onClick={() => setRetryKey((k) => k + 1)}>
+                  Retry
+                </Button>
+              </AlertAction>
+            </Alert>
+          ) : loading ? null : mutationCounts.length === 0 ? (
+            <p className="py-2">No row mutation events (inserts/updates/deletes) found in this binlog.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Type</TableHead>
+                  <TableHead className="text-right">Events</TableHead>
+                  <TableHead className="text-right">Rows</TableHead>
+                  <TableHead className="text-right">Bytes</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {mutationCounts.map((c) => {
+                  const bytes = bytesByType.get(c.type_name)
+                  return (
+                    <TableRow
+                      key={c.type_name}
+                      {...clickableRow(() => onOpenType(c.type_name))}
+                      className="cursor-pointer"
+                    >
+                      <TableCell>
+                        <span className="overview-operation" data-kind={c.type_name.split('_')[0]} title={c.type_name}>
+                          {c.type_name.startsWith('WRITE')
+                            ? 'Insert'
+                            : c.type_name.startsWith('UPDATE')
+                              ? 'Update'
+                              : 'Delete'}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{c.count.toLocaleString()}</TableCell>
+                      <TableCell className="text-right tabular-nums">{c.rows_total.toLocaleString()}</TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {bytes !== undefined ? fmtBytes(bytes) : '-'}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          )}
 
-      {err && (
-        <Alert color="red" role="alert">
-          {err}
-          <Button size="xs" variant="outline" color="blue" ml="xs" onClick={() => setRetryKey((k) => k + 1)}>
-            retry
-          </Button>
-        </Alert>
-      )}
-
+          {decodeWarn && (
+            <Alert variant="warning" className="mt-2">
+              Decoded stream contains partial frames or errors.
+            </Alert>
+          )}
+        </section>
+        <section>
+          <h2 className="section-heading">File properties</h2>
+          <Table className="table-fixed">
+            <TableBody>
+              {meta.map(([label, value]) => (
+                <TableRow key={label}>
+                  <TableHead scope="row">{label}</TableHead>
+                  <TableCell className="text-right tabular-nums">{value}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <details>
+            <summary>More file information</summary>
+            <dl className="overview-file-details">
+              <dt>Path</dt>
+              <dd>{file.path}</dd>
+              <dt>Size</dt>
+              <dd>{fmtBytes(file.size)}</dd>
+              <dt>State</dt>
+              <dd>{file.state}</dd>
+            </dl>
+          </details>
+        </section>
+      </div>
       {!loading && !err && metrics && metrics.events === 0 && counts.length === 0 && (
-        <Center py="xl">
-          <Stack align="center" gap="xs" role="status">
-            <Text c="dimmed">No events indexed for this file.</Text>
-            <Text c="dimmed" size="xs">
-              The file may still be indexing or contain no parseable events.
-            </Text>
-            <Button variant="default" size="xs" onClick={doReindex}>
+        <Empty role="status">
+          <EmptyHeader>
+            <EmptyTitle>No events indexed for this file.</EmptyTitle>
+            <EmptyDescription>The file may still be indexing or contain no parseable events.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" onClick={(event) => requestReindex(event.currentTarget)} disabled={reindexing}>
               re-index now
             </Button>
-          </Stack>
-        </Center>
+          </EmptyContent>
+        </Empty>
       )}
 
       {metrics && (
         <>
-          <Text size="xs" c="dimmed" tt="uppercase" fw={600} style={{ letterSpacing: 1 }}>
-            Metrics
-          </Text>
-          <Group gap="sm" wrap="wrap">
-            <Card withBorder padding="sm" style={{ minWidth: 160 }}>
-              <Text size="xs" c="dimmed">
-                event size (avg)
-              </Text>
-              <Text size="lg" fw={600} ff="monospace">
-                {fmtBytes(metrics.event_size.avg)}
-              </Text>
-              <Text size="xs" c="dimmed">
-                {fmtBytes(metrics.event_size.min)} min · {fmtBytes(metrics.event_size.max)} max ·{' '}
-                {fmtBytes(metrics.event_size.total)} total
-              </Text>
+          <h2 className="section-heading">Metrics</h2>
+          <div className="flex flex-wrap gap-3">
+            <Card className="min-w-40 flex-1 basis-40">
+              <CardHeader>
+                <CardDescription>event size (avg)</CardDescription>
+                <CardTitle className="metric-value">{fmtBytes(metrics.event_size.avg)}</CardTitle>
+                <CardDescription>
+                  {fmtBytes(metrics.event_size.min)} min · {fmtBytes(metrics.event_size.max)} max ·{' '}
+                  {fmtBytes(metrics.event_size.total)} total
+                </CardDescription>
+              </CardHeader>
             </Card>
-            <Card withBorder padding="sm" style={{ minWidth: 160 }}>
-              <Text size="xs" c="dimmed">
-                events
-              </Text>
-              <Text size="lg" fw={600} ff="monospace">
-                {metrics.events.toLocaleString()}
-              </Text>
-              <Text size="xs" c="dimmed">
-                {metrics.events_per_sec.toFixed(1)}/s · {fmtBytes(metrics.bytes_per_sec)}/s
-              </Text>
+            <Card className="min-w-40 flex-1 basis-40">
+              <CardHeader>
+                <CardDescription>events</CardDescription>
+                <CardTitle className="metric-value">{metrics.events.toLocaleString()}</CardTitle>
+                <CardDescription>
+                  {observedSpan
+                    ? `${metrics.events_per_sec.toFixed(1)} events/s · ${fmtBytes(metrics.bytes_per_sec)}/s over recorded span`
+                    : 'Rate unavailable'}
+                </CardDescription>
+              </CardHeader>
             </Card>
-            <Card withBorder padding="sm" style={{ minWidth: 160 }}>
-              <Text size="xs" c="dimmed">
-                time span
-              </Text>
-              <Text size="lg" fw={600} ff="monospace">
-                {fmtDuration(metrics.span_sec)}
-              </Text>
-              <Text size="xs" c="dimmed">
-                {metrics.txns.count.toLocaleString()} txns
-              </Text>
+            <Card className="min-w-40 flex-1 basis-40">
+              <CardHeader>
+                <CardDescription>time span</CardDescription>
+                {observedSpan ? (
+                  <CardTitle className="metric-value">{fmtDuration(metrics.span_sec)}</CardTitle>
+                ) : (
+                  <CardDescription>{oneTimestamp ? 'One recorded timestamp' : 'No recorded time span'}</CardDescription>
+                )}
+                <CardDescription>
+                  {metrics.txns.count.toLocaleString()} {metrics.txns.count === 1 ? 'transaction' : 'transactions'}
+                </CardDescription>
+              </CardHeader>
             </Card>
-            <Card
-              withBorder
-              padding="sm"
-              style={{ minWidth: 160, borderColor: decodeWarn ? 'var(--mantine-color-orange-6)' : undefined }}
-            >
-              <Text size="xs" c="dimmed">
-                decode
-              </Text>
-              <Text size="lg" fw={600} ff="monospace" c={decodeWarn ? 'orange' : undefined}>
-                {metrics.decode.full.toLocaleString()} full
-              </Text>
-              <Text size="xs" c="dimmed">
-                {metrics.decode.partial} partial · {metrics.decode.none} none · {metrics.decode.errors} err
-              </Text>
+            <Card className="min-w-40 flex-1 basis-40">
+              <CardHeader>
+                <CardDescription>decode</CardDescription>
+                <CardTitle className="metric-value">{metrics.decode.full.toLocaleString()} full</CardTitle>
+                {decodeWarn && <Badge variant="warning">Incomplete decoding</Badge>}
+                <CardDescription>
+                  {metrics.decode.partial} partial · {metrics.decode.none} none · {metrics.decode.errors} err
+                </CardDescription>
+              </CardHeader>
             </Card>
-          </Group>
+          </div>
 
-          <Text size="xs" c="dimmed" tt="uppercase" fw={600} style={{ letterSpacing: 1 }}>
-            Event activity
-          </Text>
+          <div className="section-heading">Event activity</div>
           <MetricsCharts
             series={metrics.series}
             byType={metrics.by_type}
@@ -260,181 +498,204 @@ export default function OverviewView({
             loading={loading}
             error={err || undefined}
             onRetry={() => setRetryKey((k) => k + 1)}
+            timezone={timezone}
           />
         </>
       )}
 
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600} style={{ letterSpacing: 1 }}>
-        Breakdown
-      </Text>
-      <Group gap="md" align="stretch" wrap="wrap">
+      <h2 className="section-heading">Breakdown</h2>
+      <div className="overview-breakdown-grid">
         {metrics && metrics.largest_events.length > 0 && (
-          <Paper
-            withBorder
-            p="xs"
-            style={{ flex: '1 1 280px', minWidth: 220, display: 'flex', flexDirection: 'column' }}
-          >
-            <Text size="xs" c="dimmed" mb="xs">
-              Largest events by size
-            </Text>
-            <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}>
-              <Table fz="xs" style={{ tableLayout: 'fixed', width: '100%' }}>
-                <Table.Thead style={{ position: 'sticky', top: 0, background: 'var(--panel)' }}>
-                  <Table.Tr>
-                    <Table.Th>type</Table.Th>
-                    <Table.Th w="3.5rem" ta="right">
-                      txn
-                    </Table.Th>
-                    <Table.Th w="5.5rem" ta="right">
-                      size
-                    </Table.Th>
-                    <Table.Th w="5.5rem" ta="right" title="byte offset of the event in the binlog file">
-                      offset
-                    </Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
+          <div className="py-3 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
+            <h3 className="section-heading mb-2">Largest events by size</h3>
+            <div className="min-h-0 flex-1 overflow-auto">
+              <Table className="w-full table-fixed">
+                <TableHeader className="sticky top-0 z-10">
+                  <TableRow>
+                    <TableHead>Type</TableHead>
+                    <TableHead className="w-28">Transaction</TableHead>
+                    <TableHead className="w-16 text-right">Size</TableHead>
+                    <TableHead className="w-24 text-right" title="Byte position in the binlog file">
+                      Position
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {metrics.largest_events.map((e) => (
-                    <Tooltip key={e.pos} label="open event" openDelay={150} withinPortal>
-                      <Table.Tr {...clickableRow(() => onOpenEvent(e.pos))} style={{ cursor: 'pointer' }}>
-                        <Table.Td style={{ overflowWrap: 'anywhere' }}>{e.type_name}</Table.Td>
-                        <Table.Td ta="right" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {e.txn_id ? `#${e.txn_id}` : '—'}
-                        </Table.Td>
-                        <Table.Td ta="right" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {fmtBytes(e.size)}
-                        </Table.Td>
-                        <Table.Td ta="right" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {e.pos.toLocaleString()}
-                        </Table.Td>
-                      </Table.Tr>
-                    </Tooltip>
+                    <TableRow key={e.pos} {...clickableRow(() => onOpenEvent(e.pos))} className="cursor-pointer">
+                      <TableCell title={e.type_name}>
+                        <KindBadge typeName={e.type_name} size="sm" />
+                      </TableCell>
+                      {e.txn_id ? (
+                        <TruncCell className="data-text" label={transactionLabel(e.txn_id)} />
+                      ) : (
+                        <TableCell>Unassigned</TableCell>
+                      )}
+                      <TableCell className="text-right tabular-nums">{fmtBytes(e.size)}</TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        <Button
+                          variant="link"
+                          className="investigation-position"
+                          aria-label={`Open event at position ${e.pos}`}
+                          onKeyDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onOpenEvent(e.pos)
+                          }}
+                        >
+                          {e.pos}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </Table.Tbody>
+                </TableBody>
               </Table>
             </div>
-          </Paper>
+          </div>
         )}
 
         {metrics && metrics.largest_txns.length > 0 && (
-          <Paper
-            withBorder
-            p="xs"
-            style={{ flex: '1 1 280px', minWidth: 220, display: 'flex', flexDirection: 'column' }}
-          >
-            <Text size="xs" c="dimmed" mb="xs">
-              Largest transactions by event count
-            </Text>
-            <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}>
-              <Table fz="xs" style={{ tableLayout: 'fixed', width: '100%' }}>
-                <Table.Thead style={{ position: 'sticky', top: 0, background: 'var(--panel)' }}>
-                  <Table.Tr>
-                    <Table.Th>txn</Table.Th>
-                    <Table.Th w="5.5rem" ta="right">
-                      events
-                    </Table.Th>
-                    <Table.Th w="5.5rem" ta="right">
-                      rows
-                    </Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
+          <div className="py-3 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
+            <h3 className="section-heading mb-2">Largest transactions by event count</h3>
+            <div className="min-h-0 flex-1 overflow-auto">
+              <Table className="w-full table-fixed">
+                <TableHeader className="sticky top-0 z-10">
+                  <TableRow>
+                    <TableHead>Transaction</TableHead>
+                    <TableHead className="w-20 text-right">Events</TableHead>
+                    <TableHead className="w-20 text-right">Rows</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {metrics.largest_txns.map((t) => (
-                    <Tooltip key={t.id} label={t.gtid} openDelay={150} withinPortal disabled={!t.gtid}>
-                      <Table.Tr {...clickableRow(() => onOpenTxn(t.id))} style={{ cursor: 'pointer' }}>
-                        <Table.Td style={{ overflowWrap: 'anywhere' }}>
-                          {t.gtid && t.gtid !== 'ANONYMOUS' ? t.gtid : `#${t.id}`}
-                        </Table.Td>
-                        <Table.Td ta="right" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {t.events.toLocaleString()}
-                        </Table.Td>
-                        <Table.Td ta="right" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {t.rows.toLocaleString()}
-                        </Table.Td>
-                      </Table.Tr>
-                    </Tooltip>
+                    <TableRow key={t.id} {...clickableRow(() => onOpenTxn(t.id))} className="cursor-pointer">
+                      <TableCell className="data-text">
+                        <Button
+                          variant="link"
+                          className="investigation-position"
+                          onKeyDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onOpenTxn(t.id)
+                          }}
+                        >
+                          {transactionLabel(t.id)}
+                        </Button>
+                        {t.gtid && t.gtid !== 'ANONYMOUS' && (
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <span className="overview-txn-gtid" tabIndex={0} aria-label={t.gtid}>
+                                  {t.gtid}
+                                </span>
+                              }
+                            />
+                            <TooltipPopup side="top" align="start" className="trunc-cell-tooltip" role="tooltip">
+                              {t.gtid}
+                            </TooltipPopup>
+                          </Tooltip>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{t.events.toLocaleString()}</TableCell>
+                      <TableCell className="text-right tabular-nums">{t.rows.toLocaleString()}</TableCell>
+                    </TableRow>
                   ))}
-                </Table.Tbody>
+                </TableBody>
               </Table>
             </div>
-          </Paper>
+          </div>
         )}
 
-        <Paper withBorder p="xs" style={{ flex: '1 1 280px', minWidth: 220, display: 'flex', flexDirection: 'column' }}>
-          <Text size="xs" c="dimmed" mb="xs">
-            Event types
-          </Text>
-          {loading && counts.length === 0 ? (
-            <Text size="xs" c="dimmed" p="xs">
-              loading…
-            </Text>
+        <div className="py-3 flex min-w-0 flex-1 basis-72 flex-col" data-slot="breakdown-panel">
+          <h3 className="section-heading mb-2">Event types</h3>
+          {err ? (
+            <p>Event type breakdown unavailable.</p>
+          ) : loading ? (
+            <div className="p-2">loading...</div>
           ) : (
-            <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}>
-              <Table fz="xs" style={{ tableLayout: 'fixed', width: '100%' }}>
-                <Table.Thead style={{ position: 'sticky', top: 0, background: 'var(--panel)' }}>
-                  <Table.Tr>
-                    <Table.Th>type</Table.Th>
-                    <Table.Th w="5.5rem" ta="right">
-                      events
-                    </Table.Th>
-                    <Table.Th w="5.5rem" ta="right">
-                      rows
-                    </Table.Th>
-                    <Table.Th w="5.5rem" ta="right">
-                      bytes
-                    </Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
+            <div className="min-h-0 flex-1 overflow-auto">
+              <Table className="w-full table-auto">
+                <TableHeader className="sticky top-0 z-10">
+                  <TableRow>
+                    <TableHead>Type</TableHead>
+                    <TableHead className="text-right">Events</TableHead>
+                    <TableHead className="text-right">Rows</TableHead>
+                    <TableHead className="text-right">Bytes</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {counts.map((c) => {
                     const isRow = ROW_TYPES.has(c.type_name)
                     const bytes = bytesByType.get(c.type_name)
                     return (
-                      <Tooltip
+                      <TableRow
                         key={c.type_name}
-                        label="show these events"
-                        openDelay={150}
-                        withinPortal
-                        disabled={!isRow}
+                        {...clickableRow(() => onOpenType(c.type_name))}
+                        className="cursor-pointer"
                       >
-                        <Table.Tr
-                          {...(isRow ? clickableRow(() => onOpenType(c.type_name)) : {})}
-                          style={{ cursor: isRow ? 'pointer' : undefined }}
-                        >
-                          <Table.Td>{c.type_name}</Table.Td>
-                          <Table.Td ta="right" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {c.count.toLocaleString()}
-                          </Table.Td>
-                          <Table.Td ta="right" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {isRow && c.rows_total > 0 ? c.rows_total.toLocaleString() : ''}
-                          </Table.Td>
-                          <Table.Td ta="right" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {bytes ? fmtBytes(bytes) : ''}
-                          </Table.Td>
-                        </Table.Tr>
-                      </Tooltip>
+                        <TableCell title={c.type_name}>
+                          <KindBadge typeName={c.type_name} size="sm" />
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">{c.count.toLocaleString()}</TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {isRow && c.rows_total > 0 ? c.rows_total.toLocaleString() : ''}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {bytes === undefined ? '' : fmtBytes(bytes)}
+                        </TableCell>
+                      </TableRow>
                     )
                   })}
-                  <Table.Tr style={{ borderTop: '1px solid var(--border)' }}>
-                    <Table.Td c="dimmed" fw={600}>
-                      total
-                    </Table.Td>
-                    <Table.Td ta="right" c="dimmed" fw={600} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {totalEvents.toLocaleString()}
-                    </Table.Td>
-                    <Table.Td ta="right" c="dimmed" fw={600} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {totalRows.toLocaleString()}
-                    </Table.Td>
-                    <Table.Td ta="right" c="dimmed" fw={600} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  <TableRow>
+                    <TableCell>total</TableCell>
+                    <TableCell className="text-right tabular-nums">{totalEvents.toLocaleString()}</TableCell>
+                    <TableCell className="text-right tabular-nums">{totalRows.toLocaleString()}</TableCell>
+                    <TableCell className="text-right tabular-nums">
                       {fmtBytes(metrics?.event_size.total ?? 0)}
-                    </Table.Td>
-                  </Table.Tr>
-                </Table.Tbody>
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
               </Table>
             </div>
           )}
-        </Paper>
-      </Group>
-    </Stack>
+        </div>
+      </div>
+      <Dialog
+        open={confirmFile === file.id}
+        onOpenChange={(open) => {
+          if (!open) setConfirmFile(undefined)
+        }}
+      >
+        <DialogPopup
+          className="settings-confirmation"
+          showCloseButton={false}
+          initialFocus={cancelReindex}
+          finalFocus={() => reindexInvoker.current ?? true}
+        >
+          <DialogHeader>
+            <DialogTitle className="section-heading">Re-index this file?</DialogTitle>
+            <DialogDescription>
+              Re-index <strong>{file.path.split('/').pop()}</strong>. This rebuilds the event index, transactions,
+              schema and findings. The source binlog stays intact.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <ActionFooter>
+              <ActionButton
+                ref={cancelReindex}
+                action="cancel"
+                variant="outline"
+                onClick={() => setConfirmFile(undefined)}
+              >
+                Cancel
+              </ActionButton>
+              <ActionButton action="reindex" onClick={doReindex}>
+                Re-index
+              </ActionButton>
+            </ActionFooter>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+    </div>
   )
 }

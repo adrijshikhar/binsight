@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MantineProvider } from '@mantine/core'
+import userEvent from '@testing-library/user-event'
 import React from 'react'
 import FilterBar, { emptyFilters, type Filters } from './FilterBar'
 
-// jsdom doesn't implement ResizeObserver — used by Mantine's SegmentedControl FloatingIndicator
+// jsdom doesn't implement ResizeObserver.
 ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class ResizeObserver {
   observe() {}
   unobserve() {}
@@ -26,14 +26,8 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 })
 
-// Mock useHotkeys to avoid keyboard event listener issues in jsdom
-vi.mock('@mantine/hooks', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@mantine/hooks')>()
-  return { ...actual, useHotkeys: vi.fn() }
-})
-
 function wrap(ui: React.ReactNode) {
-  return render(<MantineProvider>{ui}</MantineProvider>)
+  return render(<div data-theme="dark">{ui}</div>)
 }
 
 function makeProps(overrides: Partial<Parameters<typeof FilterBar>[0]> = {}) {
@@ -58,9 +52,9 @@ describe('FilterBar', () => {
 
   it('renders type, db, and table MultiSelects', () => {
     wrap(<FilterBar {...makeProps()} />)
-    expect(screen.getByPlaceholderText('type')).toBeTruthy()
-    expect(screen.getByPlaceholderText('db')).toBeTruthy()
-    expect(screen.getByPlaceholderText('table')).toBeTruthy()
+    expect(screen.getByPlaceholderText('Type')).toBeTruthy()
+    expect(screen.getByPlaceholderText('Database')).toBeTruthy()
+    expect(screen.getByPlaceholderText('Table')).toBeTruthy()
   })
 
   it('renders search input', () => {
@@ -75,7 +69,6 @@ describe('FilterBar', () => {
 
   it('renders flat/grouped segmented control', () => {
     wrap(<FilterBar {...makeProps()} />)
-    // Mantine SegmentedControl renders radio inputs
     expect(screen.getByRole('radio', { name: /flat/i })).toBeTruthy()
     expect(screen.getByRole('radio', { name: /grouped/i })).toBeTruthy()
   })
@@ -89,14 +82,13 @@ describe('FilterBar', () => {
   })
 
   it('onChange called when db MultiSelect option is selected', async () => {
+    const user = userEvent.setup()
     const onChange = vi.fn()
     wrap(<FilterBar {...makeProps({ onChange })} />)
-    const dbInput = screen.getByRole('combobox', { name: /db/i })
-    fireEvent.click(dbInput)
-    await waitFor(() => {
-      expect(screen.getByText('mydb')).toBeTruthy()
-    })
-    fireEvent.click(screen.getByText('mydb'))
+    const dbInput = screen.getByRole('combobox', { name: /database|db/i })
+    await user.click(dbInput)
+    const opt = await screen.findByRole('option', { name: /mydb/i })
+    await user.click(opt)
     await waitFor(() => {
       expect(onChange).toHaveBeenCalled()
       const callArg: Filters = onChange.mock.calls[onChange.mock.calls.length - 1][0]
@@ -111,7 +103,7 @@ describe('FilterBar', () => {
     const goBtn = screen.getByRole('button', { name: /go to position/i })
     fireEvent.click(goBtn)
     expect(screen.getByRole('alert')).toBeTruthy()
-    expect(screen.getByText('enter a valid byte offset')).toBeTruthy()
+    expect(screen.getByText('Enter a valid byte offset.')).toBeTruthy()
   })
 
   it('jump input: negative number shows error message', () => {
@@ -121,6 +113,17 @@ describe('FilterBar', () => {
     const goBtn = screen.getByRole('button', { name: /go to position/i })
     fireEvent.click(goBtn)
     expect(screen.getByRole('alert')).toBeTruthy()
+  })
+
+  it('rejects partial numbers without losing the draft', () => {
+    const onJump = vi.fn()
+    wrap(<FilterBar {...makeProps({ onJump })} />)
+    const jumpInput = screen.getByRole<HTMLInputElement>('textbox', { name: /jump to byte position/i })
+    fireEvent.change(jumpInput, { target: { value: '1024oops' } })
+    fireEvent.keyDown(jumpInput, { key: 'Enter' })
+    expect(onJump).not.toHaveBeenCalled()
+    expect(jumpInput.value).toBe('1024oops')
+    expect(jumpInput.getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id)
   })
 
   it('jump input: valid number calls onJump', () => {
@@ -152,24 +155,23 @@ describe('FilterBar', () => {
   it('txnIds pills rendered with remove buttons', () => {
     const onRemoveTxn = vi.fn()
     wrap(<FilterBar {...makeProps({ txnIds: [42, 99], onRemoveTxn })} />)
-    expect(screen.getByText(/txn #42/)).toBeTruthy()
-    expect(screen.getByText(/txn #99/)).toBeTruthy()
-    // Mantine Pill renders remove button accessible via aria-label from removeButtonProps
-    expect(screen.getByLabelText('Remove txn 42 filter')).toBeTruthy()
-    expect(screen.getByLabelText('Remove txn 99 filter')).toBeTruthy()
+    expect(screen.getByText('Transaction ID 42')).toBeTruthy()
+    expect(screen.getByText('Transaction ID 99')).toBeTruthy()
+    expect(screen.getByLabelText('Remove Transaction ID 42 filter')).toBeTruthy()
+    expect(screen.getByLabelText('Remove Transaction ID 99 filter')).toBeTruthy()
   })
 
   it('onRemoveTxn called when pill remove button clicked', () => {
     const onRemoveTxn = vi.fn()
     wrap(<FilterBar {...makeProps({ txnIds: [42], onRemoveTxn })} />)
-    const removeBtn = screen.getByLabelText('Remove txn 42 filter')
+    const removeBtn = screen.getByLabelText('Remove Transaction ID 42 filter')
     fireEvent.click(removeBtn)
     expect(onRemoveTxn).toHaveBeenCalledWith(42)
   })
 
   it('no txn pills shown when txnIds is empty', () => {
     wrap(<FilterBar {...makeProps({ txnIds: [] })} />)
-    expect(screen.queryByText(/txn #/)).toBeFalsy()
+    expect(screen.queryByText(/Transaction ID/)).toBeFalsy()
   })
 
   it('onToggleGrouped called when segmented control changes from flat to grouped', () => {
@@ -186,6 +188,76 @@ describe('FilterBar', () => {
     const flatOption = screen.getByRole('radio', { name: /flat/i })
     fireEvent.click(flatOption)
     expect(onToggleGrouped).not.toHaveBeenCalled()
+  })
+
+  it('renders active filter pills for types, dbs, and tables with remove buttons', () => {
+    const onChange = vi.fn()
+    wrap(
+      <FilterBar
+        {...makeProps({
+          filters: {
+            ...emptyFilters,
+            types: ['WRITE_ROWS_V2', 'UPDATE_ROWS_V2'],
+            dbs: ['mydb'],
+            tables: ['users'],
+          },
+          onChange,
+        })}
+      />,
+    )
+    expect(screen.getByText('db: mydb')).toBeTruthy()
+    expect(screen.getByText('table: users')).toBeTruthy()
+    expect(screen.getByLabelText('Remove WRITE_ROWS_V2 filter')).toBeTruthy()
+    expect(screen.getByLabelText('Remove UPDATE_ROWS_V2 filter')).toBeTruthy()
+    expect(screen.getByLabelText('Remove database mydb filter')).toBeTruthy()
+    expect(screen.getByLabelText('Remove table users filter')).toBeTruthy()
+
+    const removeTypeBtn = screen.getByLabelText('Remove WRITE_ROWS_V2 filter')
+    fireEvent.click(removeTypeBtn)
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        types: ['UPDATE_ROWS_V2'],
+      }),
+    )
+  })
+
+  it('clear all button clears all active filters and transactions', () => {
+    const onChange = vi.fn()
+    const onRemoveTxn = vi.fn()
+    wrap(
+      <FilterBar
+        {...makeProps({
+          filters: {
+            ...emptyFilters,
+            types: ['WRITE_ROWS_V2'],
+            dbs: ['mydb'],
+          },
+          txnIds: [42],
+          onChange,
+          onRemoveTxn,
+        })}
+      />,
+    )
+    const clearAllBtn = screen.getByRole('button', { name: /clear filters|clear all/i })
+    fireEvent.click(clearAllBtn)
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        types: [],
+        dbs: [],
+        tables: [],
+      }),
+    )
+    expect(onRemoveTxn).toHaveBeenCalledWith(42)
+  })
+
+  it('keeps the complete long table name available on its remove button', () => {
+    const name = 'binlog_partition_' + 'X'.repeat(39)
+    const onChange = vi.fn()
+    wrap(<FilterBar {...makeProps({ onChange, filters: { ...emptyFilters, tables: [name, 'types_all'] } })} />)
+    const remove = screen.getByRole('button', { name: `Remove table ${name} filter` })
+    expect(remove.querySelector('[title]')?.getAttribute('title')).toBe(name)
+    fireEvent.click(remove)
+    expect(onChange).toHaveBeenCalledWith({ ...emptyFilters, tables: ['types_all'] })
   })
 
   it('emptyFilters has expected shape', () => {

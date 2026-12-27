@@ -143,7 +143,7 @@ func main() {
 	// ReadHeaderTimeout guards against slowloris-style header stalls.
 	srv2 := &http.Server{
 		Addr:              addr,
-		Handler:           srv.Handler(),
+		Handler:           srv.HandlerWithUI(currentVersion()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Fatal(srv2.ListenAndServe())

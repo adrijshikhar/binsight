@@ -121,8 +121,8 @@ func (srv *Server) ScanAndIndex() error {
 			found = append(found, spoolFound...)
 		}
 	}
-	dec := srv.reg.ForRole(adapter.RoleIndexer)
-	if dec == nil {
+	defaultIndexer := srv.reg.ForRole(adapter.RoleIndexer)
+	if defaultIndexer == nil {
 		return fmt.Errorf("no indexer adapter configured")
 	}
 	for _, d := range found {
@@ -141,16 +141,19 @@ func (srv *Server) ScanAndIndex() error {
 		// Size-equality is the change signal: a file REPLACED with different
 		// content of the exact same size is not detected (acceptable — binlogs
 		// are append-only in practice; a manual re-index covers the edge).
-		if f.State == store.FileStateReady && f.LastIndexedOffset == d.Size &&
-			f.IndexedByAdapter == dec.Name() {
-			continue // unchanged, already indexed by this adapter
+		if f.State == store.FileStateReady && f.LastIndexedOffset == d.Size {
+			continue // A new default applies to new files and explicit rebuilds.
 		}
-		// Capture BEFORE mutating state: a ready file that only grew, indexed
-		// by this same resume-capable adapter, takes the append path.
-		canAppend := f.ID != 0 && f.State == store.FileStateReady &&
-			f.IndexedByAdapter == dec.Name() &&
-			dec.Capabilities().ResumeDecode &&
-			f.LastIndexedOffset > adapter.BinlogHeaderEnd && d.Size > f.LastIndexedOffset
+		// Preserve the existing prefix with its original decoder when a ready
+		// file grows, even if the configured default has since changed.
+		dec := defaultIndexer
+		canAppend := false
+		if f.State == store.FileStateReady && f.LastIndexedOffset > adapter.BinlogHeaderEnd && d.Size > f.LastIndexedOffset {
+			if previous := srv.reg.Get(f.IndexedByAdapter); previous != nil && previous.Capabilities().ResumeDecode {
+				dec = previous
+				canAppend = true
+			}
+		}
 		f.State = store.FileStateIndexing
 		if err := srv.store.UpsertFile(f); err != nil {
 			return err
@@ -426,9 +429,33 @@ func (srv *Server) startSpoolWatch(ctx context.Context, dir string) {
 	})
 }
 
-// Handler returns the full HTTP mux.
+// Handler serves the HTTP API and SSE without the web UI.
 func (srv *Server) Handler() http.Handler {
+	return srv.handler(nil, "")
+}
+
+// HandlerWithUI serves the API and the embedded web UI used by the CLI.
+func (srv *Server) HandlerWithUI(version string) http.Handler {
+	return srv.handler(uiHandler(), version)
+}
+
+func (srv *Server) handler(ui http.Handler, version string) http.Handler {
 	mux := http.NewServeMux()
+	uiMode := "api-only"
+	if ui != nil {
+		mux.Handle("/", ui)
+		uiMode = "embedded"
+	}
+	if version == "" {
+		version = "dev"
+	}
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
+		respondJSON(w, http.StatusOK, struct {
+			Status  string `json:"status"`
+			Version string `json:"version"`
+			UIMode  string `json:"ui_mode"`
+		}{Status: "ok", Version: version, UIMode: uiMode})
+	})
 	mux.HandleFunc("GET /api/files", srv.handleListFiles)
 	mux.HandleFunc("POST /api/files/{id}/reindex", srv.handleReindex)
 	mux.HandleFunc("POST /api/files/{id}/detect", srv.handleDetect)
@@ -449,7 +476,6 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", srv.handleSSE)
 	mux.HandleFunc("GET /api/stream/status", srv.handleStreamStatus)
 	mux.HandleFunc("POST /api/stream/restart-from-current", srv.handleStreamRestart)
-	mux.Handle("/", uiHandler())
 	// guardBrowser inside logRequests so refused requests are still logged.
 	return logRequests(guardBrowser(mux))
 }

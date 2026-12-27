@@ -1,5 +1,63 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, eventQueryString } from './api'
+import { api, eventQueryString, lookupTableMap } from './api'
+
+it('uses only matching preceding table metadata and rejects wrong table IDs', async () => {
+  const events = vi.spyOn(api, 'events').mockResolvedValue({
+    events: [
+      {
+        id: 1,
+        file_id: 3,
+        pos: 4525,
+        end_pos: 4791,
+        ts: 0,
+        size: 266,
+        type_code: 19,
+        type_name: 'TABLE_MAP',
+        server_id: 1,
+        flags: 0,
+        rows_count: 0,
+        summary: '',
+        decode_confidence: 'full',
+        db_name: 'corpus',
+        table_name: 'types_all',
+        table_id: 101,
+      },
+    ],
+    next_cursor: 0,
+    total: 1,
+  })
+  const detail = vi.spyOn(api, 'detail').mockResolvedValue({
+    decoded: { db: 'corpus', table: 'types_all', table_id: 101, column_names: ['id', 'name'] },
+  } as Awaited<ReturnType<typeof api.detail>>)
+  expect(await lookupTableMap(3, 'corpus', 'types_all', 2, 4791, 101)).toEqual({ names: ['id', 'name'], pos: 4525 })
+  expect(await lookupTableMap(3, 'corpus', 'types_all', 2, 4791, 102)).toBeNull()
+  expect(await lookupTableMap(3, 'corpus', 'types_all', 3, 4791, 101)).toEqual({ names: null, pos: 4525 })
+  events.mockRestore()
+  detail.mockRestore()
+})
+
+it('preserves exact event JSON and unsafe integer tokens', async () => {
+  const raw =
+    '{"header":{"type_name":"XID"},"decoded":{"xid":18446744073709551615,"rows":[{"after":[9007199254740993,"9007199254740993"]}]}}'
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(raw)))
+  const detail = await api.detail(1, 100)
+  expect(detail.rawJSON).toBe(raw)
+  expect(String(detail.decoded?.xid)).toBe('18446744073709551615')
+  expect(String(detail.decoded?.rows?.[0].after?.[0])).toBe('9007199254740993')
+  expect(detail.decoded?.rows?.[0].after?.[1]).toBe('9007199254740993')
+  vi.unstubAllGlobals()
+})
+
+it('does not confuse escaped marker strings, decimals or exponent values with integers', async () => {
+  const raw = String.raw`{"decoded":{"rows":[{"after":["\u005f_binsight_integer__9007199254740993",1e20,-0.5,9007199254740993]}]}}`
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(raw)))
+  const values = (await api.detail(1, 1)).decoded?.rows?.[0].after
+  expect(values?.[0]).toBe('__binsight_integer__9007199254740993')
+  expect(values?.[1]).toBe(1e20)
+  expect(values?.[2]).toBe(-0.5)
+  expect(String(values?.[3])).toBe('9007199254740993')
+  vi.unstubAllGlobals()
+})
 import { parseUrlState, buildUrlState } from './url'
 
 describe('eventQueryString', () => {

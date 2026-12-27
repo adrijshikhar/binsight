@@ -127,7 +127,7 @@ func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.D
 			// accumulator is the true offset and is wrap-immune; it also naturally
 			// handles MariaDB inline events (e.g. ANNOTATE_ROWS) that carry
 			// LogPos=0. EventSize is the authoritative event-length field go-mysql
-			// uses to advance the stream anyway. See CLAUDE.md gotcha #1.
+			// uses to advance the stream.
 			size := uint64(be.Header.EventSize)
 			pos := runPos
 			endPos := pos + size
@@ -199,7 +199,7 @@ func (a *Adapter) decodeResume(ctx context.Context, src adapter.Source, opts ada
 		count := 0
 		// runPos starts at the resume offset — NOT 4 — and is a true byte-offset
 		// accumulator. We do NOT trust LogPos (uint32, wraps at 4 GiB; see the
-		// main decode path and CLAUDE.md gotcha #1). The accumulator stays
+		// main decode path). The accumulator stays
 		// correct past 4 GiB and handles MariaDB LogPos=0 inline events.
 		runPos := src.Offset
 		err := p.ParseReader(f, func(be *replication.BinlogEvent) error {

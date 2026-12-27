@@ -10,8 +10,7 @@ import (
 // end_log_pos wraps (2^32). A single transaction is never split across binlog
 // files, so a transaction larger than this forces a single file larger than
 // this, and every event past the boundary carries a wrapped (small) position.
-// This is a hard binlog-format limit, not a tunable threshold. See CLAUDE.md
-// "Binlog format gotchas #1".
+// The binlog format fixes this threshold.
 const uint32Boundary int64 = 1 << 32 // 4,294,967,296
 
 // PosWrap flags the two symptoms of the uint32 end_log_pos overflow:

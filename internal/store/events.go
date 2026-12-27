@@ -376,7 +376,7 @@ func scanEventRows(rows interface {
 // TxnByteSizes returns the TRUE byte size of each transaction, summed from
 // event LENGTH fields (immune to the uint32 end_log_pos wrap on > 4 GiB
 // files). Keyed by txn id. Events not attached to a txn (txn_id 0/NULL) are
-// excluded. See CLAUDE.md "Binlog format gotchas" — end_pos-start_pos
+// excluded. Subtracting wrapped start and end positions
 // under-reports a wrapped txn by a multiple of 2^32, so this is the reliable
 // per-txn size source.
 func (s *Store) TxnByteSizes(fileID int64) (map[int64]int64, error) {

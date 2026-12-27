@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 
 	"github.com/adrijshikhar/binsight/internal/store"
@@ -40,9 +41,27 @@ func (srv *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid file id")
 		return
 	}
+	// A scan could otherwise overwrite the pending request with its older file state.
+	srv.scanMu.Lock()
+	defer srv.scanMu.Unlock()
+	if r.Context().Err() != nil {
+		return
+	}
 	f, err := srv.store.GetFile(id)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "file not found")
+		return
+	}
+	if f.State == store.FileStateIndexing && f.LastIndexedOffset == 0 {
+		respondJSON(w, http.StatusAccepted, map[string]string{"status": "reindex scheduled"})
+		return
+	}
+	if f.State == store.FileStateStale || !f.MagicOK {
+		respondError(w, http.StatusConflict, "file is unavailable for re-indexing")
+		return
+	}
+	if info, err := os.Stat(f.Path); err != nil || !info.Mode().IsRegular() {
+		respondError(w, http.StatusConflict, "file is unavailable for re-indexing")
 		return
 	}
 	f.State = store.FileStateIndexing

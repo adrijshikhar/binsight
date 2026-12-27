@@ -65,6 +65,14 @@ func (r *Registry) All() []Decoder {
 func (r *Registry) SetRole(role Role, name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.validateRole(role, name); err != nil {
+		return err
+	}
+	r.roles[role] = name
+	return nil
+}
+
+func (r *Registry) validateRole(role Role, name string) error {
 	d, ok := r.adapters[name]
 	if !ok {
 		return fmt.Errorf("unknown adapter %q", name)
@@ -72,7 +80,6 @@ func (r *Registry) SetRole(role Role, name string) error {
 	if !roleQualifies(role, d.Capabilities()) {
 		return fmt.Errorf("adapter %q lacks capabilities for role %q", name, role)
 	}
-	r.roles[role] = name
 	return nil
 }
 
@@ -89,12 +96,55 @@ func (r *Registry) ForRole(role Role) Decoder {
 func (r *Registry) SetDiffSet(names []string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.validateDiffSet(names); err != nil {
+		return err
+	}
+	r.diffSet = append([]string(nil), names...)
+	return nil
+}
+
+func (r *Registry) validateDiffSet(names []string) error {
 	for _, n := range names {
 		if _, ok := r.adapters[n]; !ok {
 			return fmt.Errorf("unknown adapter %q in diff set", n)
 		}
 	}
-	r.diffSet = append([]string(nil), names...)
+	return nil
+}
+
+// UpdateRoles validates a partial role update and publishes it together after
+// persist succeeds. The callback must not call into the registry.
+func (r *Registry) UpdateRoles(indexer, detail string, diff []string, persist func() error) error {
+	if indexer == "" && detail == "" && len(diff) == 0 {
+		return persist()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if indexer != "" {
+		if err := r.validateRole(RoleIndexer, indexer); err != nil {
+			return err
+		}
+	}
+	if detail != "" {
+		if err := r.validateRole(RoleDetail, detail); err != nil {
+			return err
+		}
+	}
+	if err := r.validateDiffSet(diff); err != nil {
+		return err
+	}
+	if err := persist(); err != nil {
+		return err
+	}
+	if indexer != "" {
+		r.roles[RoleIndexer] = indexer
+	}
+	if detail != "" {
+		r.roles[RoleDetail] = detail
+	}
+	if len(diff) > 0 {
+		r.diffSet = append([]string(nil), diff...)
+	}
 	return nil
 }
 
