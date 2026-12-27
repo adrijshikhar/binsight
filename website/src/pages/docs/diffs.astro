@@ -37,23 +37,23 @@ const headings = [
   <p>
     Clicking any mutation event in Binsight slides open the Diff View:
   </p>
-  <div class="my-6 p-4 rounded-xl border border-[#2d3b4f] bg-[#11161d] font-mono text-xs not-prose">
-    <div class="flex items-center justify-between pb-3 border-b border-[#212c3d] text-[#8b949e]">
+  <div class="my-6 p-4 rounded-xl border border-(--sl-color-hairline) bg-(--sl-color-bg-nav) font-mono text-sm not-prose">
+    <div class="flex items-center justify-between pb-3 border-b border-(--sl-color-hairline) text-(--doc-muted)">
       <span>Table: shop.orders #108</span>
-      <span class="text-[#58a6ff]">UPDATE_ROWS</span>
+      <span class="text-(--sl-color-text-accent)">UPDATE_ROWS</span>
     </div>
-    <div class="grid grid-cols-2 gap-4 pt-3">
-      <div class="p-2.5 rounded bg-[#0b0f14] border border-[#212c3d]">
-        <div class="text-[10px] text-[#8b949e] uppercase mb-1">Before Image</div>
-        <div class="text-[#8b949e]">id: 48382</div>
-        <div class="text-[#e3b341] bg-[#e3b341]/10 px-1 rounded">status: 'PENDING'</div>
-        <div class="text-[#8b949e]">amount: 119.20</div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3">
+      <div class="p-2.5 rounded bg-(--sl-color-bg) border border-(--sl-color-hairline)">
+        <div class="text-[10px] text-(--doc-muted) uppercase mb-1">Before Image</div>
+        <div class="text-(--doc-muted)">id: 48382</div>
+        <div class="text-(--doc-amber) bg-(--doc-amber)/10 px-1 rounded">status: 'PENDING'</div>
+        <div class="text-(--doc-muted)">amount: 119.20</div>
       </div>
-      <div class="p-2.5 rounded bg-[#0b0f14] border border-[#212c3d]">
-        <div class="text-[10px] text-[#8b949e] uppercase mb-1">After Image</div>
-        <div class="text-[#8b949e]">id: 48382</div>
-        <div class="text-[#3fb950] bg-[#3fb950]/10 px-1 rounded font-semibold">status: 'COMPLETED'</div>
-        <div class="text-[#8b949e]">amount: 119.20</div>
+      <div class="p-2.5 rounded bg-(--sl-color-bg) border border-(--sl-color-hairline)">
+        <div class="text-[10px] text-(--doc-muted) uppercase mb-1">After Image</div>
+        <div class="text-(--doc-muted)">id: 48382</div>
+        <div class="text-(--doc-green) bg-(--doc-green)/10 px-1 rounded font-semibold">status: 'COMPLETED'</div>
+        <div class="text-(--doc-muted)">amount: 119.20</div>
       </div>
     </div>
   </div>

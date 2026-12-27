@@ -24,21 +24,21 @@ const headings = [
   <p>
     Binsight solves decode drift by implementing a <strong>dual-engine oracle architecture</strong>:
   </p>
-  <div class="my-6 p-5 rounded-xl border border-[#2d3b4f] bg-[#11161d] font-mono text-xs space-y-4 not-prose">
-    <div class="flex items-center justify-between pb-3 border-b border-[#212c3d]">
-      <span class="text-[#58a6ff] font-bold">Dual-Engine Decode Pipeline</span>
-      <span class="text-[#8b949e]">Zero-Drift Guarantee</span>
+  <div class="my-6 p-5 rounded-xl border border-(--sl-color-hairline) bg-(--sl-color-bg-nav) font-mono text-sm space-y-4 not-prose">
+    <div class="flex items-center justify-between pb-3 border-b border-(--sl-color-hairline)">
+      <span class="text-(--sl-color-text-accent) font-bold">Dual-Engine Decode Pipeline</span>
+      <span class="text-(--doc-muted)">Zero-Drift Guarantee</span>
     </div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div class="p-3 rounded bg-[#0b0f14] border border-[#212c3d]">
-        <div class="text-[#3fb950] font-bold text-sm mb-1">Engine 1: Workhorse (Pure Go)</div>
-        <div class="text-[#8b949e] text-[11px] leading-relaxed">
+      <div class="p-3 rounded bg-(--sl-color-bg) border border-(--sl-color-hairline)">
+        <div class="text-(--doc-green) font-bold text-sm mb-1">Engine 1: Workhorse (Pure Go)</div>
+        <div class="text-(--doc-muted) text-sm leading-relaxed">
           Decodes 80,000+ events/sec in memory. Zero external binary dependencies. Powers the live virtual table, SSE stream, and search filters.
         </div>
       </div>
-      <div class="p-3 rounded bg-[#0b0f14] border border-[#212c3d]">
-        <div class="text-[#58a6ff] font-bold text-sm mb-1">Engine 2: Oracle (mysqlbinlog)</div>
-        <div class="text-[#8b949e] text-[11px] leading-relaxed">
+      <div class="p-3 rounded bg-(--sl-color-bg) border border-(--sl-color-hairline)">
+        <div class="text-(--sl-color-text-accent) font-bold text-sm mb-1">Engine 2: Oracle (mysqlbinlog)</div>
+        <div class="text-(--doc-muted) text-sm leading-relaxed">
           Invokes canonical MySQL client binary when present. Verifies row-image diffs against official MySQL reference output.
         </div>
       </div>

@@ -1,73 +1,382 @@
----
-import { SITE_CONFIG } from '../data/product';
----
-
-<section id="architecture" class="relative py-28 md:py-36 px-4 sm:px-6 border-t border-[#212c3d] bg-[#0b0f14]/50">
-  <div class="max-w-6xl mx-auto">
-    <!-- Header -->
-    <div data-anime="reveal" class="text-center max-w-3xl mx-auto mb-20">
-      <h3 class="text-3xl sm:text-5xl font-serif tracking-tight text-[#f0f6fc] mb-4">
-        <span class="italic">Local-first</span>,
-        <span class="font-sans font-bold text-[#58a6ff] px-1">high-throughput streaming.</span>
-      </h3>
-      <p class="text-base sm:text-lg text-[#8b949e] font-sans leading-relaxed">
-        Decode never blocks the user interface. Everything the browser displays queries a fast, local SQLite index.
-      </p>
+<section id="how-it-works" class="architecture">
+  <span id="architecture" class="anchor"></span>
+  <div class="site-wrap">
+    <header>
+      <h2>How Binsight reads your logs</h2>
+      <button type="button" class="flow-toggle" hidden>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M8 5v14M16 5v14" />
+        </svg>
+        <span class="flow-toggle-label">Pause</span>
+      </button>
+    </header>
+    <p class="intro">
+      A single Go binary serves the workbench. The index stays separate from the
+      original files.
+    </p>
+    <div class="flow" data-route="local">
+      <button type="button" class="card local" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M2 5h8l2 3h10v12H2z" />
+        </svg>
+        <b>Local logs</b>
+        <span>Read a file or watch a folder.</span>
+      </button>
+      <button type="button" class="card remote" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 11a1 1 0 1 1 0 2a1 1 0 1 1 0-2M8 8q-4 4 0 8M16 8q4 4 0 8M5 5q-7 7 0 14M19 5q7 7 0 14" />
+        </svg>
+        <b>Optional replication</b>
+        <span>Save a local copy of the stream.</span>
+      </button>
+      <svg class="wire upper" viewBox="0 0 174 260" preserveAspectRatio="none" aria-hidden="true">
+        <path class="track" d="M0 54H65Q75 54 75 64V120Q75 130 85 130H169" />
+        <path class="tip" d="M162 123L169 130L162 137" />
+      </svg>
+      <svg class="wire lower" viewBox="0 0 174 260" preserveAspectRatio="none" aria-hidden="true">
+        <path class="track" d="M0 206H65Q75 206 75 196V140Q75 130 85 130H169" />
+        <path class="tip" d="M162 123L169 130L162 137" />
+      </svg>
+      <div class="card index">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 6c0-5 18-5 18 0s-18 5-18 0M3 6v12c0 5 18 5 18 0V6M3 12c0 5 18 5 18 0" />
+        </svg>
+        <b>SQLite index</b>
+        <span>Store offsets and SQL summaries.</span>
+      </div>
+      <svg class="wire last" viewBox="0 0 174 260" preserveAspectRatio="none" aria-hidden="true">
+        <path class="track" d="M0 130H169" />
+        <path class="tip" d="M162 123L169 130L162 137" />
+      </svg>
+      <div class="card browser">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M2 4h20v16H2ZM2 9h20M6 6.5h1m3 0h1" />
+        </svg>
+        <b>Browser workbench</b>
+        <span>Browse events at 127.0.0.1:8080.</span>
+      </div>
     </div>
-
-    <!-- Architecture Flow Diagram -->
-    <div data-anime="reveal" class="rounded-xl border border-[#212c3d] bg-[#10151d] p-6 sm:p-8 shadow-xl mb-8">
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 relative">
-        <!-- Node 1 -->
-        <div class="rounded-lg border border-[#2d3b4f] bg-[#161f2c] p-4 flex flex-col justify-between text-center">
-          <div class="text-[11px] font-mono text-[#58a6ff] uppercase tracking-wider mb-2">1. Sources</div>
-          <div class="font-bold text-[#f0f6fc] text-sm mb-1">Binlog Files</div>
-          <div class="text-xs text-[#8b949e]">or Live Replica (spool)</div>
-        </div>
-
-        <!-- Node 2 -->
-        <div class="rounded-lg border border-[#2d3b4f] bg-[#161f2c] p-4 flex flex-col justify-between text-center">
-          <div class="text-[11px] font-mono text-[#58a6ff] uppercase tracking-wider mb-2">2. Parser</div>
-          <div class="font-bold text-[#f0f6fc] text-sm mb-1">go-mysql Ingest</div>
-          <div class="text-xs text-[#8b949e]">+ mysqlbinlog oracle</div>
-        </div>
-
-        <!-- Node 3 -->
-        <div class="rounded-lg border border-[#0075de]/50 bg-[#161f2c] p-4 flex flex-col justify-between text-center">
-          <div class="text-[11px] font-mono text-[#58a6ff] uppercase tracking-wider mb-2">3. Storage</div>
-          <div class="font-bold text-[#f0f6fc] text-sm mb-1">SQLite Index</div>
-          <div class="text-xs text-[#3fb950]">WAL mode (zero CGO)</div>
-        </div>
-
-        <!-- Node 4 -->
-        <div class="rounded-lg border border-[#2d3b4f] bg-[#161f2c] p-4 flex flex-col justify-between text-center">
-          <div class="text-[11px] font-mono text-[#58a6ff] uppercase tracking-wider mb-2">4. Server</div>
-          <div class="font-bold text-[#f0f6fc] text-sm mb-1">Go HTTP + SSE</div>
-          <div class="text-xs text-[#8b949e]">fsnotify live watcher</div>
-        </div>
-
-        <!-- Node 5 -->
-        <div class="rounded-lg border border-[#2d3b4f] bg-[#161f2c] p-4 flex flex-col justify-between text-center">
-          <div class="text-[11px] font-mono text-[#58a6ff] uppercase tracking-wider mb-2">5. UI</div>
-          <div class="font-bold text-[#f0f6fc] text-sm mb-1">React 19 Console</div>
-          <div class="text-xs text-[#8b949e]">Virtualized list window</div>
-        </div>
-      </div>
-
-      <div class="mt-8 pt-6 border-t border-[#212c3d] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-mono text-[#8b949e]">
-        <div class="flex items-center gap-2">
-          <span class="text-[#58a6ff]">Stack:</span>
-          <span>Go backend · React 19 UI · SQLite · Local-first</span>
-        </div>
-        <a
-          href="https://adrijshikhar.dev/blogs/building-a-pure-go-binlog-analyzer"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="text-[#58a6ff] hover:underline flex items-center gap-1 font-sans"
-        >
-          Read the 62% latency reduction engineering write-up →
-        </a>
-      </div>
+    <div class="security">
+      <p>
+        <svg class="lock" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="10" width="14" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+        </svg>{" "}
+        Keep the viewer on loopback. It has no login. Protect the index and any
+        replicated files as sensitive data.
+      </p>
+      <a class="site-link" href="https://github.com/adrijshikhar/binsight/blob/main/docs/streaming.md">
+        Read the streaming guide <span aria-hidden="true">→</span>
+      </a>
     </div>
   </div>
 </section>
+<style>
+  .architecture {
+    background: var(--site-surface);
+    padding-block: 56px 76px;
+    position: relative;
+  }
+  .anchor {
+    position: absolute;
+    top: 0;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+  }
+  h2 {
+    margin: 0;
+  }
+  .intro {
+    color: var(--site-sub);
+    font-size: 18px;
+    margin: 18px 0 34px;
+    line-height: 1.5;
+  }
+  .flow-toggle:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-width: 118px;
+  }
+  .flow-toggle:hover, button.card:hover {
+    border-color: var(--site-muted);
+  }
+  .flow-toggle {
+    background: transparent;
+    border: 1px solid var(--site-edge);
+    border-radius: 7px;
+    color: var(--site-blue);
+    cursor: pointer;
+    padding: 9px 12px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  button:focus-visible {
+    outline: 2px solid var(--site-blue);
+    outline-offset: 4px;
+  }
+  .flow {
+    display: grid;
+    grid-template-columns: 265fr 174fr 272fr 154fr 279fr;
+    grid-template-rows: 108px 108px;
+    row-gap: 44px;
+    align-items: center;
+    padding: 38px 3%;
+    border: 1px solid var(--site-line);
+    border-radius: 14px;
+    background: radial-gradient(
+        circle,
+        var(--site-edge) 0.9px,
+        transparent 1.2px
+      )
+      center/20px 20px var(--site-bg);
+  }
+  .card {
+    position: relative;
+    background: var(--site-bg);
+    border: 1px solid var(--site-edge);
+    border-radius: 13px;
+    display: grid;
+    grid-template-columns: 46px 1fr;
+    grid-template-rows: 45px 1fr;
+    align-items: center;
+    height: 108px;
+    min-width: 0;
+    text-align: left;
+    color: var(--site-fg);
+    padding: 0;
+    font: inherit;
+  }
+  button.card {
+    cursor: pointer;
+  }
+  .card > svg {
+    width: 18px;
+    height: 18px;
+    justify-self: end;
+    margin-right: 10px;
+    fill: none;
+    stroke: var(--site-blue);
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .card b {
+    font-size: 16px;
+    line-height: 1.3;
+  }
+  .card span {
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--site-sub);
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    border-top: 1px solid var(--site-line);
+    grid-column: 1/-1;
+    padding: 0 17px;
+  }
+  .card[aria-pressed="true"] b {
+    color: var(--site-blue);
+  }
+  .local {
+    grid-area: 1/1;
+  }
+  .remote {
+    grid-area: 2/1;
+  }
+  .index {
+    grid-area: 1/3/3/4;
+  }
+  .browser {
+    grid-area: 1/5/3/6;
+  }
+  .wire {
+    grid-area: 1/2/3/3;
+    z-index: 1;
+    width: 100%;
+    height: 260px;
+    overflow: visible;
+    pointer-events: none;
+    color: var(--site-blue);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+  .last {
+    grid-column: 4;
+  }
+  .wire path {
+    vector-effect: non-scaling-stroke;
+  }
+  .track {
+    stroke-dasharray: 5 6;
+  }
+  .tip {
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  [data-route="local"] .lower,
+  [data-route="remote"] .upper {
+    color: #777f8b;
+    z-index: 0;
+  }
+  .security {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 25px;
+    margin-top: 32px;
+  }
+  .security p {
+    display: flex;
+    gap: 12px;
+    color: var(--site-sub);
+    line-height: 1.5;
+    margin: 0;
+  }
+  .security .lock {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    margin-top: 3px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+  }
+  .security a {
+    flex: none;
+    font-weight: 600;
+  }
+  @media (max-width: 1199px) {
+    .flow {
+      grid-template-columns: 25fr 13fr 25fr 12fr 25fr;
+      padding-inline: 2.5%;
+    }
+    .card b {
+      font-size: 15px;
+    }
+    .card span {
+      font-size: 13px;
+      padding-inline: 12px;
+    }
+  }
+  @media (max-width: 760px) {
+    .flow {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 20px;
+      align-items: stretch;
+    }
+    .wire {
+      display: none;
+    }
+    .card {
+      width: 100%;
+    }
+    .security {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+    .architecture {
+      padding-block: 55px;
+    }
+    header {
+      align-items: flex-start;
+    }
+  }
+</style>
+<script>
+  const flow = document.querySelector<HTMLElement>(".flow");
+  const toggle = document.querySelector<HTMLButtonElement>(".flow-toggle");
+  if (flow && toggle) {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    let visible = false;
+    let automatic = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const running = new Set<Animation>();
+    const tracks = flow.querySelectorAll<SVGPathElement>(".track");
+    function stop() {
+      clearTimeout(timer);
+      running.forEach((animation) => animation.cancel());
+      running.clear();
+    }
+    function select(local: boolean) {
+      flow!.dataset.route = local ? "local" : "remote";
+      flow!
+        .querySelector(".local")
+        ?.setAttribute("aria-pressed", String(local));
+      flow!
+        .querySelector(".remote")
+        ?.setAttribute("aria-pressed", String(!local));
+    }
+    function march(paths = tracks, iterations = Infinity) {
+      paths.forEach((track) => {
+        const animation = track.animate(
+          [{ strokeDashoffset: "0" }, { strokeDashoffset: "-11" }],
+          { duration: 400, iterations },
+        );
+        running.add(animation);
+        animation.onfinish = () => running.delete(animation);
+      });
+    }
+    function alternate(local: boolean) {
+      select(local);
+      timer = setTimeout(() => alternate(!local), 1200);
+    }
+    function controls() {
+      toggle!.hidden = reduced.matches;
+      toggle!.querySelector("path")?.setAttribute("d", automatic ? "M8 5v14M16 5v14" : "M6 4l13 8-13 8Z");
+      const label = toggle!.querySelector(".flow-toggle-label");
+      if (label) label.textContent = automatic ? "Pause" : "Play both";
+    }
+    function sync() {
+      stop();
+      controls();
+      if (visible && !document.hidden && automatic && !reduced.matches) {
+        march();
+        alternate(true);
+      }
+    }
+    flow.querySelectorAll<HTMLButtonElement>("button.card").forEach((button) =>
+      button.addEventListener("click", (event) => {
+        stop();
+        automatic = false;
+        controls();
+        const local = button.classList.contains("local");
+        select(local);
+        if (event.detail && visible && !document.hidden && !reduced.matches)
+          march(flow.querySelectorAll<SVGPathElement>(
+            local ? ".upper .track, .last .track" : ".lower .track, .last .track"
+          ), 5);
+      }),
+    );
+    toggle.addEventListener("click", () => {
+      automatic = !automatic;
+      sync();
+    });
+    if ("IntersectionObserver" in window)
+      new IntersectionObserver(
+        ([entry]) => {
+          visible = entry.intersectionRatio >= 0.6;
+          sync();
+        },
+        { threshold: 0.6 },
+      ).observe(flow);
+    else {
+      visible = true;
+      sync();
+    }
+    document.addEventListener("visibilitychange", sync);
+    reduced.addEventListener("change", sync);
+    controls();
+  }
+</script>

@@ -1,8 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="8" fill="#0b0f14"/>
-  <rect x="1" y="1" width="30" height="30" rx="7" stroke="#212c3d" stroke-width="2"/>
-  <!-- Stylized binlog byte stream / loupe icon -->
-  <path d="M7 11h18M7 16h12M7 21h15" stroke="#0075de" stroke-width="2.2" stroke-linecap="round"/>
-  <circle cx="21" cy="18" r="4.5" stroke="#58a6ff" stroke-width="2.2" fill="#11161d"/>
-  <path d="M24.5 21.5L28 25" stroke="#58a6ff" stroke-width="2.2" stroke-linecap="round"/>
+<svg viewBox="0 0 32 32" width="32" height="32" xmlns="http://www.w3.org/2000/svg" fill="none">
+  <rect x=".5" y=".5" width="31" height="31" rx="7" fill="#152744" stroke="#365780" />
+  <path d="M9 11h14M9 16h9M9 21h12" stroke="#76b5ff" stroke-width="1.8" stroke-linecap="round" />
 </svg>

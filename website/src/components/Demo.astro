@@ -1,0 +1,352 @@
+---
+import { Button } from './ui/button';
+import captions from '../../public/product/binsight-demo.vtt?raw';
+
+const { id } = Astro.props;
+const time = (value: string) => {
+  const [hours, minutes, seconds] = value.split(':').map(Number);
+  return hours * 3600 + minutes * 60 + seconds;
+};
+const transcript = captions.trim().split(/\r?\n\r?\n/).slice(1).map((cue) => {
+  const [timing, ...lines] = cue.split(/\r?\n/);
+  const [startTime, endTime] = timing.split(' --> ').map(time);
+  const minute = Math.floor(startTime / 60);
+  const second = String(Math.floor(startTime % 60)).padStart(2, '0');
+  return { startTime, endTime, label: `${minute}:${second}`, text: lines.join(' ') };
+});
+---
+
+<dialog id={id} class="product-demo" aria-labelledby={`${id}-title`} data-product-demo>
+  <div class="demo-content">
+    <header class="demo-heading">
+      <h2 id={`${id}-title`}>Investigate a MySQL binary log</h2>
+      <form method="dialog">
+        <Button type="submit" variant="ghost" size="icon" className="demo-close" aria-label="Close demo" autoFocus>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19" /></svg>
+        </Button>
+      </form>
+    </header>
+
+    <div class="demo-media">
+      <video
+        width="1920"
+        height="1080"
+        preload="none"
+        playsinline
+        tabindex="0"
+        aria-label="Binsight demo video"
+        data-demo-source="/product/binsight-demo-web.mp4"
+        data-demo-poster="/product/binsight-thumbnail.png"
+      >
+        <track kind="captions" label="English" srclang="en" src="/product/binsight-demo.vtt" />
+      </video>
+      <div class="demo-overlay" data-demo-overlay>
+        <Button type="button" variant="inverse" size="play" className="pointer-events-auto" data-demo-play>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3 21 12 6 21Z" /></svg>
+          <span data-demo-play-label>Play demo</span>
+          <span data-demo-duration>1:24</span>
+        </Button>
+      </div>
+      <p class="demo-message" role="status" data-demo-status hidden></p>
+    </div>
+    <div class="demo-footer">
+      <details>
+        <summary>
+          Read transcript
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </summary>
+        <ol aria-label="Demo transcript">
+          {
+            transcript.map(({ startTime, endTime, label, text }) => (
+              <li>
+                <button type="button" data-demo-start={startTime} data-demo-end={endTime}>
+                  <span class="cue-time">{label}</span>
+                  <span>{text}</span>
+                </button>
+              </li>
+            ))
+          }
+        </ol>
+      </details>
+      <a href="#install" data-demo-install>
+        Install Binsight
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
+      </a>
+    </div>
+  </div>
+</dialog>
+
+<script>
+  document.querySelectorAll<HTMLDialogElement>('[data-product-demo]').forEach((dialog) => {
+    const launcher = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-open-product-demo]'))
+      .find((link) => link.dataset.openProductDemo === dialog.id);
+    const video = dialog.querySelector('video');
+    const overlay = dialog.querySelector<HTMLElement>('[data-demo-overlay]');
+    const playButton = dialog.querySelector<HTMLButtonElement>('[data-demo-play]');
+    const playLabel = dialog.querySelector<HTMLElement>('[data-demo-play-label]');
+    const duration = dialog.querySelector<HTMLElement>('[data-demo-duration]');
+    const status = dialog.querySelector<HTMLElement>('[data-demo-status]');
+    const transcript = dialog.querySelector('details');
+    const cues = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-demo-start]'));
+    const install = dialog.querySelector<HTMLAnchorElement>('[data-demo-install]');
+    if (!launcher || !video || !overlay || !playButton || !playLabel || !duration || !status || !transcript || !install) return;
+
+    let requestedTime: number | null = null;
+    let failure = false;
+    let installFromDemo = false;
+    let activeCue: HTMLButtonElement | undefined;
+
+    const showStatus = (text: string) => {
+      status.textContent = text;
+      status.hidden = !text;
+    };
+
+    const offerPlay = (label: string, showDuration = false) => {
+      playLabel.textContent = label;
+      duration.hidden = !showDuration;
+      overlay.hidden = false;
+    };
+
+    const syncCue = () => {
+      const time = video.currentTime;
+      const current = video.readyState >= 1 ? cues.find((cue) =>
+        time >= Number(cue.dataset.demoStart) && time < Number(cue.dataset.demoEnd),
+      ) : undefined;
+      if (current === activeCue) return;
+      activeCue?.removeAttribute('aria-current');
+      current?.setAttribute('aria-current', 'true');
+      activeCue = current;
+    };
+
+    const seek = () => {
+      if (requestedTime === null || video.readyState < 1) return;
+      video.currentTime = requestedTime;
+      requestedTime = null;
+      syncCue();
+    };
+
+    const loadVideo = () => {
+      if (!failure && video.hasAttribute('src')) return;
+      failure = false;
+      video.preload = 'metadata';
+      video.src = video.dataset.demoSource ?? '';
+      video.load();
+    };
+
+    launcher.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (typeof dialog.showModal !== 'function') return;
+      event.preventDefault();
+      if (dialog.open) return;
+      video.poster = video.dataset.demoPoster ?? '';
+      dialog.showModal();
+    });
+
+    playButton.addEventListener('click', () => {
+      if (video.ended) video.currentTime = 0;
+      overlay.hidden = true;
+      showStatus('Loading video...');
+      loadVideo();
+      video.controls = true;
+      video.focus({ preventScroll: true });
+      void video.play().catch(() => {
+        if (!dialog.open || failure) return;
+        offerPlay('Play demo');
+        showStatus('Playback did not start. Select Play demo or read the transcript.');
+      });
+    });
+
+    video.addEventListener('loadedmetadata', seek);
+    video.addEventListener('timeupdate', syncCue);
+    video.addEventListener('waiting', () => {
+      if (dialog.open && !failure) showStatus('Loading video...');
+    });
+    video.addEventListener('canplay', () => {
+      if (dialog.open && !failure) showStatus('');
+    });
+    video.addEventListener('playing', () => {
+      if (dialog.open) {
+        overlay.hidden = true;
+        showStatus('');
+      } else video.pause();
+    });
+    video.addEventListener('ended', () => {
+      offerPlay('Watch again');
+      showStatus('');
+    });
+    video.addEventListener('error', () => {
+      if (!dialog.open) return;
+      failure = true;
+      video.controls = false;
+      offerPlay('Retry video');
+      showStatus('Video unavailable. Try again or read the transcript below.');
+      if (document.activeElement === video) playButton.focus({ preventScroll: true });
+    });
+
+    cues.forEach((cue) => {
+      cue.addEventListener('click', () => {
+        requestedTime = Number(cue.dataset.demoStart);
+        if (failure) {
+          showStatus('That timestamp is queued. Retry the video to open it.');
+          return;
+        }
+        overlay.hidden = true;
+        video.controls = true;
+        if (!video.hasAttribute('src')) showStatus('Loading video...');
+        loadVideo();
+        seek();
+      });
+    });
+
+    dialog.addEventListener('cancel', () => video.pause());
+    dialog.addEventListener('submit', () => video.pause());
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) {
+        video.pause();
+        dialog.close();
+      }
+    });
+    install.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      installFromDemo = true;
+      video.pause();
+      dialog.close();
+    });
+    dialog.addEventListener('close', () => {
+      video.pause();
+      video.controls = false;
+      if (video.hasAttribute('src')) {
+        video.removeAttribute('src');
+        video.preload = 'none';
+        video.load();
+      }
+      requestedTime = null;
+      failure = false;
+      offerPlay('Play demo', true);
+      showStatus('');
+      activeCue?.removeAttribute('aria-current');
+      activeCue = undefined;
+      transcript.open = false;
+      dialog.scrollTop = 0;
+      if (installFromDemo) {
+        installFromDemo = false;
+        requestAnimationFrame(() => {
+          const target = document.getElementById('install');
+          if (!target) return;
+          if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+          target.focus({ preventScroll: true });
+        });
+      } else launcher.focus({ preventScroll: true });
+    });
+  });
+</script>
+
+<style>
+  .product-demo {
+    box-sizing: border-box;
+    position: fixed;
+    inset: 0;
+    width: min(1154px, calc(100% - 48px), max(360px, (100dvh - 190px) * 16 / 9));
+    max-width: none;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin: auto;
+    padding: 0;
+    color: var(--site-fg);
+    color-scheme: dark;
+    background: var(--site-bg);
+    border: 1px solid var(--site-edge);
+    border-radius: 12px;
+  }
+  .product-demo::backdrop { background-color: rgb(0 0 0 / 72%); }
+  .product-demo [hidden] { display: none; }
+  :global(html:has(dialog[data-product-demo][open])) { overflow: hidden; }
+
+  .demo-content { --gutter: clamp(14px, 2vw, 20px); }
+  .demo-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 60px;
+    padding: 6px var(--gutter);
+  }
+  .demo-heading h2 { margin: 0; font-size: 18px; line-height: 1.3; letter-spacing: -0.3px; }
+  .demo-heading form { margin-right: -8px; }
+  .demo-heading :global(.demo-close:focus-visible) { outline-offset: -2px; }
+  .demo-media { position: relative; background: #08090a; }
+  .demo-media video { display: block; width: 100%; height: auto; object-fit: contain; aspect-ratio: 16 / 9; }
+  .demo-content:has(details[open]) video {
+    max-height: max(150px, calc(100dvh - 176px - min(22dvh, 180px)));
+  }
+  .demo-media video:focus-visible { outline-offset: -3px; }
+  .demo-overlay { display: grid; place-items: center; position: absolute; inset: 0; pointer-events: none; }
+  [data-demo-duration] { font: 14px var(--site-mono); }
+  .demo-message {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 8px var(--gutter);
+    background: var(--site-bg);
+    color: var(--site-sub);
+    font-size: 14px;
+    text-align: center;
+  }
+
+  .demo-footer { position: relative; padding-inline: var(--gutter); }
+  .demo-footer summary, .demo-footer a {
+    display: flex;
+    align-items: center;
+    width: fit-content;
+    min-height: 56px;
+    gap: 6px;
+    list-style: none;
+    color: var(--site-sub);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .demo-footer summary::-webkit-details-marker { display: none; }
+  .demo-footer details[open] svg { transform: rotate(180deg); }
+  .demo-footer a { position: absolute; top: 0; right: var(--gutter); color: var(--site-blue); }
+  .demo-footer :is(summary, a):hover { color: var(--site-fg); }
+  .demo-footer :is(summary, a):focus-visible { outline-offset: -2px; }
+  .demo-footer details[open] ol { display: grid; }
+  .demo-footer ol {
+    gap: 5px;
+    max-height: min(22dvh, 180px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin: 0;
+    padding: 4px;
+    list-style: none;
+    border-top: 1px solid var(--site-line);
+  }
+  .demo-footer li button {
+    display: grid;
+    grid-template-columns: 65px 1fr;
+    align-items: baseline;
+    width: 100%;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    text-align: left;
+    background: transparent;
+    color: var(--site-sub);
+    font: 15px/1.45 Arial, sans-serif;
+    cursor: pointer;
+  }
+  .demo-footer li button:hover { border-color: var(--site-line); background: var(--site-surface); }
+  .demo-footer li button[aria-current] { color: var(--site-fg); background: color-mix(in srgb, var(--site-blue) 15%, var(--site-bg)); }
+  .cue-time { color: var(--site-blue); font: 14px var(--site-mono); }
+
+  @media (max-width: 555px) {
+    .product-demo { width: calc(100% - 24px); }
+    .demo-heading { min-height: 56px; }
+    .demo-heading h2 { font-size: 16px; }
+    .demo-footer li button { grid-template-columns: 40px 1fr; padding: 8px; }
+  }
+  @media (max-width: 355px) {
+    .demo-footer :is(summary, a) { font-size: 13px; gap: 2px; }
+  }
+</style>

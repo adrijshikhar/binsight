@@ -10,12 +10,22 @@
     "check": "astro check"
   },
   "dependencies": {
+    "@animate-ui/react": "2.5.2",
+    "@astrojs/markdown-remark": "^7.3.0",
+    "@astrojs/react": "7.1.9",
+    "@astrojs/starlight": "0.43.4",
+    "@base-ui/react": "^1.8.0",
     "@tailwindcss/vite": "^4.3.3",
-    "animejs": "^4.5.0",
     "astro": "^7.4.7",
+    "class-variance-authority": "^0.7.1",
+    "motion": "15.0.3",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "tailwindcss": "^4.3.3"
   },
   "devDependencies": {
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
     "typescript": "^5.9.3"
   },
   "overrides": {

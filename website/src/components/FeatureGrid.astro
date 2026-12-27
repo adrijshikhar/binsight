@@ -1,68 +1,113 @@
 ---
-import { FEATURES } from '../data/product';
+const transaction = [
+  [4109, 'BEGIN'],
+  [4452, 'WRITE_ROWS_V2'],
+  [4791, 'UPDATE_ROWS_V2'],
+  [4876, 'COMMIT'],
+];
+const schema = [
+  [234, 'CREATE DATABASE', 'corpus'],
+  [463, 'CREATE TABLE', 'types_all'],
+  [4984, 'ALTER TABLE', 'types_all'],
+  [5212, 'TRUNCATE TABLE', 'types_all'],
+];
+// First 24 bytes of the QUERY event at offset 5212 in mysql-8.0-full-metadata.binlog.
+const header = ['53 32 23 6A 02 01 00 00', '00 69 00 00 00 C5 14 00', '00 00 00 0B 00 00 00 00'];
 ---
 
-<section id="features" class="relative py-28 md:py-36 px-4 sm:px-6 border-t border-[#212c3d]">
-  <div class="max-w-6xl mx-auto">
-    <!-- Header -->
-    <div data-anime="reveal" class="text-center max-w-3xl mx-auto mb-20">
-      <h3 class="text-3xl sm:text-5xl font-serif tracking-tight text-[#f0f6fc] mb-4">
-        <span class="italic">Engineered for</span>
-        <span class="font-sans font-bold text-[#f0f6fc] px-1">database forensics.</span>
-      </h3>
-      <p class="text-base sm:text-lg text-[#8b949e] font-sans leading-relaxed">
-        Binsight turns inscrutable binary logs into a clean, queryable operational timeline.
-      </p>
-    </div>
-
-    <!-- Feature Cards -->
-    <div data-anime="stagger" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
-      {FEATURES.map((feature, i) => (
-        <div class="rounded-xl border border-[#212c3d] bg-[#10151d] p-6 hover:border-[#0075de]/40 hover:bg-[#151d28] transition-all flex flex-col justify-between group">
-          <div>
-            <div class="w-10 h-10 rounded-lg bg-[#161f2c] border border-[#2d3b4f] flex items-center justify-center text-[#58a6ff] mb-5 group-hover:border-[#0075de] group-hover:scale-105 transition-all">
-              {feature.icon === 'stream' && (
-                <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
-                  <path d="M4 6h16M4 10h16M4 14h16M4 18h16" stroke-linecap="round"/>
-                </svg>
-              )}
-              {feature.icon === 'rows' && (
-                <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
-                  <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              )}
-              {feature.icon === 'alert' && (
-                <svg class="w-5 h-5 fill-none stroke-current stroke-2 text-[#e3b341]" viewBox="0 0 24 24">
-                  <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
-                  <line x1="12" y1="9" x2="12" y2="13"/>
-                  <line x1="12" y1="17" x2="12.01" y2="17"/>
-                </svg>
-              )}
-              {feature.icon === 'schema' && (
-                <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
-                  <circle cx="12" cy="12" r="10"/>
-                  <polyline points="12 6 12 12 16 14"/>
-                </svg>
-              )}
-              {feature.icon === 'hex' && (
-                <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
-                  <polyline points="4 7 4 4 20 4 20 7"/>
-                  <line x1="9" y1="20" x2="15" y2="20"/>
-                  <line x1="12" y1="4" x2="12" y2="20"/>
-                </svg>
-              )}
-              {feature.icon === 'tail' && (
-                <svg class="w-5 h-5 fill-none stroke-current stroke-2 text-[#3fb950]" viewBox="0 0 24 24">
-                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-                </svg>
-              )}
+<section id="features">
+  <div class="site-wrap">
+    <h2>One file, three ways to investigate.</h2>
+    <div class="examples">
+      <article>
+        <ol class="example transaction" aria-label="Transaction 8, selected events by offset">
+          {transaction.map(([pos, event]) => (
+            <li><span>{pos}</span>{event}</li>
+          ))}
+        </ol>
+        <h3>Trace a transaction</h3>
+        <p>Group related writes and see where a transaction begins and commits. Filter by database, table or event type.</p>
+      </article>
+      <article>
+        <ol class="example schema" aria-label="Schema changes by offset">
+          {schema.map(([pos, sql, name]) => (
+            <li><span>{pos}</span><span>{sql}</span>{name}</li>
+          ))}
+        </ol>
+        <h3>Spot risky schema changes</h3>
+        <p>See DDL statements in file order. Check what changed before a table was truncated and review the affected table metadata.</p>
+      </article>
+      <article>
+        <div class="example hex" role="img" aria-label="Bytes at offset 5212. The type byte at 5216 is 0x02, a QUERY event.">
+          {header.map((bytes, row) => (
+            <div>
+              <span>{5212 + row * 8}</span>
+              {bytes.split(' ').map((byte, i) => row === 0 && i === 4 ? <mark>{byte}</mark> : <span>{byte}</span>)}
             </div>
-            <div class="text-xs font-mono text-[#58a6ff] mb-1">{feature.tagline}</div>
-            <h4 class="text-lg font-bold text-[#f0f6fc] mb-2">{feature.title}</h4>
-            <p class="text-sm text-[#8b949e] leading-relaxed">{feature.description}</p>
-          </div>
+          ))}
+          <code>5216 &nbsp; type_code &nbsp;0x02 &nbsp;QUERY</code>
         </div>
-      ))}
+        <h3>Check the raw bytes</h3>
+        <p>Inspect the event header and payload at a physical byte offset. Copy the raw JSON to check what the decoder returned.</p>
+      </article>
     </div>
   </div>
 </section>
+
+<style>
+  section { background: var(--site-surface); padding-block: 56px 49px; }
+  .examples {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(18px, 3vw, 38px);
+    margin-top: 44px;
+  }
+  h3 { font-weight: bold; font-size: clamp(18px, 1.95vw, 22px); margin: 24px 0 10px; }
+  p { color: var(--site-sub); line-height: 1.56; max-width: 39ch; }
+  .example {
+    display: grid;
+    align-content: center;
+    gap: 3px;
+    height: 147px;
+    border-radius: 8px;
+    background: var(--site-bg);
+    color: var(--site-sub);
+    font: clamp(12px, 1.15vw, 14px)/28px var(--site-mono);
+    padding-inline: 10px;
+  }
+  li { display: grid; align-items: center; }
+  .example span:first-child { color: var(--site-muted); font-size: 13px; }
+  .transaction li { grid-template-columns: 12% 22% 1fr; color: var(--site-muted); position: relative; }
+  .transaction li::before {
+    content: '';
+    justify-self: center;
+    background: currentColor;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+  }
+  .transaction li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    inset: 19px auto auto 6%;
+    height: 22px;
+    border-left: 1px solid var(--site-edge);
+  }
+  .transaction li:nth-child(2) { color: var(--site-green); }
+  .transaction li:nth-child(3) { color: var(--site-amber); }
+  .schema li { grid-template-columns: 19% 46% 1fr; }
+  .schema li span:first-child { text-align: right; padding-right: 1em; }
+  .schema li span:nth-child(2) { color: var(--site-purple); }
+  .schema li:last-child { background: #382124; border-radius: 5px; }
+  .schema li:last-child span:nth-child(2) { color: var(--site-rose); }
+  .hex { padding-inline: 5%; }
+  .hex div { display: grid; grid-template-columns: 16% repeat(8, 1fr); align-items: center; }
+  .hex span:not(:first-child), mark { text-align: center; }
+  .hex code, mark { color: var(--site-blue); }
+  mark { justify-self: center; background: #1b365b; padding-inline: 5px; line-height: 24px; border-radius: 4px; }
+  @media (max-width: 940px) {
+    .examples { grid-template-columns: 1fr; gap: 32px; }
+    .example { max-width: 420px; font-size: 13px; }
+    p { max-width: 60ch; }
+  }
+</style>

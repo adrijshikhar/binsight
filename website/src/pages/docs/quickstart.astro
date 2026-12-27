@@ -25,12 +25,11 @@ const headings = [
     If you already have binlogs on disk (for example, at <code>/var/lib/mysql</code>, or downloaded from an Amazon RDS S3 binlog backup), locate the folder containing files named <code>mysql-bin.000001</code>, <code>binlog.000002</code>, or similar.
   </p>
   <p>
-    Alternatively, if you want to test Binsight with sample data right now, clone the repo and use the included test fixtures:
+    Alternatively, if you want to test Binsight with sample data right now, clone the repository and use its sample binlogs:
   </p>
   <CodeBlock
     code={`git clone https://github.com/adrijshikhar/binsight.git
-cd binsight
-binsight serve internal/parser/testdata/`}
+binsight serve binsight/samples`}
     lang="bash"
     title="Terminal"
   />
@@ -40,25 +39,17 @@ binsight serve internal/parser/testdata/`}
     Run <code>binsight serve</code> followed by the path to the binlog directory:
   </p>
   <CodeBlock
-    code="$ binsight serve /var/lib/mysql"
+    code="binsight serve /var/lib/mysql"
     lang="bash"
     title="Terminal"
   />
   <p>
-    Binsight will index the files, print its diagnostic banner, and bind to <code>http://127.0.0.1:8080</code>:
+    Binsight indexes the files and prints the local address. Open that address in your browser. If port 8080 is busy, choose a free port with <code>BINSIGHT_PORT</code>.
   </p>
-  <CodeBlock
-    code={`[INFO] Discovered 4 binlog files in /var/lib/mysql
-[INFO] SQLite cache initialized at ~/.binsight/index.db
-[INFO] Indexing mysql-bin.000142 (124,591 events)... done in 240ms
-[INFO] Binsight web console running at http://127.0.0.1:8080`}
-    lang="text"
-    title="CLI Output"
-  />
 
   <h2 id="step-3-explore">Step 3: Explore the UI</h2>
   <p>
-    Open your browser to <a href="http://localhost:8080" target="_blank" rel="noopener noreferrer">http://localhost:8080</a>. You will see:
+    Open your browser to <a href="http://127.0.0.1:8080" target="_blank" rel="noopener noreferrer">http://127.0.0.1:8080</a>. You will see:
   </p>
   <ul>
     <li><strong>Left Sidebar:</strong> List of discovered binlog files sorted chronologically, with file size and event count.</li>
@@ -72,32 +63,32 @@ binsight serve internal/parser/testdata/`}
     Binsight is built keyboard-first for incident triage:
   </p>
   <div class="overflow-x-auto my-4 not-prose">
-    <table class="w-full text-xs font-mono border border-[#2d3b4f] rounded-xl overflow-hidden bg-[#11161d]">
-      <thead class="bg-[#161f2c] border-b border-[#2d3b4f] text-[#8b949e]">
+    <table class="w-full text-sm font-mono border border-(--sl-color-hairline) rounded-xl overflow-hidden bg-(--sl-color-bg-nav)">
+      <thead class="bg-(--sl-color-gray-6) border-b border-(--sl-color-hairline) text-(--doc-muted)">
         <tr>
           <th class="py-2.5 px-4 text-left">Key</th>
           <th class="py-2.5 px-4 text-left">Action</th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-[#212c3d] text-[#c9d1d9]">
+      <tbody class="divide-y divide-(--sl-color-hairline) text-(--sl-color-text)">
         <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">j / k</td>
+          <td class="py-2 px-4 text-(--sl-color-text-accent) font-bold">j / k</td>
           <td class="py-2 px-4">Navigate next / previous event row</td>
         </tr>
         <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">Enter</td>
+          <td class="py-2 px-4 text-(--sl-color-text-accent) font-bold">Enter</td>
           <td class="py-2 px-4">Open inspection drawer for active row</td>
         </tr>
         <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">Esc</td>
+          <td class="py-2 px-4 text-(--sl-color-text-accent) font-bold">Esc</td>
           <td class="py-2 px-4">Close active drawer or modal</td>
         </tr>
         <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">/</td>
+          <td class="py-2 px-4 text-(--sl-color-text-accent) font-bold">/</td>
           <td class="py-2 px-4">Focus search filter bar</td>
         </tr>
         <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">t</td>
+          <td class="py-2 px-4 text-(--sl-color-text-accent) font-bold">t</td>
           <td class="py-2 px-4">Toggle between flat events and transaction grouping</td>
         </tr>
       </tbody>

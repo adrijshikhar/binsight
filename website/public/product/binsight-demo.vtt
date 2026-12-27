@@ -1,0 +1,66 @@
+WEBVTT
+
+00:00:00.900 --> 00:00:06.749
+Investigating a MySQL binary log usually
+means digging through thousands of events.
+
+00:00:06.900 --> 00:00:11.451
+Binsight gives you a visual way
+to understand what happened.
+
+00:00:12.000 --> 00:00:15.372
+Explore the sequence of
+events, understand their size,
+
+00:00:15.412 --> 00:00:19.996
+and see which operations account
+for the activity in your database.
+
+00:00:22.600 --> 00:00:24.570
+Search individual events,
+
+00:00:25.600 --> 00:00:28.270
+filter by operation or table,
+
+00:00:30.600 --> 00:00:33.883
+and follow changes within
+their transaction boundaries.
+
+00:00:37.200 --> 00:00:40.690
+Binsight also highlights
+potentially risky operations.
+
+00:00:40.900 --> 00:00:45.650
+Here, a truncate statement appears
+alongside other database changes.
+
+00:00:45.700 --> 00:00:47.220
+Let's inspect it.
+
+00:00:48.800 --> 00:00:52.494
+Compare how different decoders
+interpret the same event.
+
+00:00:52.700 --> 00:00:56.171
+In this case, mysqlbinlog
+includes an end-of-log
+
+00:00:56.211 --> 00:00:59.268
+comment that the other decoder omits.
+
+00:01:01.400 --> 00:01:05.776
+When you need to go deeper,
+inspect the underlying bytes,
+
+00:01:05.816 --> 00:01:08.800
+decoded fields and raw event data.
+
+00:01:12.200 --> 00:01:13.359
+Binsight.
+
+00:01:13.700 --> 00:01:18.302
+Explore, compare and investigate
+MySQL binary logs, locally.
+
+00:01:18.600 --> 00:01:20.308
+Available on GitHub.

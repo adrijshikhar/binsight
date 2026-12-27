@@ -1,60 +1,72 @@
 ---
 interface Props {
   text: string;
-  class?: string;
+  label?: string;
 }
 
-const { text, class: className = '' } = Astro.props;
+const { text, label = 'Copy code to clipboard' } = Astro.props;
 ---
 
 <button
   type="button"
-  class={`copy-btn px-2.5 py-1 text-xs rounded bg-[#161f2c] border border-[#2d3b4f] hover:border-[#0075de] text-[#8b949e] hover:text-[#f0f6fc] transition-colors flex items-center gap-1.5 select-none shrink-0 ${className}`}
+  class={`copy-btn px-2.5 py-1 text-sm rounded bg-(--sl-color-gray-6) border border-(--sl-color-hairline) hover:border-(--sl-color-accent) text-(--doc-muted) hover:text-(--sl-color-white) transition-colors flex items-center gap-1.5 select-none shrink-0`}
   data-copy-text={text}
-  aria-label="Copy code to clipboard"
+  aria-label={label}
 >
   <svg class="copy-icon w-3.5 h-3.5 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
   </svg>
-  <svg class="check-icon w-3.5 h-3.5 fill-none stroke-current stroke-2 hidden text-[#3fb950]" viewBox="0 0 24 24">
+  <svg class="check-icon w-3.5 h-3.5 fill-none stroke-current stroke-2 hidden text-(--doc-green)" viewBox="0 0 24 24">
     <polyline points="20 6 9 17 4 12"></polyline>
   </svg>
   <span class="btn-label">Copy</span>
 </button>
 
 <script>
-  function setupCopyButtons() {
-    document.querySelectorAll('.copy-btn').forEach((btn) => {
-      if (btn.hasAttribute('data-initialized')) return;
-      btn.setAttribute('data-initialized', 'true');
+  document.querySelectorAll<HTMLButtonElement>('.copy-btn').forEach((button) => {
+    const label = button.querySelector('.btn-label')!;
+    const status = button.closest('.install-panel')?.querySelector('.copy-status');
+    let timer: ReturnType<typeof setTimeout>;
 
-      btn.addEventListener('click', async () => {
-        const textToCopy = btn.getAttribute('data-copy-text') || '';
-        const label = btn.querySelector('.btn-label');
-        const copyIcon = btn.querySelector('.copy-icon');
-        const checkIcon = btn.querySelector('.check-icon');
-
-        try {
-          await navigator.clipboard.writeText(textToCopy);
-          if (label) label.textContent = 'Copied!';
-          if (copyIcon) copyIcon.classList.add('hidden');
-          if (checkIcon) checkIcon.classList.remove('hidden');
-          btn.classList.add('border-[#3fb950]', 'text-[#3fb950]');
-
-          setTimeout(() => {
-            if (label) label.textContent = 'Copy';
-            if (copyIcon) copyIcon.classList.remove('hidden');
-            if (checkIcon) checkIcon.classList.add('hidden');
-            btn.classList.remove('border-[#3fb950]', 'text-[#3fb950]');
-          }, 2000);
-        } catch (err) {
-          console.error('Failed to copy', err);
-        }
-      });
+    button.addEventListener('click', async () => {
+      clearTimeout(timer);
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(button.dataset.copyText!);
+        copied = true;
+      } catch {
+        // Clipboard access can be denied. Keep the command selectable.
+      }
+      label.textContent = copied ? 'Copied' : status ? 'Copy' : 'Copy failed';
+      if (status) {
+        status.textContent = copied ? 'Command copied' : 'Copy unavailable. Select the command and copy it manually.';
+        status.classList.toggle('sr-only', copied);
+      }
+      button.classList.toggle('copied', copied);
+      timer = setTimeout(() => {
+        label.textContent = 'Copy';
+        button.classList.remove('copied');
+        if (status && copied) status.textContent = '';
+      }, 2300);
     });
-  }
-
-  setupCopyButtons();
-  document.addEventListener('astro:page-load', setupCopyButtons);
+  });
 </script>
+
+<style>
+  .copied .copy-icon { display: none; }
+  .copied .check-icon { display: block; }
+  :global(.product-site) .copy-btn {
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    font-size: 15px;
+    color: var(--site-sub);
+    padding: 2px 0;
+    width: 78px;
+    justify-content: center;
+    gap: 9px;
+  }
+  :global(.product-site) .copy-btn:hover { color: var(--site-fg); }
+  :global(.product-site) .copied, :global(.product-site) .copied .check-icon { color: var(--site-green); }
+</style>
