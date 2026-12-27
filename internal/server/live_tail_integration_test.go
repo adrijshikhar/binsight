@@ -67,12 +67,8 @@ func newLiveTailServer(t *testing.T) (*Server, string) {
 // goroutine, scans the streamed `data:` lines for an `index_done` message.
 // Every parsed file_id is pushed onto the returned channel.
 //
-// The HTTP request is issued INSIDE the goroutine on purpose: the SSE handler
-// only flushes response headers on its first write (the first broadcast), so
-// http.Client.Do blocks until then. Issuing it on the test's main goroutine
-// would deadlock (the fixture that triggers the first broadcast is written
-// only after this returns). The goroutine is bounded by ctx so it can't hang
-// the test; the caller cancels ctx via t.Cleanup.
+// The goroutine is bounded by ctx so it can't hang the test; the caller
+// cancels ctx via t.Cleanup.
 //
 // Callers must waitForSSESub before triggering a scan so the subscriber is
 // registered in srv.sseSubs before index_done is broadcast — otherwise the
@@ -122,6 +118,40 @@ func startSSEListener(t *testing.T, ctx context.Context, ts *httptest.Server) <-
 		}
 	}()
 	return out
+}
+
+func TestSSEOpensIdleConnectionsAndReconnects(t *testing.T) {
+	srv := newScanServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	for i := 0; i < 2; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/stream", nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			cancel()
+			t.Fatalf("connection %d did not open while idle: %v", i+1, err)
+		}
+		reader := bufio.NewReader(resp.Body)
+		opening, err := reader.ReadString('\n')
+		separator, separatorErr := reader.ReadString('\n')
+		if err != nil || separatorErr != nil || !strings.HasPrefix(opening, ":") || separator != "\n" {
+			resp.Body.Close()
+			cancel()
+			t.Fatalf("expected an opening SSE comment: %q %q, errors %v %v", opening, separator, err, separatorErr)
+		}
+		srv.broadcast(`{"type":"index_done","file_id":17}`)
+		event, err := reader.ReadString('\n')
+		resp.Body.Close()
+		cancel()
+		if err != nil || event != "data: {\"type\":\"index_done\",\"file_id\":17}\n" {
+			t.Fatalf("connection %d changed the event contract: %q, %v", i+1, event, err)
+		}
+	}
 }
 
 // waitForSSESub blocks until at least one SSE subscriber is registered in

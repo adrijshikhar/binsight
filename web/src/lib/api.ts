@@ -1,3 +1,4 @@
+import { parseExactJSON } from './format'
 import type {
   AdapterInfo,
   Anomaly,
@@ -13,6 +14,7 @@ import type {
   TableStat,
   Txn,
   TypeCount,
+  EventRow,
 } from './types'
 
 async function get<T>(path: string): Promise<T> {
@@ -22,6 +24,18 @@ async function get<T>(path: string): Promise<T> {
     throw new Error(body.error ?? res.statusText)
   }
   return res.json()
+}
+
+async function getDetail(path: string): Promise<EventDetail> {
+  const res = await fetch(path)
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: res.statusText }))
+    throw new Error(body.error ?? res.statusText)
+  }
+  const rawJSON = await res.text()
+  const detail = parseExactJSON(rawJSON) as EventDetail
+  detail.rawJSON = rawJSON
+  return detail
 }
 
 export interface EventQuery {
@@ -52,7 +66,7 @@ export function eventQueryString(q: EventQuery): string {
 export const api = {
   files: () => get<BinlogFile[]>('/api/files'),
   events: (q: EventQuery) => get<EventPage>(`/api/events?${eventQueryString(q)}`),
-  detail: (file: number, pos: number) => get<EventDetail>(`/api/events/${file}/${pos}`),
+  detail: (file: number, pos: number) => getDetail(`/api/events/${file}/${pos}`),
   hex: (file: number, pos: number, off = 0, len = 0) =>
     get<HexResult>(`/api/events/${file}/${pos}/hex?off=${off}&len=${len}`),
   diff: (file: number, pos: number) => get<DiffResult>(`/api/events/${file}/${pos}/diff`),
@@ -105,4 +119,46 @@ export const api = {
       throw new Error(body.error ?? res.statusText)
     }
   },
+}
+
+export async function lookupTableMap(
+  fileId: number,
+  db: string,
+  table: string,
+  count: number,
+  before?: number,
+  tableId?: number,
+): Promise<{ names: string[] | null; pos: number } | null> {
+  if (!db || !table || (before != null && before <= 0) || !count) return null
+  const page = await api.events({
+    file: fileId,
+    type: 'TABLE_MAP',
+    db,
+    table,
+    ...(before != null ? { to_pos: before - 1 } : {}),
+    tail: 1,
+  })
+  const map = page.events?.[0]
+  if (
+    !map ||
+    map.file_id !== fileId ||
+    (before != null && map.pos >= before) ||
+    map.db_name !== db ||
+    map.table_name !== table
+  )
+    return null
+  if (tableId != null && map.table_id !== tableId) return null
+  const detail = await api.detail(fileId, map.pos)
+  const decoded = detail.decoded
+  if (!decoded || decoded.db !== db || decoded.table !== table || (tableId != null && decoded.table_id !== tableId))
+    return null
+  const names = decoded.column_names
+  return {
+    names: names?.length === count && names.every((name) => typeof name === 'string' && name.length > 0) ? names : null,
+    pos: map.pos,
+  }
+}
+
+export function lookupColumnNames(fileId: number, event: EventRow, count: number) {
+  return lookupTableMap(fileId, event.db_name ?? '', event.table_name ?? '', count, event.pos, event.table_id)
 }

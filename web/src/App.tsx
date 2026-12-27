@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type React from 'react'
-import { AppShell, Button, Group, Text, Alert } from '@mantine/core'
-import { IconAlertTriangle } from '@tabler/icons-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { PointerEvent, ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogPopup, DialogTitle, DialogHeader, DialogPanel } from '@/components/ui/dialog'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
+import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyContent } from '@/components/ui/empty'
+import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip'
+import { CircleHelp, Clock3, FileText, Moon, Sun, TriangleAlert } from 'lucide-react'
+import { animatePanelEnter, animatePanelExit, cancelPanelMotion } from './lib/motion'
 import { api } from './lib/api'
-import type { Anomaly, BinlogFile, EventRow, Severity, StreamStatus } from './lib/types'
-import ThemeToggle from './components/ThemeToggle'
-import Sidebar from './components/Sidebar'
-import { readUrlState, writeUrlState, pushUrlState } from './lib/url'
+import { useFindings } from './lib/useFindings'
+import { readEventViewState, type EventViewState } from './lib/investigation'
+import type { BinlogFile, EventRow, Settings, Severity, StreamStatus, Txn } from './lib/types'
+import Sidebar, { type WorkspaceView } from './components/Sidebar'
+import { emptyFilters, type Filters } from './components/FilterBar'
+import { buildUrlState, readUrlState, writeUrlState, pushUrlState, type UrlState } from './lib/url'
 import { SSEContext, type IndexEvent } from './lib/sse'
 import {
   loadPrefs,
@@ -14,638 +21,1340 @@ import {
   clampWidth,
   loadDrawerWidth,
   saveDrawerWidth,
-  clampDrawerWidth,
+  DRAWER_MIN_WIDTH,
+  DRAWER_MAX_WIDTH,
+  SIDEBAR_RAIL_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  SIDEBAR_MAX_WIDTH,
 } from './lib/sidebarPrefs'
+import { useColorScheme } from './lib/colorScheme'
+import { useMediaQuery } from './lib/useMediaQuery'
+import { transactionOrdinals } from './lib/format'
+import { formatShortcut, getShortcutCommand, useShortcutBindings, type ShortcutId } from './lib/shortcuts'
 import EventsView from './views/EventsView'
 import OverviewView from './views/OverviewView'
+import type { SequenceSelection } from './components/EventSequence'
 import TxnsView from './views/TxnsView'
 import TablesView from './views/TablesView'
 import AnomaliesView from './views/AnomaliesView'
 import SchemaView from './views/SchemaView'
-import SettingsView from './views/SettingsView'
+import SettingsView, { type SettingsViewProps } from './views/SettingsView'
 import ArchitectureView from './views/ArchitectureView'
+import HelpView, { type HelpTopic } from './views/HelpView'
 import Drawer from './components/Drawer'
-import styles from './App.module.css'
 
-export type MainTab = 'overview' | 'events' | 'txns' | 'tables' | 'anomalies' | 'schema' | 'settings' | 'architecture'
+function normalizeTab(tab: string | undefined): WorkspaceView {
+  switch (tab) {
+    case 'events':
+    case 'txns':
+    case 'tables':
+    case 'anomalies':
+    case 'schema':
+      return tab
+    default:
+      return 'overview'
+  }
+}
 
-const VALID_TABS = new Set<MainTab>([
-  'overview',
-  'events',
-  'txns',
-  'tables',
-  'anomalies',
-  'schema',
-  'settings',
-  'architecture',
-])
+function splitFilter(value?: string) {
+  return (
+    value
+      ?.split(',')
+      .map((item) => item.trim())
+      .filter(Boolean) ?? []
+  )
+}
 
-// tab strip (file views) vs full-page views shown without the strip
-const FULL_PAGE_TABS = new Set<MainTab>(['settings', 'architecture'])
+function readFilters(url: UrlState): Filters {
+  return {
+    types: splitFilter(url.type),
+    dbs: splitFilter(url.db),
+    tables: splitFilter(url.table),
+    q: url.q ?? '',
+    from_pos: url.from ?? 0,
+    to_pos: url.to ?? 0,
+  }
+}
 
-function isValidTab(s: string | undefined): s is MainTab {
-  return VALID_TABS.has(s as MainTab)
+function readTxnIds(url: UrlState) {
+  return splitFilter(url.txn)
+    .map(Number)
+    .filter((id) => Number.isSafeInteger(id) && id > 0)
+}
+
+function transactionRebuildAliases(previous: ReadonlyMap<number, Txn>, current: Txn[]) {
+  const byStart = new Map<number, Txn[]>()
+  for (const txn of current) {
+    const atPosition = byStart.get(txn.start_pos) ?? []
+    atPosition.push(txn)
+    byStart.set(txn.start_pos, atPosition)
+  }
+  const aliases = new Map<number, number | null>()
+  for (const old of previous.values()) {
+    const hasGtid = old.gtid && old.gtid !== 'ANONYMOUS'
+    const matches = byStart
+      .get(old.start_pos)
+      ?.filter((txn) => txn.file_id === old.file_id && (!hasGtid || txn.gtid === old.gtid))
+    const match = matches?.length === 1 ? matches[0].id : null
+    if (match !== old.id) aliases.set(old.id, match)
+  }
+  return aliases
+}
+
+function remapTxnIds(ids: number[], aliases?: ReadonlyMap<number, number | null>) {
+  if (!aliases) return { mapped: ids, removed: 0 }
+  let removed = 0
+  const mapped = new Set<number>()
+  for (const id of ids) {
+    const replacement = aliases.get(id)
+    if (replacement === null) removed += 1
+    else mapped.add(replacement ?? id)
+  }
+  return { mapped: [...mapped], removed }
+}
+
+type TransactionAliases = { to: number; ids: ReadonlyMap<number, number | null> }
+
+function translateTxnFilters(ids: number[], revision: number, aliases: TransactionAliases[]) {
+  let mapped = ids
+  let removed = 0
+  for (const entry of aliases) {
+    if (revision >= entry.to) continue
+    const result = remapTxnIds(mapped, entry.ids)
+    mapped = result.mapped
+    removed += result.removed
+    revision = entry.to
+  }
+  return { mapped, removed, revision }
+}
+
+function isRebuild(previous: BinlogFile, current: BinlogFile) {
+  if (previous.index_revision !== undefined && current.index_revision !== undefined)
+    return previous.index_revision !== current.index_revision
+  return (
+    current.indexed_by_adapter !== previous.indexed_by_adapter ||
+    current.last_indexed_offset < previous.last_indexed_offset ||
+    (current.size === previous.size &&
+      current.last_indexed_offset === previous.last_indexed_offset &&
+      current.indexed_at !== previous.indexed_at)
+  )
+}
+
+function beginResize(event: PointerEvent, update: (dx: number) => void) {
+  event.preventDefault()
+  const startX = event.clientX
+  const handle = event.currentTarget as HTMLElement
+  handle.setPointerCapture?.(event.pointerId)
+  document.body.classList.add('workspace-resizing')
+  const move = (pointer: globalThis.PointerEvent) => update(pointer.clientX - startX)
+  const stop = () => {
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', stop)
+    window.removeEventListener('pointercancel', stop)
+    document.body.classList.remove('workspace-resizing')
+  }
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', stop)
+  window.addEventListener('pointercancel', stop)
+}
+
+function IconAction({
+  label,
+  shortcut,
+  onClick,
+  children,
+}: {
+  label: string
+  shortcut?: string | null
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={label}
+            aria-keyshortcuts={shortcut ? formatShortcut(shortcut) : undefined}
+            onClick={onClick}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipPopup>
+        {label}
+        {shortcut && (
+          <>
+            {' '}
+            <kbd>{formatShortcut(shortcut)}</kbd>
+          </>
+        )}
+      </TooltipPopup>
+    </Tooltip>
+  )
+}
+
+const MIN_EVENT_LIST_WIDTH = 520
+const SEVERITY_RANK: Record<Severity, number> = { low: 1, medium: 2, high: 3, critical: 4 }
+
+function strongestSeverity(map: Map<number, Severity>, key: number, severity: Severity) {
+  const current = map.get(key)
+  if (!current || SEVERITY_RANK[severity] > SEVERITY_RANK[current]) map.set(key, severity)
 }
 
 export default function App() {
-  // Restore file/tab from URL on first mount
-  const initialUrl = readUrlState()
+  const [initialUrl] = useState(readUrlState)
+  const eventViewRef = useRef<EventViewState | undefined>(
+    readEventViewState(window.history.state?.binsightEvents, initialUrl.file ?? 0),
+  )
   const [files, setFiles] = useState<BinlogFile[]>([])
-  const [fileId, setFileId] = useState<number>(initialUrl.file ?? 0)
-  const [tab, setTab] = useState<MainTab>(isValidTab(initialUrl.tab) ? initialUrl.tab : 'overview')
-  const [selected, setSelected] = useState<EventRow | null>(null)
-  const [txnIds, setTxnIds] = useState<number[]>(() => {
-    const t = readUrlState().txn
-    return t
-      ? t
-          .split(',')
-          .map(Number)
-          .filter((n) => n > 0)
-      : []
-  })
-  const [dbFilter, setDbFilter] = useState<string>('')
-  const [tableFilter, setTableFilter] = useState<string>('')
-  const [typeFilter, setTypeFilter] = useState<string>('')
-  const [filesErr, setFilesErr] = useState<string>('')
+  const [filesLoaded, setFilesLoaded] = useState(false)
+  const [rescanState, setRescanState] = useState<'idle' | 'pending' | 'scheduled' | 'failed'>('idle')
+  const [fileId, setFileId] = useState(initialUrl.file ?? 0)
+  const [tab, setTab] = useState<WorkspaceView>(initialUrl.event ? 'events' : normalizeTab(initialUrl.tab))
+  const [filters, setFilters] = useState(() => readFilters(initialUrl))
+  const [txnIds, setTxnIds] = useState(() => readTxnIds(initialUrl))
+  const [severity, setSeverity] = useState<Severity | ''>(initialUrl.severity ?? '')
+  const txnIdsRef = useRef(txnIds)
+  txnIdsRef.current = txnIds
+  const [removedTxnFilters, setRemovedTxnFilters] = useState(0)
+  const [eventPos, setEventPos] = useState(initialUrl.event)
+  const [fileRebuilds, setFileRebuilds] = useState<Record<number, number>>({})
+  const rebuiltRevision = fileRebuilds[fileId] ?? 0
+  const txnFilterRevision = useRef(0)
+  const [txnAttempt, setTxnAttempt] = useState(0)
+  const [txnFetchError, setTxnFetchError] = useState<{ file: number; revision: number } | null>(null)
+  const [selection, setSelection] = useState<{ event: EventRow; revision: number } | null>(null)
+  const selected =
+    selection?.revision === rebuiltRevision && selection.event.file_id === fileId && selection.event.pos === eventPos
+      ? selection.event
+      : null
+  const [eventLinkError, setEventLinkError] = useState<{ pos: number; message: string } | null>(null)
+  const [eventLinkAttempt, setEventLinkAttempt] = useState(0)
+  const [orderedEvents, setOrderedEvents] = useState<EventRow[]>([])
+  const [filesErr, setFilesErr] = useState('')
   const [lastIndexEvent, setLastIndexEvent] = useState<IndexEvent | null>(null)
+  const [completedIndex, setCompletedIndex] = useState<IndexEvent | null>(null)
   const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null)
-  const [anomalies, setAnomalies] = useState<Anomaly[]>([])
-  // Monotonic SSE sequence; starts at 1 on first event (0 = "no event yet" sentinel).
-  const sseSeqRef = useRef(0)
-
-  // Sidebar layout: collapsed (icon rail) + expanded width, persisted to
-  // localStorage so the layout survives reloads.
+  const [connection, setConnection] = useState<'connecting' | 'connected' | 'reconnecting'>('connecting')
+  const [txnSnapshot, setTxnSnapshot] = useState<{ file: number; revision: number; values: Txn[] }>()
+  const transactions = useMemo(
+    () => (txnSnapshot?.file === fileId && txnSnapshot.revision === rebuiltRevision ? txnSnapshot.values : []),
+    [txnSnapshot, fileId, rebuiltRevision],
+  )
+  const [workspaceSettings, setWorkspaceSettings] = useState<Settings | null>(null)
+  const [live, setLive] = useState(false)
   const [sidebar, setSidebar] = useState(loadPrefs)
-  useEffect(() => {
-    savePrefs(sidebar)
-  }, [sidebar])
-  const toggleSidebar = () => setSidebar((s) => ({ ...s, collapsed: !s.collapsed }))
-
-  // Drag the right edge to resize the expanded sidebar. Tracks the pointer on
-  // window so the drag continues even when the cursor leaves the thin handle.
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault()
-    const startX = e.clientX
-    const startW = sidebar.width
-    const onMove = (ev: PointerEvent) =>
-      setSidebar((s) => ({ ...s, width: clampWidth(startW + (ev.clientX - startX)) }))
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      document.body.style.userSelect = ''
-    }
-    document.body.style.userSelect = 'none'
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }
-
-  // Drawer (right panel) width: drag its LEFT edge — moving left widens it.
+  const [splitRailExpanded, setSplitRailExpanded] = useState(false)
+  const narrowWindow = useMediaQuery('(max-width: 1319px)')
+  const autoCollapseRail = tab === 'events' && narrowWindow && !sidebar.collapsed
+  const railCollapsed = sidebar.collapsed || (autoCollapseRail && !splitRailExpanded)
   const [drawerWidth, setDrawerWidth] = useState(loadDrawerWidth)
-  useEffect(() => {
-    saveDrawerWidth(drawerWidth)
-  }, [drawerWidth])
-  const startDrawerResize = (e: React.PointerEvent) => {
-    e.preventDefault()
-    const startX = e.clientX
-    const startW = drawerWidth
-    const onMove = (ev: PointerEvent) => setDrawerWidth(clampDrawerWidth(startW + (startX - ev.clientX)))
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      document.body.style.userSelect = ''
-    }
-    document.body.style.userSelect = 'none'
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }
-
-  // Load anomalies whenever the active file changes (or after SSE triggers a
-  // file-list refresh that may update anomaly_count).
-  useEffect(() => {
-    if (!fileId) return
-    api
-      .anomalies(fileId)
-      .then(setAnomalies)
-      .catch(() => setAnomalies([]))
-  }, [fileId])
-
-  // Ref to the current fileId so refreshFiles stays referentially stable — the
-  // SSE connection + poll interval are then set up once, not torn down and
-  // recreated on every file switch.
+  const [workspaceWidth, setWorkspaceWidth] = useState(() => window.innerWidth)
+  const sidebarMax =
+    tab === 'events'
+      ? Math.min(
+          SIDEBAR_MAX_WIDTH,
+          Math.max(SIDEBAR_MIN_WIDTH, workspaceWidth - MIN_EVENT_LIST_WIDTH - DRAWER_MIN_WIDTH),
+        )
+      : SIDEBAR_MAX_WIDTH
+  const displayedSidebarWidth = railCollapsed ? SIDEBAR_RAIL_WIDTH : Math.min(sidebar.width, sidebarMax)
+  const drawerMax = Math.min(
+    DRAWER_MAX_WIDTH,
+    Math.max(DRAWER_MIN_WIDTH, workspaceWidth - displayedSidebarWidth - MIN_EVENT_LIST_WIDTH),
+  )
+  const drawerMin = Math.min(DRAWER_MIN_WIDTH, drawerMax)
+  const displayedDrawerWidth = Math.min(drawerWidth, drawerMax)
+  const sidebarElement = useRef<HTMLElement>(null)
+  const sidebarOpening = useRef(false)
+  const inspectorOpening = useRef(false)
+  const pointerGesture = useRef(false)
+  const inspectorRouteOpening = useRef<{ pos: number; time: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!sidebarOpening.current) return
+    sidebarOpening.current = false
+    animatePanelEnter(sidebarElement.current, 'sidebar')
+  }, [railCollapsed])
+  useLayoutEffect(() => {
+    if (!selected) return
+    const route = inspectorRouteOpening.current
+    inspectorRouteOpening.current = null
+    if (!inspectorOpening.current && !(route?.pos === selected.pos && performance.now() - route.time < 350)) return
+    inspectorOpening.current = false
+    animatePanelEnter(document.querySelector<HTMLElement>('.workspace-inspector'), 'inspector')
+  }, [selected])
+  useEffect(
+    () => () => {
+      cancelPanelMotion('sidebar')
+      cancelPanelMotion('inspector')
+    },
+    [],
+  )
+  const [settingsOpen, setSettingsOpen] = useState(initialUrl.tab === 'settings')
+  const [architectureOpen, setArchitectureOpen] = useState(
+    initialUrl.tab === 'architecture' || initialUrl.tab === 'how-it-works',
+  )
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [helpTopic, setHelpTopic] = useState<HelpTopic>('keyboard')
+  const [settingsSection, setSettingsSection] = useState<SettingsViewProps['initialSection']>('decoding')
+  const [editedShortcut, setEditedShortcut] = useState<ShortcutId>()
+  const [helpReturnFocus, setHelpReturnFocus] = useState<HTMLElement | null>(null)
+  const [settingsReturnFocus, setSettingsReturnFocus] = useState<HTMLElement | null>(null)
+  const fromHelp = useRef(false)
+  const fromSettings = useRef(false)
+  const eventOrigin = useRef<HTMLElement | null>(null)
+  const focusInspector = useRef(false)
+  const returnFindingFocus = useRef<{ file: number; pos: number } | null>(null)
+  const historyFocus = useRef<{
+    file: number
+    pos?: number
+    tab?: string
+    byte?: number
+    previous: Element | null
+  } | null>(null)
   const fileIdRef = useRef(fileId)
   fileIdRef.current = fileId
+  const historyAction = useRef<'replace' | 'pop' | 'push'>('replace')
+  const [historyRevision, setHistoryRevision] = useState(0)
+  const chartEntry = useRef<{ token: number; fileId: number; selection: SequenceSelection } | null>(null)
+  const chartToken = useRef(0)
+  const [chartRestore, setChartRestore] = useState<SequenceSelection>()
+  const request = useRef(0)
+  const fileListRequest = useRef(0)
+  const availableFiles = useRef<BinlogFile[] | null>(null)
+  const readyFiles = useRef(new Map<number, BinlogFile>())
+  const knownTransactions = useRef(new Map<number, { revision: number; byId: Map<number, Txn> }>())
+  const rebuiltTransactions = useRef(new Map<number, TransactionAliases[]>())
+  const historicalTxnFilters = useRef(new Map<number, Set<number>>())
+  const pendingIndexEvent = useRef<IndexEvent | null>(null)
+  const [overviewRevisions, setOverviewRevisions] = useState<Record<number, number>>({})
+  const shortcuts = useShortcutBindings()
+  const overlayOpen = settingsOpen || architectureOpen || helpOpen
+  const { resolved, setPreference } = useColorScheme()
+  const timezone = workspaceSettings?.timezone === 'local' ? 'local' : 'utc'
+
+  useEffect(() => savePrefs(sidebar), [sidebar])
+  useEffect(() => saveDrawerWidth(drawerWidth), [drawerWidth])
+  useEffect(() => {
+    const onResize = () => setWorkspaceWidth(window.innerWidth)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  useEffect(() => {
+    if (!autoCollapseRail) setSplitRailExpanded(false)
+  }, [autoCollapseRail])
+  useEffect(() => {
+    let active = true
+    api
+      .settings()
+      .then((settings) => {
+        if (active) setWorkspaceSettings(settings)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const changeFile = useCallback((id: number, resetFilters: boolean) => {
+    if (eventViewRef.current?.file !== id) eventViewRef.current = undefined
+    chartEntry.current = null
+    setChartRestore(undefined)
+    setFileId(id)
+    setSelection(null)
+    setEventPos(undefined)
+    setLive(false)
+    setOrderedEvents([])
+    setRemovedTxnFilters(0)
+    eventOrigin.current = null
+    request.current += 1
+    if (resetFilters) {
+      txnFilterRevision.current = 0
+      setSeverity('')
+      setTxnIds([])
+      setFilters(emptyFilters)
+    }
+  }, [])
 
   const refreshFiles = useCallback(() => {
+    const requestId = ++fileListRequest.current
     api
       .files()
-      .then((fs) => {
-        setFiles(fs)
+      .then((next) => {
+        if (requestId !== fileListRequest.current) return
+        const rebuilt: number[] = []
+        for (const item of next) {
+          if (item.state !== 'ready') continue
+          const previous = readyFiles.current.get(item.id)
+          if (previous && isRebuild(previous, item)) rebuilt.push(item.id)
+          readyFiles.current.set(item.id, item)
+        }
+        if (rebuilt.length) {
+          setFileRebuilds((revisions) => {
+            const updated = { ...revisions }
+            for (const id of rebuilt) updated[id] = (updated[id] ?? 0) + 1
+            return updated
+          })
+          if (chartEntry.current && rebuilt.includes(chartEntry.current.fileId)) {
+            chartEntry.current = null
+            setChartRestore(undefined)
+          }
+        }
+        availableFiles.current = next
+        setFiles(next)
+        if (pendingIndexEvent.current) {
+          setLastIndexEvent(pendingIndexEvent.current)
+          setCompletedIndex(pendingIndexEvent.current)
+          pendingIndexEvent.current = null
+        }
+        setFilesLoaded(true)
         setFilesErr('')
         const fid = fileIdRef.current
-        if (!fid && fs.length > 0) setFileId(fs[0].id)
-        // If the selected file was deleted/staled out of the list, reset selection.
-        // Guard on a non-empty list so a transient empty poll response doesn't
-        // blank the current selection.
-        if (fid && fs.length > 0 && !fs.some((f) => f.id === fid)) setFileId(fs[0].id)
+        if (!next.length && !fid && readUrlState().event !== undefined) {
+          historyAction.current = 'replace'
+          changeFile(0, true)
+          return
+        }
+        if ((fid || next.length) && !next.some((file) => file.id === fid)) {
+          historyAction.current = 'replace'
+          if (fid) changeFile(next[0]?.id ?? 0, true)
+          else setFileId(next[0].id)
+        }
       })
-      .catch((e: unknown) => setFilesErr(e instanceof Error ? e.message : String(e)))
-  }, [])
+      .catch((error: unknown) => {
+        if (requestId === fileListRequest.current) setFilesErr(error instanceof Error ? error.message : String(error))
+      })
+  }, [changeFile])
 
   useEffect(() => {
     refreshFiles()
-    const es = new EventSource('/api/stream')
-    // Trailing-edge debounce: refresh 750ms after the last SSE message,
-    // coalescing bursts to avoid a refresh storm during active indexing.
-    let sseTimer: ReturnType<typeof setTimeout> | undefined
-    es.onmessage = (e) => {
-      clearTimeout(sseTimer)
-      sseTimer = setTimeout(refreshFiles, 750)
+    const source = new EventSource('/api/stream')
+    let sequence = 0
+    let previouslyConnected = false
+    let reconnecting = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    source.onopen = () => {
+      if (previouslyConnected && reconnecting) {
+        clearTimeout(timer)
+        if (fileIdRef.current)
+          pendingIndexEvent.current = { type: 'reconnected', file_id: fileIdRef.current, seq: ++sequence }
+        refreshFiles()
+        pollStream()
+      }
+      previouslyConnected = true
+      reconnecting = false
+      setConnection('connected')
+    }
+    source.onerror = () => {
+      reconnecting = true
+      setConnection('reconnecting')
+    }
+    source.onmessage = (event) => {
+      setConnection('connected')
+      clearTimeout(timer)
+      timer = setTimeout(refreshFiles, 750)
       try {
-        const m: unknown = JSON.parse(e.data)
-        if (typeof m === 'object' && m !== null && 'type' in m) {
-          const rec = m as Record<string, unknown>
-          if (
-            rec.type === 'stream_status' &&
-            typeof rec.status === 'object' &&
-            rec.status !== null &&
-            typeof (rec.status as Record<string, unknown>).state === 'string'
-          ) {
-            setStreamStatus(rec.status as StreamStatus)
-          } else if ('file_id' in rec && typeof rec.file_id === 'number' && typeof rec.type === 'string') {
-            setLastIndexEvent({ type: rec.type, file_id: rec.file_id, seq: ++sseSeqRef.current })
+        const message = JSON.parse(event.data)
+        if (message?.type === 'stream_status' && typeof message.status?.state === 'string') {
+          setStreamStatus(message.status as StreamStatus)
+        } else if (typeof message?.file_id === 'number' && typeof message.type === 'string') {
+          const fileId = message.file_id
+          const revision = ++sequence
+          const indexEvent = { type: message.type, file_id: fileId, seq: revision }
+          // Read file revisions before letting Events or transaction lookups refresh.
+          if (message.type === 'index_done') {
+            if (fileId === fileIdRef.current) pendingIndexEvent.current = indexEvent
+          } else {
+            setLastIndexEvent(indexEvent)
+          }
+          if (message.type === 'index_done' || message.type === 'index_error') {
+            setOverviewRevisions((revisions) => ({ ...revisions, [fileId]: revision }))
           }
         }
-      } catch (ex) {
-        // SyntaxError = non-JSON keep-alive/comment line (expected). Anything
-        // else is an unexpected payload worth surfacing.
-        if (!(ex instanceof SyntaxError)) console.warn('sse: unexpected payload', ex)
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) console.warn('sse: unexpected payload', error)
       }
     }
-    // Steady-state poll every 5s.
-    const t = setInterval(refreshFiles, 5000)
-    // Poll stream status every 10s as fallback when SSE stream_status messages are absent.
-    const streamPoll = setInterval(() => {
+    const filesPoll = setInterval(refreshFiles, 5000)
+    const pollStream = () =>
       api
         .streamStatus()
         .then(setStreamStatus)
         .catch(() => {})
-    }, 10000)
+    pollStream()
+    const streamPoll = setInterval(pollStream, 10000)
     return () => {
-      es.close()
-      clearInterval(t)
+      source.close()
+      clearTimeout(timer)
+      clearInterval(filesPoll)
       clearInterval(streamPoll)
-      clearTimeout(sseTimer)
     }
   }, [refreshFiles])
 
-  // Open a deep-linked event (?event=<pos>) once files are available.
-  // Fires at most once (ref guard): initialUrl is a mount snapshot, so without
-  // this the effect would re-run on every close (selected→null) and reopen the
-  // drawer from the stale URL pos.
-  const deepLinked = useRef(false)
+  const lastIndexDone =
+    lastIndexEvent?.file_id === fileId &&
+    (lastIndexEvent.type === 'index_done' ||
+      lastIndexEvent.type === 'reconnected' ||
+      lastIndexEvent.type === 'anomalies_done')
+      ? lastIndexEvent.seq
+      : 0
+  // Ignore global index messages so other files' updates don't fetch this file.
+  const [indexRevision, setIndexRevision] = useState(0)
   useEffect(() => {
-    if (deepLinked.current || !initialUrl.event || !fileId) return
-    deepLinked.current = true
+    if (lastIndexDone) setIndexRevision(lastIndexDone)
+  }, [lastIndexDone])
+  const txnIndexRevision = completedIndex?.file_id === fileId ? completedIndex.seq : 0
+  const file = files.find((item) => item.id === fileId)
+  const rebuilding = file?.state === 'indexing'
+  const txnFiltersBlocked = txnIds.length > 0 && txnFilterRevision.current < rebuiltRevision
+  const {
+    findings: anomalies,
+    state: findingsState,
+    retry: retryFindings,
+  } = useFindings(fileId, indexRevision, rebuiltRevision * 2 + (rebuilding ? 1 : 0), !rebuilding)
+  useEffect(() => {
+    if (!fileId || rebuilding || !['events', 'txns', 'anomalies'].includes(tab)) return
+    let active = true
+    setTxnFetchError(null)
     api
-      .events({ file: fileId, from_pos: initialUrl.event, to_pos: initialUrl.event, limit: 1 })
-      .then((page) => {
-        if (page.events[0]) setSelected(page.events[0])
+      .txns(fileId)
+      .then((values) => {
+        if (!active || fileIdRef.current !== fileId) return
+        const current = values.filter((txn) => txn.file_id === fileId)
+        const known = knownTransactions.current.get(fileId)
+        const aliases = rebuiltTransactions.current.get(fileId) ?? []
+        if (rebuiltRevision > (known?.revision ?? 0)) {
+          const usedIds = historicalTxnFilters.current.get(fileId) ?? new Set<number>()
+          const previous = new Map<number, Txn>()
+          for (const id of usedIds) {
+            const txn = known?.byId.get(id)
+            if (txn) previous.set(id, txn)
+          }
+          const replacements = transactionRebuildAliases(previous, current)
+          for (const replacement of replacements.values()) {
+            if (replacement !== null) usedIds.add(replacement)
+          }
+          historicalTxnFilters.current.set(fileId, usedIds)
+          aliases.push({ to: rebuiltRevision, ids: replacements })
+          rebuiltTransactions.current.set(fileId, aliases)
+        }
+        const ids = txnIdsRef.current
+        if (txnFilterRevision.current < rebuiltRevision) {
+          const { mapped, removed } = translateTxnFilters(ids, txnFilterRevision.current, aliases)
+          txnFilterRevision.current = rebuiltRevision
+          if (mapped.length !== ids.length || mapped.some((id, index) => id !== ids[index])) {
+            historyAction.current = 'replace'
+            setTxnIds(mapped)
+          } else if (ids.length) {
+            historyAction.current = 'replace'
+            setHistoryRevision((value) => value + 1)
+          }
+          if (removed) setRemovedTxnFilters(removed)
+        }
+        const byId = known?.revision === rebuiltRevision ? known.byId : new Map<number, Txn>()
+        for (const txn of current) if (!byId.has(txn.id)) byId.set(txn.id, txn)
+        knownTransactions.current.set(fileId, { revision: rebuiltRevision, byId })
+        setTxnSnapshot({ file: fileId, revision: rebuiltRevision, values: current })
       })
       .catch(() => {
-        /* deep-linked event not found — ignore */
+        if (active) setTxnFetchError({ file: fileId, revision: rebuiltRevision })
       })
-  }, [fileId, initialUrl.event])
-
-  // Sync file / tab / selected event to URL. The first sync (mount) and any
-  // sync triggered by a Back/Forward (popstate) only REPLACE — they must not
-  // add history. Every other navigation PUSHES a history entry so the browser
-  // Back button returns to the previous in-app view instead of leaving the site.
-  const firstSync = useRef(true)
-  const fromPop = useRef(false)
-  const [navKey, setNavKey] = useState(0)
-  useEffect(() => {
-    const s = {
-      file: fileId || undefined,
-      tab: tab !== 'overview' ? tab : undefined,
-      event: selected?.pos || undefined,
-      txn: txnIds.length ? txnIds.join(',') : undefined,
+    return () => {
+      active = false
     }
-    if (firstSync.current) {
-      firstSync.current = false
-      writeUrlState(s)
-      return
-    }
-    if (fromPop.current) {
-      fromPop.current = false
-      return
-    } // URL already restored by the browser
-    pushUrlState(s)
-  }, [fileId, tab, selected, txnIds])
+  }, [fileId, txnIndexRevision, rebuiltRevision, rebuilding, tab, txnAttempt])
 
-  // Back/Forward: restore view state from the URL and remount EventsView so its
-  // filters re-derive from the restored query string.
   useEffect(() => {
-    const onPop = () => {
-      const u = readUrlState()
-      fromPop.current = true
-      setFileId(u.file ?? 0)
-      setTab(isValidTab(u.tab) ? u.tab : 'overview')
-      setDbFilter('')
-      setTableFilter('')
-      setTypeFilter('')
-      setTxnIds(
-        u.txn
-          ? u.txn
-              .split(',')
-              .map(Number)
-              .filter((n) => n > 0)
-          : [],
-      )
-      setNavKey((k) => k + 1)
-      if (u.event) {
-        api
-          .events({ file: u.file ?? 0, from_pos: u.event, to_pos: u.event, limit: 1 })
-          .then((page) => setSelected(page.events[0] ?? null))
-          .catch(() => setSelected(null))
-      } else {
-        setSelected(null)
+    if (eventPos === undefined || !fileId || selected) return
+    setEventLinkError(null)
+    const sequence = ++request.current
+    api
+      .events({ file: fileId, from_pos: eventPos, to_pos: eventPos, limit: 1 })
+      .then((page) => {
+        if (request.current !== sequence) return
+        const event = page.events.find((item) => item.file_id === fileId && item.pos === eventPos)
+        if (event) setSelection({ event, revision: rebuiltRevision })
+        else {
+          setEventLinkError({ pos: eventPos, message: 'No indexed event at position ' + eventPos + '.' })
+        }
+      })
+      .catch(() => {
+        if (request.current === sequence)
+          setEventLinkError({ pos: eventPos, message: 'Could not load event ' + eventPos + '.' })
+      })
+    return () => {
+      if (request.current === sequence) request.current += 1
+    }
+  }, [fileId, eventPos, selected, eventLinkAttempt, rebuiltRevision])
+
+  const urlState: UrlState = {
+    file: fileId || undefined,
+    tab: tab !== 'overview' ? tab : undefined,
+    event: eventPos,
+    txn: txnIds.join(',') || undefined,
+    db: filters.dbs.join(',') || undefined,
+    table: filters.tables.join(',') || undefined,
+    type: filters.types.join(',') || undefined,
+    q: filters.q || undefined,
+    from: filters.from_pos || undefined,
+    to: filters.to_pos || undefined,
+    severity: tab === 'anomalies' ? severity || undefined : undefined,
+  }
+  useEffect(() => {
+    const action = historyAction.current
+    historyAction.current = 'push'
+    if (txnIds.length) {
+      const usedIds = historicalTxnFilters.current.get(fileId) ?? new Set<number>()
+      for (const id of txnIds) usedIds.add(id)
+      historicalTxnFilters.current.set(fileId, usedIds)
+    }
+    if (action === 'pop') return
+    if (action === 'replace') writeUrlState(urlState)
+    else pushUrlState(urlState)
+    window.history.replaceState(
+      {
+        ...window.history.state,
+        ...(tab === 'events' && eventViewRef.current?.file === fileId && { binsightEvents: eventViewRef.current }),
+        binsightTxnRevision: txnFilterRevision.current,
+      },
+      '',
+    )
+  }, [fileId, tab, eventPos, txnIds, filters, severity, historyRevision])
+
+  useEffect(() => {
+    const onPop = (event: PopStateEvent) => {
+      const snapshot = readUrlState()
+      historyAction.current = 'pop'
+      const id = snapshot.file ?? 0
+      eventViewRef.current = readEventViewState(event.state?.binsightEvents, id)
+      const known = availableFiles.current
+      if (known && ((id && !known.some((file) => file.id === id)) || (!known.length && snapshot.event !== undefined))) {
+        historyAction.current = 'replace'
+        changeFile(known[0]?.id ?? 0, true)
+        setTab(normalizeTab(snapshot.tab))
+        setHistoryRevision((value) => value + 1)
+        return
       }
+      if (id !== fileIdRef.current) changeFile(id, false)
+      const nextTab = snapshot.event ? 'events' : normalizeTab(snapshot.tab)
+      const origin = event.state?.binsightFindingOrigin
+      returnFindingFocus.current =
+        nextTab === 'anomalies' && origin?.file === id && Number.isSafeInteger(origin?.pos) ? origin : null
+      const restoredInspector = readEventViewState(event.state?.binsightEvents, id)?.inspector
+      historyFocus.current =
+        nextTab === 'events'
+          ? {
+              file: id,
+              pos: snapshot.event,
+              tab: restoredInspector && restoredInspector.pos === snapshot.event ? restoredInspector.tab : undefined,
+              byte: restoredInspector && restoredInspector.pos === snapshot.event ? restoredInspector.byte : undefined,
+              previous: document.activeElement,
+            }
+          : null
+      const entry = chartEntry.current
+      setChartRestore(
+        nextTab === 'overview' && entry?.fileId === id && entry.token === event.state?.binsightChart
+          ? entry.selection
+          : undefined,
+      )
+      setTab(nextTab)
+      setSeverity(snapshot.severity ?? '')
+      setFilters(readFilters(snapshot))
+      const ids = readTxnIds(snapshot)
+      const revision = event.state?.binsightTxnRevision
+      const {
+        mapped,
+        removed,
+        revision: mappedRevision,
+      } = translateTxnFilters(
+        ids,
+        Number.isSafeInteger(revision) ? revision : 0,
+        rebuiltTransactions.current.get(id) ?? [],
+      )
+      txnFilterRevision.current = mappedRevision
+      if (mapped.length !== ids.length || mapped.some((txnId, index) => txnId !== ids[index]))
+        historyAction.current = 'replace'
+      setTxnIds(mapped)
+      if (removed) setRemovedTxnFilters(removed)
+      setSelection((current) =>
+        current?.event.file_id === id && current.event.pos === snapshot.event ? current : null,
+      )
+      setEventPos(snapshot.event)
+      setHistoryRevision((value) => value + 1)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
-  }, [])
+  }, [changeFile])
 
-  const file = files.find((f) => f.id === fileId)
+  useEffect(() => {
+    if (tab !== 'overview') setChartRestore(undefined)
+  }, [tab])
 
   const { txnSeverity, posSeverity } = useMemo(() => {
-    const txn = new Map<number, Severity>()
-    const pos = new Map<number, Severity>()
-    for (const a of anomalies) {
-      if (a.txn_id) txn.set(a.txn_id, a.severity)
-      if (a.event_pos) pos.set(a.event_pos, a.severity)
+    const txnSeverity = new Map<number, Severity>()
+    const posSeverity = new Map<number, Severity>()
+    for (const anomaly of anomalies) {
+      const eventPosition = anomaly.event_pos
+      const txnId =
+        anomaly.txn_id ??
+        (eventPosition == null
+          ? undefined
+          : transactions.find(
+              (txn) => txn.file_id === fileId && txn.start_pos <= eventPosition && eventPosition < txn.end_pos,
+            )?.id)
+      if (txnId) strongestSeverity(txnSeverity, txnId, anomaly.severity)
+      if (anomaly.event_pos) strongestSeverity(posSeverity, anomaly.event_pos, anomaly.severity)
     }
-    return { txnSeverity: txn, posSeverity: pos }
-  }, [anomalies])
+    return { txnSeverity, posSeverity }
+  }, [anomalies, fileId, transactions])
+  const ordinals = useMemo(() => transactionOrdinals(transactions, fileId), [transactions, fileId])
 
-  // Open a single event by pos: switch to Events tab and open the drawer.
-  const openEvent = (pos: number) => {
-    setTab('events')
-    api
-      .events({ file: fileId, from_pos: pos, to_pos: pos, limit: 1 })
-      .then((page) => {
-        if (page.events[0]) setSelected(page.events[0])
-      })
-      .catch(() => {
-        /* event not found — ignore */
-      })
+  const closeDrawer = useCallback(() => {
+    request.current += 1
+    setSelection(null)
+    setEventPos(undefined)
+    const origin = eventOrigin.current
+    eventOrigin.current = null
+    window.requestAnimationFrame(() => {
+      if (origin?.isConnected) origin.focus()
+      else {
+        const pos = origin?.dataset.eventPosition
+        const row = pos && document.querySelector<HTMLElement>('[data-event-position="' + pos + '"]')
+        if (row) row.focus()
+        else document.querySelector<HTMLElement>('[aria-label="Search event summary"]')?.focus()
+      }
+    })
+  }, [])
+
+  const selectEvent = useCallback(
+    (event: EventRow) => {
+      request.current += 1
+      if (eventViewRef.current?.file === event.file_id && eventViewRef.current.inspector) {
+        eventViewRef.current = {
+          ...eventViewRef.current,
+          inspector: { pos: event.pos, tab: eventViewRef.current.inspector.tab },
+        }
+      }
+      setEventPos(event.pos)
+      setSelection({ event, revision: rebuiltRevision })
+    },
+    [rebuiltRevision],
+  )
+  const clearEventForFilter = () => {
+    if (eventPos === undefined) return
+    request.current += 1
+    setSelection(null)
+    setEventPos(undefined)
+    eventOrigin.current = null
   }
-
-  // Add a txn to the multi-select filter and switch to Events tab.
+  const openEvent = (pos: number, fromKeyboard?: boolean) => {
+    if (!selected && pointerGesture.current && !fromKeyboard) {
+      inspectorRouteOpening.current = { pos, time: performance.now() }
+    }
+    eventOrigin.current = document.activeElement as HTMLElement
+    const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const keyboard = fromKeyboard ?? !!origin?.matches(':focus-visible')
+    if (keyboard && tab === 'anomalies' && Number(origin?.dataset.findingEvent) === pos) {
+      window.history.replaceState({ ...window.history.state, binsightFindingOrigin: { file: fileId, pos } }, '')
+    }
+    focusInspector.current = keyboard
+    setFilters(emptyFilters)
+    setTxnIds([])
+    setSelection((current) => (current?.event.file_id === fileId && current.event.pos === pos ? current : null))
+    setEventPos(pos)
+    setTab('events')
+  }
+  const openChartEvent = (pos: number, selection: SequenceSelection) => {
+    const token = ++chartToken.current
+    chartEntry.current = { token, fileId, selection }
+    window.history.replaceState({ ...window.history.state, binsightChart: token }, '')
+    historyAction.current = 'push'
+    openEvent(pos)
+  }
   const openTxn = (id: number) => {
-    setTxnIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+    setFilters(emptyFilters)
+    txnFilterRevision.current = rebuiltRevision
+    setTxnIds([id])
     setTab('events')
   }
+  const changeFilters = (next: Filters) => {
+    clearEventForFilter()
+    if (
+      filters.q !== '' &&
+      next.q !== '' &&
+      next.q !== filters.q &&
+      next.types === filters.types &&
+      next.dbs === filters.dbs &&
+      next.tables === filters.tables &&
+      next.from_pos === filters.from_pos &&
+      next.to_pos === filters.to_pos
+    ) {
+      historyAction.current = 'replace'
+    }
+    setFilters(next)
+  }
+  const chooseTab = (view: WorkspaceView) => {
+    if (tab === 'events' && view !== 'events') {
+      request.current += 1
+      setSelection(null)
+      setEventPos(undefined)
+    }
+    setTab(view)
+  }
+  useEffect(() => {
+    if (!focusInspector.current || tab !== 'events' || !selected) return
+    focusInspector.current = false
+    if (document.activeElement === document.body || document.activeElement === eventOrigin.current) {
+      document.querySelector<HTMLElement>('[aria-label="Event inspector"] [role="tab"][aria-selected="true"]')?.focus()
+    }
+  }, [tab, selected])
+  useEffect(() => {
+    const origin = returnFindingFocus.current
+    if (!origin || tab !== 'anomalies' || origin.file !== fileId || findingsState.status === 'loading') return
+    returnFindingFocus.current = null
+    if (document.activeElement === document.body)
+      document.querySelector<HTMLElement>(`[data-finding-event="${origin.pos}"]`)?.focus()
+  }, [tab, fileId, findingsState.status, anomalies])
+  useEffect(() => {
+    const pending = historyFocus.current
+    if (!pending || tab !== 'events' || pending.file !== fileId) return
+    const root = document.querySelector('.workspace-shell')
+    if (!root) return
+    let observer: MutationObserver | undefined
+    const attempt = () => {
+      if (historyFocus.current !== pending) return
+      if (document.activeElement !== document.body && document.activeElement !== pending.previous) {
+        historyFocus.current = null
+        observer?.disconnect()
+        return
+      }
+      let target: HTMLElement | null = null
+      if (pending.pos === undefined)
+        target = document.querySelector<HTMLElement>('.workspace-views a[aria-current="page"]')
+      else if (selected?.pos === pending.pos) {
+        const inspector = document.querySelector('.workspace-inspector')
+        if (pending.tab === 'hex' && pending.byte !== undefined) {
+          target = inspector?.querySelector<HTMLElement>('[data-byte][tabindex="0"]') ?? null
+          if (!target && inspector?.querySelector('[role="alert"]'))
+            target = inspector.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        } else target = inspector?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null
+      }
+      if (target) {
+        historyFocus.current = null
+        observer?.disconnect()
+        target.focus()
+      }
+    }
+    observer = new MutationObserver(attempt)
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['tabindex', 'aria-selected'],
+    })
+    attempt()
+    return () => observer?.disconnect()
+  }, [tab, fileId, selected, historyRevision])
+  const openHelp = useCallback((topic: HelpTopic = 'keyboard') => {
+    setHelpReturnFocus(document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    setHelpTopic(topic)
+    setHelpOpen(true)
+  }, [])
+  useEffect(() => {
+    if (overlayOpen) return
+    const keyDown = (event: KeyboardEvent) => {
+      if (getShortcutCommand(event, shortcuts) === 'help') {
+        event.preventDefault()
+        openHelp()
+      } else if (event.key === 'Escape' && !event.defaultPrevented && eventPos !== undefined) {
+        closeDrawer()
+      }
+    }
+    window.addEventListener('keydown', keyDown)
+    return () => window.removeEventListener('keydown', keyDown)
+  }, [closeDrawer, eventPos, openHelp, overlayOpen, shortcuts])
 
-  const tabs: MainTab[] = ['overview', 'events', 'txns', 'tables', 'anomalies', 'schema']
-  const tabLabel = (t: MainTab) =>
-    t === 'overview'
-      ? 'Overview'
-      : t === 'events'
-        ? 'Events'
-        : t === 'txns'
-          ? 'Transactions'
-          : t === 'tables'
-            ? 'Tables'
-            : t === 'anomalies'
-              ? 'Anomalies'
-              : t === 'schema'
-                ? 'Schema/DDL'
-                : t
+  const selectedIndex = selected ? orderedEvents.findIndex((event) => event.pos === selected.pos) : -1
+  const neighbor = (row: EventRow | undefined) =>
+    row && {
+      label: 'Event ' + row.pos + ' · ' + row.type_name,
+      onSelect: () => selectEvent(row),
+    }
+  const pathParts = file?.path.split('/').filter(Boolean) ?? []
+  const fileName = pathParts[pathParts.length - 1]
+  const directory = pathParts[pathParts.length - 2]
+  const contextFile = (
+    <div className="workspace-file-context">
+      {tab === 'events' && <h1 className="view-heading events-context-title">Events</h1>}
+      <FileText size={16} aria-hidden="true" />
+      {directory && (
+        <span className="workspace-file-directory" aria-hidden="true">
+          {directory} <span>›</span>
+        </span>
+      )}
+      <span className="workspace-file-name" title={file?.path}>
+        {fileName ?? 'No file selected'}
+      </span>
+      {file && (
+        <span className="workspace-file-state" data-state={file.state}>
+          {file.state}
+        </span>
+      )}
+    </div>
+  )
+  const nextTheme = resolved === 'dark' ? 'light' : 'dark'
+  const contextActions = (
+    <div className="workspace-actions" role="group" aria-label="Workspace actions">
+      <span className="workspace-timezone">
+        <Clock3 size={14} aria-hidden="true" /> {workspaceSettings?.timezone === 'local' ? 'Local' : 'UTC'}
+      </span>
+      <IconAction label="Help" shortcut={shortcuts.help} onClick={() => openHelp()}>
+        <CircleHelp />
+      </IconAction>
+      <IconAction label={'Switch to ' + nextTheme + ' theme'} onClick={() => setPreference(nextTheme)}>
+        {resolved === 'dark' ? <Sun /> : <Moon />}
+      </IconAction>
+    </div>
+  )
+  const saveEventView = (patch: Partial<EventViewState>) => {
+    const current = readEventViewState(window.history.state?.binsightEvents, fileId) ??
+      eventViewRef.current ?? { file: fileId, grouped: true, sorting: [] }
+    const next = { ...current, ...patch, file: fileId }
+    eventViewRef.current = next
+    window.history.replaceState({ ...window.history.state, binsightEvents: next }, '')
+  }
+  const inspector = selected && (
+    <div className="workspace-inspector" style={{ width: displayedDrawerWidth }}>
+      <Drawer
+        key={rebuiltRevision}
+        fileId={fileId}
+        fileName={fileName}
+        event={selected}
+        initialInspector={
+          (readEventViewState(window.history.state?.binsightEvents, fileId) ?? eventViewRef.current)?.inspector
+        }
+        onInspectorChange={(value) => saveEventView({ inspector: value })}
+        transactionOrdinal={selected.txn_id ? ordinals.get(selected.txn_id) : undefined}
+        findings={anomalies.filter(
+          (anomaly) =>
+            anomaly.event_pos === selected.pos ||
+            (anomaly.event_pos == null && selected.txn_id != null && anomaly.txn_id === selected.txn_id),
+        )}
+        previous={selectedIndex > 0 ? neighbor(orderedEvents[selectedIndex - 1]) : undefined}
+        next={selectedIndex >= 0 ? neighbor(orderedEvents[selectedIndex + 1]) : undefined}
+        width={displayedDrawerWidth}
+        minWidth={drawerMin}
+        maxWidth={drawerMax}
+        timezone={timezone}
+        onResizeStart={(event) => {
+          let previous = displayedDrawerWidth
+          beginResize(event, (delta) => {
+            const width = Math.min(drawerMax, Math.max(drawerMin, displayedDrawerWidth - delta))
+            if (width === previous) return
+            previous = width
+            setDrawerWidth(width)
+          })
+        }}
+        onWidthChange={setDrawerWidth}
+        onClose={closeDrawer}
+      />
+    </div>
+  )
+  const noFile = (!filesLoaded && !filesErr) || (!fileId && (filesLoaded || !filesErr))
+  const rescan = async () => {
+    setRescanState('pending')
+    try {
+      await api.rescan()
+      setRescanState('scheduled')
+      refreshFiles()
+    } catch {
+      setRescanState('failed')
+    }
+  }
 
   return (
     <SSEContext.Provider value={lastIndexEvent}>
-      <AppShell
-        header={{ height: 44 }}
-        navbar={{
-          width: sidebar.collapsed ? 48 : sidebar.width,
-          breakpoint: 'sm',
+      <div
+        className="workspace-shell app-prose"
+        onClickCapture={(event) => {
+          if (event.detail <= 0 || !(event.target instanceof Element)) return
+          pointerGesture.current = true
+          window.setTimeout(() => {
+            pointerGesture.current = false
+          }, 0)
+          if (!selected && event.target.closest('.events-data-table tr[data-event-position]')) {
+            inspectorOpening.current = true
+            window.setTimeout(() => {
+              inspectorOpening.current = false
+            }, 0)
+          } else if (selected && event.target.closest('button[aria-label="Close drawer"]')) {
+            animatePanelExit(document.querySelector<HTMLElement>('.workspace-inspector'), 'inspector')
+          } else if (selected && event.target.closest('.events-data-table tr[data-event-position]')) {
+            cancelPanelMotion('inspector')
+          }
         }}
-        aside={{
-          width: drawerWidth,
-          breakpoint: 'sm',
-          collapsed: { desktop: !selected, mobile: !selected },
+        onKeyDownCapture={() => {
+          inspectorRouteOpening.current = null
+          cancelPanelMotion('sidebar')
+          cancelPanelMotion('inspector')
         }}
-        padding={0}
-        styles={{
-          header: {
-            background: 'var(--panel)',
-            borderBottom: '1px solid var(--border)',
-          },
-          navbar: {
-            background: 'var(--panel)',
-            borderRight: '1px solid var(--border)',
-          },
-          aside: {
-            background: 'var(--panel)',
-            borderLeft: '1px solid var(--border)',
-          },
-          main: {
-            background: 'var(--bg)',
-            display: 'flex',
-            flexDirection: 'column',
-            // Bound Main to the viewport (Mantine defaults to min-height:100dvh,
-            // which grows with content and — under body{overflow:hidden} — clips
-            // instead of letting the inner panes scroll). Fixed height + overflow
-            // hidden makes .content's flex:1 children the actual scroll regions.
-            height: '100dvh',
-            minHeight: 0,
-            overflow: 'hidden',
-          },
+        onPointerDownCapture={(event) => {
+          inspectorRouteOpening.current = null
+          if (!(event.target instanceof Element)) return
+          if (event.target.closest('.workspace-sidebar-resize')) cancelPanelMotion('sidebar')
+          if (event.target.closest('[aria-label="Resize details panel"]')) cancelPanelMotion('inspector')
         }}
       >
-        <AppShell.Header>
-          <Group h="100%" px="md" gap="sm">
-            <Text fw={700} c="accent" ff="monospace" size="sm" style={{ flexShrink: 0 }}>
-              binsight
-            </Text>
-            <Text c="dimmed" size="sm" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {file ? file.path : 'no file selected'}
-            </Text>
-            <ThemeToggle />
-          </Group>
-        </AppShell.Header>
-
-        <AppShell.Navbar>
+        <a className="workspace-skip" href="#workspace-main">
+          Skip to main content
+        </a>
+        <aside
+          ref={sidebarElement}
+          className="workspace-sidebar"
+          aria-label="Workspace sidebar"
+          style={{ width: displayedSidebarWidth }}
+        >
           <Sidebar
             files={files}
             activeId={fileId}
-            collapsed={sidebar.collapsed}
-            onToggle={toggleSidebar}
-            onSelect={(id) => {
-              setFileId(id)
-              setTab('overview')
+            activeView={tab}
+            findingsState={findingsState}
+            findingsCount={anomalies.length}
+            viewHref={(view) =>
+              '?' +
+              buildUrlState({
+                ...urlState,
+                tab: view === 'overview' ? undefined : view,
+                event: view === 'events' ? eventPos : undefined,
+              })
+            }
+            onViewChange={chooseTab}
+            collapsed={railCollapsed}
+            onToggle={(pointer) => {
+              if (pointer) {
+                if (railCollapsed) {
+                  sidebarOpening.current = true
+                  window.setTimeout(() => {
+                    sidebarOpening.current = false
+                  }, 0)
+                } else animatePanelExit(sidebarElement.current, 'sidebar')
+              }
+              if (autoCollapseRail) setSplitRailExpanded((value) => !value)
+              else {
+                if (tab === 'events' && narrowWindow && sidebar.collapsed) setSplitRailExpanded(true)
+                setSidebar((value) => ({ ...value, collapsed: !value.collapsed }))
+              }
             }}
-            onSettings={() => setTab('settings')}
-            onArchitecture={() => setTab('architecture')}
+            onSelect={(id) => {
+              if (id !== fileId) changeFile(id, true)
+            }}
+            onSettings={() => {
+              setSettingsReturnFocus(document.activeElement instanceof HTMLElement ? document.activeElement : null)
+              setEditedShortcut(undefined)
+              setSettingsSection('decoding')
+              setSettingsOpen(true)
+            }}
             streamStatus={streamStatus ?? undefined}
+            indexConnection={connection}
           />
-          {!sidebar.collapsed && (
+          {!railCollapsed && (
             <div
-              onPointerDown={startResize}
-              onKeyDown={(e: React.KeyboardEvent) => {
-                const STEP = 20
-                if (e.key === 'ArrowRight') {
-                  e.preventDefault()
-                  setSidebar((s) => ({ ...s, width: clampWidth(s.width + STEP) }))
-                } else if (e.key === 'ArrowLeft') {
-                  e.preventDefault()
-                  setSidebar((s) => ({ ...s, width: clampWidth(s.width - STEP) }))
-                }
+              onPointerDown={(event) => {
+                let previous = displayedSidebarWidth
+                beginResize(event, (delta) => {
+                  const width = Math.min(sidebarMax, clampWidth(displayedSidebarWidth + delta))
+                  if (width === previous) return
+                  previous = width
+                  setSidebar((value) => ({ ...value, width }))
+                })
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+                event.preventDefault()
+                const width = Math.min(
+                  sidebarMax,
+                  clampWidth(displayedSidebarWidth + (event.key === 'ArrowRight' ? 20 : -20)),
+                )
+                if (width !== displayedSidebarWidth) setSidebar((value) => ({ ...value, width }))
               }}
               role="separator"
               aria-orientation="vertical"
               aria-label="Resize sidebar"
-              aria-valuenow={sidebar.width}
-              aria-valuemin={150}
-              aria-valuemax={480}
+              aria-valuenow={displayedSidebarWidth}
+              aria-valuemin={SIDEBAR_MIN_WIDTH}
+              aria-valuemax={sidebarMax}
               tabIndex={0}
-              title="Drag or use Arrow keys to resize"
-              style={{
-                position: 'absolute',
-                right: 0,
-                top: 0,
-                bottom: 0,
-                width: 4,
-                cursor: 'col-resize',
-              }}
+              className="workspace-sidebar-resize"
             />
           )}
-        </AppShell.Navbar>
-
-        <AppShell.Main>
+        </aside>
+        <main id="workspace-main" tabIndex={-1} className="workspace-main">
           {filesErr && (
-            <Alert
-              icon={<IconAlertTriangle size={16} />}
-              color="red"
-              variant="light"
-              radius={0}
-              styles={{ root: { borderBottom: '1px solid var(--border)', borderRadius: 0 } }}
-            >
-              file list unavailable: {filesErr}{' '}
-              <Button size="xs" variant="outline" ml="xs" onClick={refreshFiles}>
-                retry
-              </Button>
+            <Alert variant="error">
+              <TriangleAlert />
+              <AlertDescription className="self-center wrap-anywhere">
+                File list unavailable: {filesErr}
+              </AlertDescription>
+              <AlertAction>
+                <Button variant="outline" onClick={refreshFiles}>
+                  Retry
+                </Button>
+              </AlertAction>
             </Alert>
           )}
-          <main className={styles.content}>
-            {!FULL_PAGE_TABS.has(tab) && (
-              <div className={styles.tabs} role="tablist">
-                {tabs.map((t, idx) => (
-                  <div
-                    key={t}
-                    id={`tab-${t}`}
-                    className={`${styles.tab}${tab === t ? ` ${styles.active}` : ''}`}
-                    role="tab"
-                    tabIndex={tab === t ? 0 : -1}
-                    aria-selected={tab === t}
-                    aria-controls={`tabpanel-${t}`}
-                    onClick={() => setTab(t)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        setTab(t)
-                      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                        e.preventDefault()
-                        const next =
-                          e.key === 'ArrowRight' ? (idx + 1) % tabs.length : (idx - 1 + tabs.length) % tabs.length
-                        setTab(tabs[next])
-                        const tabEls = (e.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>(
-                          '[role="tab"]',
-                        )
-                        tabEls?.[next]?.focus()
-                      } else if (e.key === 'Home') {
-                        e.preventDefault()
-                        setTab(tabs[0])
-                        const tabEls = (e.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>(
-                          '[role="tab"]',
-                        )
-                        tabEls?.[0]?.focus()
-                      } else if (e.key === 'End') {
-                        e.preventDefault()
-                        setTab(tabs[tabs.length - 1])
-                        const tabEls = (e.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>(
-                          '[role="tab"]',
-                        )
-                        tabEls?.[tabs.length - 1]?.focus()
-                      }
-                    }}
-                  >
-                    {tabLabel(t)}
-                  </div>
-                ))}
-              </div>
-            )}
-            {files.length === 0 && !filesErr && !FULL_PAGE_TABS.has(tab) && (
-              <div role="status" style={{ marginTop: 48, padding: '0 24px', color: 'var(--muted)', fontSize: 13 }}>
-                No binlog files found.
-              </div>
-            )}
-
-            {/* Tab content stubs — replaced by real views in later tasks */}
-            {tab === 'overview' && (
-              <div
-                id="tabpanel-overview"
-                role="tabpanel"
-                aria-labelledby="tab-overview"
-                tabIndex={0}
-                style={{ height: '100%', overflow: 'auto' }}
-              >
-                {file ? (
+          {eventLinkError && eventLinkError.pos === eventPos && !selected && (
+            <Alert variant="error">
+              <TriangleAlert />
+              <AlertDescription className="self-center">{eventLinkError.message}</AlertDescription>
+              <AlertAction className="flex-wrap">
+                <Button variant="outline" onClick={() => setEventLinkAttempt((value) => value + 1)}>
+                  Retry event
+                </Button>
+                <Button variant="ghost" onClick={closeDrawer}>
+                  Clear event selection
+                </Button>
+              </AlertAction>
+            </Alert>
+          )}
+          {removedTxnFilters > 0 && (
+            <Alert role="status">
+              <AlertDescription>
+                {removedTxnFilters === 1
+                  ? 'A transaction filter was cleared'
+                  : `${removedTxnFilters} transaction filters were cleared`}{' '}
+                because the transactions could not be verified in the rebuilt file. Choose a transaction to narrow the
+                results.
+                <Button variant="ghost" onClick={() => setRemovedTxnFilters(0)}>
+                  Dismiss
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+          {noFile ? (
+            <>
+              <header className="workspace-context">
+                {contextFile}
+                {contextActions}
+              </header>
+              <Empty className="workspace-no-file" role="status">
+                <EmptyHeader>
+                  <EmptyTitle>{filesLoaded ? 'No binlog files found.' : 'Loading binlog files'}</EmptyTitle>
+                  {filesLoaded && (
+                    <EmptyDescription>
+                      Add a binlog file to the configured watch directory, then rescan.
+                    </EmptyDescription>
+                  )}
+                </EmptyHeader>
+                {filesLoaded && (
+                  <EmptyContent>
+                    <Button variant="outline" disabled={rescanState === 'pending'} onClick={rescan}>
+                      {rescanState === 'pending' ? 'Requesting rescan' : 'Rescan files'}
+                    </Button>
+                    {rescanState === 'scheduled' && <span>Rescan scheduled.</span>}
+                    {rescanState === 'failed' && <span role="alert">Could not schedule a rescan. Try again.</span>}
+                  </EmptyContent>
+                )}
+              </Empty>
+            </>
+          ) : tab === 'events' ? (
+            <EventsView
+              key={fileId}
+              fileId={fileId}
+              initialViewState={
+                readEventViewState(window.history.state?.binsightEvents, fileId) ?? eventViewRef.current
+              }
+              historyRevision={historyRevision}
+              onViewStateChange={saveEventView}
+              txnIds={txnIds}
+              filters={filters}
+              onFiltersChange={changeFilters}
+              onChangeTxns={(ids) => {
+                clearEventForFilter()
+                if (!txnFiltersBlocked || ids.length === 0) txnFilterRevision.current = rebuiltRevision
+                setTxnIds(ids)
+              }}
+              onMissingResultsHelp={() => openHelp('missing')}
+              transactionOrdinals={ordinals}
+              txnSeverity={txnSeverity}
+              timezone={timezone}
+              pageSize={workspaceSettings?.page_size}
+              rebuiltRevision={rebuiltRevision}
+              txnFilterRecovery={
+                txnFiltersBlocked
+                  ? txnFetchError?.file === fileId && txnFetchError.revision === rebuiltRevision
+                    ? 'error'
+                    : 'loading'
+                  : undefined
+              }
+              onRetryTxnFilters={() => setTxnAttempt((value) => value + 1)}
+              selectedPos={eventPos ?? -1}
+              selectedTimestamp={selected?.ts}
+              onSelect={(event) => {
+                if (!selected) {
+                  eventOrigin.current = document.querySelector<HTMLElement>('[data-event-position="' + event.pos + '"]')
+                }
+                selectEvent(event)
+              }}
+              onOrderedEvents={setOrderedEvents}
+              posSeverity={posSeverity}
+              findingsState={findingsState}
+              onRetryFindings={retryFindings}
+              anomalyCount={anomalies.length}
+              onShowAnomalies={() => chooseTab('anomalies')}
+              live={live}
+              onToggleLive={setLive}
+              shortcutsEnabled={!overlayOpen}
+              contextFile={contextFile}
+              contextActions={contextActions}
+              inspector={inspector}
+            />
+          ) : (
+            <>
+              <header className="workspace-context">
+                {contextFile}
+                {contextActions}
+              </header>
+              <div className="workspace-content">
+                {tab === 'overview' && file && (
                   <OverviewView
                     file={file}
+                    timezone={timezone}
+                    indexRevision={overviewRevisions[file.id]}
+                    chartRestore={chartRestore}
+                    onOpenChartEvent={openChartEvent}
                     onOpenType={(type) => {
-                      setTypeFilter(type)
+                      setFilters({ ...emptyFilters, types: [type] })
+                      setTxnIds([])
                       setTab('events')
                     }}
-                    onOpenEvent={(pos) => {
-                      setTab('events')
-                      api
-                        .events({ file: fileId, from_pos: pos, to_pos: pos, limit: 1 })
-                        .then((page) => {
-                          if (page.events[0]) setSelected(page.events[0])
-                        })
-                        .catch(() => {})
-                    }}
-                    onOpenTxn={(id) => {
-                      setTxnIds([id])
-                      setTab('events')
-                    }}
+                    onOpenEvent={openEvent}
+                    onOpenTxn={openTxn}
                     anomalies={anomalies}
+                    findingsState={findingsState}
+                    onRetryFindings={retryFindings}
                     onShowAnomalies={() => setTab('anomalies')}
                   />
-                ) : (
-                  <div style={{ padding: 24, color: 'var(--muted)' }}>no file selected</div>
                 )}
-              </div>
-            )}
-            {tab === 'events' && (
-              <div
-                id="tabpanel-events"
-                role="tabpanel"
-                aria-labelledby="tab-events"
-                tabIndex={0}
-                className={styles.tabpanelFill}
-              >
-                <EventsView
-                  key={navKey}
-                  fileId={fileId}
-                  txnIds={txnIds}
-                  dbFilter={dbFilter}
-                  tableFilter={tableFilter}
-                  typeFilter={typeFilter}
-                  selectedPos={selected?.pos ?? -1}
-                  onSelect={(e) => setSelected(e)}
-                  posSeverity={posSeverity}
-                  onConsumeFilters={() => {
-                    setDbFilter('')
-                    setTableFilter('')
-                    setTypeFilter('')
-                  }}
-                  onRemoveTxn={(id) => setTxnIds((ids) => ids.filter((i) => i !== id))}
-                />
-              </div>
-            )}
-            {tab === 'txns' && (
-              <div
-                id="tabpanel-txns"
-                role="tabpanel"
-                aria-labelledby="tab-txns"
-                tabIndex={0}
-                className={styles.tabpanelFill}
-              >
-                {fileId > 0 && <TxnsView fileId={fileId} onOpenTxn={openTxn} txnSeverity={txnSeverity} />}
-              </div>
-            )}
-            {tab === 'tables' && (
-              <div
-                id="tabpanel-tables"
-                role="tabpanel"
-                aria-labelledby="tab-tables"
-                tabIndex={0}
-                className={styles.tabpanelFill}
-              >
-                {fileId > 0 && (
-                  <TablesView
+                {tab === 'txns' && fileId > 0 && (
+                  <TxnsView
+                    key={rebuiltRevision}
                     fileId={fileId}
+                    timezone={timezone}
+                    onOpenTxn={openTxn}
+                    txnSeverity={txnSeverity}
+                    findingsState={findingsState}
+                    onRetryFindings={retryFindings}
+                    onViewEvents={() => chooseTab('events')}
+                  />
+                )}
+                {tab === 'tables' && fileId > 0 && (
+                  <TablesView
+                    key={rebuiltRevision}
+                    fileId={fileId}
+                    onOpenEvent={openEvent}
+                    onViewSchema={() => chooseTab('schema')}
                     onOpenTable={(db, table) => {
-                      setDbFilter(db)
-                      setTableFilter(table)
+                      setFilters({ ...emptyFilters, dbs: [db], tables: [table] })
+                      setTxnIds([])
                       setTab('events')
                     }}
                   />
                 )}
+                {tab === 'anomalies' && fileId > 0 && (
+                  <AnomaliesView
+                    key={rebuiltRevision}
+                    fileId={fileId}
+                    severity={severity}
+                    onSeverityChange={(value) => {
+                      historyAction.current = 'replace'
+                      setSeverity(value)
+                    }}
+                    findings={anomalies}
+                    findingsState={findingsState}
+                    onRetryFindings={retryFindings}
+                    transactionOrdinals={ordinals}
+                    onOpenTxn={openTxn}
+                    onOpenEvent={openEvent}
+                  />
+                )}
+                {tab === 'schema' && fileId > 0 && (
+                  <SchemaView
+                    key={rebuiltRevision}
+                    fileId={fileId}
+                    timezone={timezone}
+                    onOpenEvent={openEvent}
+                    onViewEvents={() => chooseTab('events')}
+                  />
+                )}
               </div>
-            )}
-            {tab === 'anomalies' && (
-              <div
-                id="tabpanel-anomalies"
-                role="tabpanel"
-                aria-labelledby="tab-anomalies"
-                tabIndex={0}
-                className={styles.tabpanelFill}
-              >
-                {fileId > 0 && <AnomaliesView fileId={fileId} onOpenTxn={openTxn} onOpenEvent={openEvent} />}
-              </div>
-            )}
-            {tab === 'schema' && (
-              <div
-                id="tabpanel-schema"
-                role="tabpanel"
-                aria-labelledby="tab-schema"
-                tabIndex={0}
-                className={styles.tabpanelFill}
-              >
-                {fileId > 0 && <SchemaView fileId={fileId} onOpenEvent={openEvent} />}
-              </div>
-            )}
-            {tab === 'settings' && (
-              <div
-                id="tabpanel-settings"
-                role="tabpanel"
-                aria-labelledby="tab-settings"
-                tabIndex={0}
-                style={{ height: '100%', overflow: 'auto' }}
-              >
-                <SettingsView onClose={() => setTab('events')} onOpenArchitecture={() => setTab('architecture')} />
-              </div>
-            )}
-            {tab === 'architecture' && (
-              <div
-                id="tabpanel-architecture"
-                role="tabpanel"
-                aria-labelledby="tab-architecture"
-                tabIndex={0}
-                style={{ height: '100%', overflow: 'auto' }}
-              >
-                <ArchitectureView onClose={() => setTab('events')} />
-              </div>
-            )}
-          </main>
-        </AppShell.Main>
-
-        {selected && (
-          <AppShell.Aside>
-            <Drawer
-              fileId={fileId}
-              event={selected}
-              width={drawerWidth}
-              onResizeStart={startDrawerResize}
-              onWidthChange={setDrawerWidth}
-              onClose={() => setSelected(null)}
+            </>
+          )}
+        </main>
+      </div>
+      <SettingsView
+        opened={settingsOpen}
+        selectedFile={file}
+        files={filesLoaded && !filesErr ? files : undefined}
+        onSaved={setWorkspaceSettings}
+        returnFocus={settingsReturnFocus}
+        initialSection={settingsSection}
+        initialCommand={editedShortcut}
+        onClose={() => {
+          setSettingsOpen(false)
+          if (fromHelp.current) {
+            fromHelp.current = false
+            setHelpOpen(true)
+          }
+        }}
+        onOpenArchitecture={() => {
+          fromSettings.current = true
+          setSettingsOpen(false)
+          setArchitectureOpen(true)
+        }}
+      />
+      <Dialog
+        open={architectureOpen}
+        onOpenChange={(open) => {
+          setArchitectureOpen(open)
+          if (!open && fromSettings.current) {
+            fromSettings.current = false
+            setSettingsOpen(true)
+          }
+        }}
+      >
+        <DialogPopup className="architecture-dialog" closeProps={{ 'aria-label': 'Close architecture' }}>
+          <DialogHeader>
+            <DialogTitle className="view-heading">Architecture</DialogTitle>
+          </DialogHeader>
+          <DialogPanel className="architecture-dialog-content">
+            <ArchitectureView
+              key={architectureOpen ? 'architecture-open' : 'architecture-closed'}
+              onOpenSettings={() => {
+                fromSettings.current = false
+                setArchitectureOpen(false)
+                setSettingsSection('decoding')
+                setSettingsOpen(true)
+              }}
             />
-          </AppShell.Aside>
-        )}
-      </AppShell>
+          </DialogPanel>
+        </DialogPopup>
+      </Dialog>
+      <HelpView
+        opened={helpOpen}
+        initialTopic={helpTopic}
+        onClose={() => setHelpOpen(false)}
+        returnFocus={helpReturnFocus}
+        onCustomize={(command) => {
+          fromHelp.current = true
+          setEditedShortcut(command)
+          setHelpOpen(false)
+          setSettingsSection('keyboard')
+          setSettingsOpen(true)
+        }}
+      />
     </SSEContext.Provider>
   )
 }

@@ -1,5 +1,5 @@
 /**
- * Minimal URL state helpers — sync key view state to the query string via
+ * Minimal URL state helpers - sync key view state to the query string via
  * history.replaceState so the view is shareable and survives reload.
  * No router dependency; uses the History API directly.
  */
@@ -13,11 +13,14 @@ export interface UrlState {
   q?: string
   txn?: string // comma-separated txn ids (multi-select)
   event?: number
+  from?: number
+  to?: number
+  severity?: 'critical' | 'high' | 'medium' | 'low'
 }
 
 /**
  * Parse URL state from a query string (the part after "?", without the "?").
- * Pure function — testable without a browser.
+ * Pure function - testable without a browser.
  */
 export function parseUrlState(search: string): UrlState {
   const p = new URLSearchParams(search)
@@ -29,6 +32,9 @@ export function parseUrlState(search: string): UrlState {
   }
   const tab = p.get('tab')
   if (tab) state.tab = tab
+  const severity = p.get('severity')
+  if (severity === 'critical' || severity === 'high' || severity === 'medium' || severity === 'low')
+    state.severity = severity
   const type = p.get('type')
   if (type) state.type = type
   const db = p.get('db')
@@ -44,23 +50,30 @@ export function parseUrlState(search: string): UrlState {
     const n = parseInt(event, 10)
     if (!Number.isNaN(n) && n > 0) state.event = n
   }
+  for (const key of ['from', 'to'] as const) {
+    const n = Number(p.get(key))
+    if (Number.isSafeInteger(n) && n > 0) state[key] = n
+  }
   return state
 }
 
 /**
  * Serialise URL state to a query string (without leading "?").
- * Pure function — testable without a browser.
+ * Pure function - testable without a browser.
  */
 export function buildUrlState(state: UrlState): string {
   const p = new URLSearchParams()
   if (state.file && state.file > 0) p.set('file', String(state.file))
   if (state.tab) p.set('tab', state.tab)
+  if (state.severity) p.set('severity', state.severity)
   if (state.type) p.set('type', state.type)
   if (state.db) p.set('db', state.db)
   if (state.table) p.set('table', state.table)
   if (state.q) p.set('q', state.q)
   if (state.txn) p.set('txn', state.txn)
   if (state.event && state.event > 0) p.set('event', String(state.event))
+  if (state.from) p.set('from', String(state.from))
+  if (state.to) p.set('to', String(state.to))
   return p.toString()
 }
 
@@ -81,7 +94,11 @@ export function writeUrlState(state: UrlState): void {
   const next = buildUrlState({ ...readUrlState(), ...state })
   const current = window.location.search.replace(/^\?/, '')
   if (next !== current) {
-    window.history.replaceState(null, '', next ? `?${next}` : window.location.pathname)
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${next ? `?${next}` : window.location.pathname}${window.location.hash}`,
+    )
   }
 }
 
@@ -96,6 +113,6 @@ export function pushUrlState(state: UrlState): void {
   const next = buildUrlState({ ...readUrlState(), ...state })
   const current = window.location.search.replace(/^\?/, '')
   if (next !== current) {
-    window.history.pushState(null, '', next ? `?${next}` : window.location.pathname)
+    window.history.pushState(null, '', `${next ? `?${next}` : window.location.pathname}${window.location.hash}`)
   }
 }

@@ -75,12 +75,13 @@ func (ix *Indexer) IndexFile(ctx context.Context, f *store.File, progress Progre
 		}
 	}
 	f.State = store.FileStateReady
+	f.Error = ""
 	f.IndexedByAdapter = ix.decoder.Name()
 	f.LastIndexedOffset = int64(res.boundary)
 	if progress != nil {
 		progress(f.ID, res.nIndexed, res.boundary)
 	}
-	return ix.store.UpsertFile(f)
+	return ix.store.FinishFullIndex(f)
 }
 
 // IndexAppend indexes only the region at/after f.LastIndexedOffset (a

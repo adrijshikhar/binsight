@@ -1,25 +1,44 @@
-import { useEffect, useMemo, useState } from 'react'
-import '../components/table-utils.module.css'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  getCoreRowModel,
+  getSortedRowModel,
+  useReactTable,
+  type ColumnDef,
+  type SortingState,
+} from '@tanstack/react-table'
 import { api } from '../lib/api'
-import { clickable, clickableRow } from '../lib/a11y'
-import type { Severity, Txn } from '../lib/types'
+import { clickableRow } from '../lib/a11y'
+import { transactionOrdinals } from '../lib/format'
+import type { FindingsStatus, Severity, Txn } from '../lib/types'
 import { Warning } from '../components/icons'
-import { IconChevronRight } from '@tabler/icons-react'
-import { Alert, Badge, Button, Center, Stack, Table, Text, Tooltip } from '@mantine/core'
+import { ChevronDown as IconChevronDown, ChevronUp as IconChevronUp } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
+import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 
-type SortKey = 'start_pos' | 'event_count' | 'rows' | 'duration'
+function durationSeconds(txn: Txn): number | undefined {
+  return txn.start_ts > 0 && txn.commit_ts >= txn.start_ts ? txn.commit_ts - txn.start_ts : undefined
+}
 
 export default function TxnsView(props: {
   fileId: number
   onOpenTxn: (id: number) => void
   txnSeverity: Map<number, Severity>
+  findingsState?: FindingsStatus
+  onRetryFindings?: () => void
+  timezone?: 'utc' | 'local'
+  onViewEvents?: () => void
 }) {
   const [txns, setTxns] = useState<Txn[]>([])
-  const [sort, setSort] = useState<SortKey>('start_pos')
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'start_pos', desc: false }])
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
 
   const [fetchKey, setFetchKey] = useState(0)
+  const afterTransactions = useRef<HTMLParagraphElement>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -44,152 +63,248 @@ export default function TxnsView(props: {
     }
   }, [props.fileId, fetchKey])
 
-  const sorted = useMemo(() => {
-    const s = [...txns]
-    const rows = (t: Txn) => t.rows_inserted + t.rows_updated + t.rows_deleted
-    const dur = (t: Txn) => (t.commit_ts && t.start_ts ? t.commit_ts - t.start_ts : 0)
-    s.sort((a, b) => {
-      switch (sort) {
-        case 'event_count':
-          return b.event_count - a.event_count
-        case 'rows':
-          return rows(b) - rows(a)
-        case 'duration':
-          return dur(b) - dur(a)
-        default:
-          return a.start_pos - b.start_pos
-      }
-    })
-    return s
-  }, [txns, sort])
-
-  // Per-file transaction ordinal (1-based, by start-pos rank) — the SAME scheme
-  // the grouped Events view uses for its "txn N" headers, so the two views agree
-  // regardless of GTID/anonymous. Keyed by txn id so it's stable across re-sorts.
-  const ordinalById = useMemo(() => {
-    const m = new Map<number, number>()
-    ;[...txns].sort((a, b) => a.start_pos - b.start_pos).forEach((t, i) => m.set(t.id, i + 1))
-    return m
-  }, [txns])
-
-  const sortIndicator = (key: SortKey) =>
-    sort === key ? (
-      <IconChevronRight
-        size={12}
-        className="sort-caret"
-        style={{ transform: 'rotate(90deg)', transition: 'transform 0.15s ease' }}
-      />
-    ) : null
-
-  const sortableProps = (key: SortKey) => ({
-    'data-sortable': true,
-    'aria-sort': sort === key ? ('descending' as const) : ('none' as const),
-    ...clickable(() => setSort(key)),
+  const columns = useMemo<ColumnDef<Txn>[]>(
+    () => [
+      { accessorKey: 'start_pos', sortDescFirst: false },
+      { accessorKey: 'event_count', sortDescFirst: true },
+      { id: 'rows', sortDescFirst: true, accessorFn: (txn) => txn.rows_inserted + txn.rows_updated + txn.rows_deleted },
+      {
+        id: 'duration',
+        sortDescFirst: true,
+        accessorFn: durationSeconds,
+      },
+    ],
+    [],
+  )
+  const table = useReactTable({
+    data: txns,
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getRowId: (txn) => String(txn.id),
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    enableSortingRemoval: false,
+    enableMultiSort: false,
+    sortDescFirst: false,
   })
 
-  const sevColor = (s: Severity) =>
-    s === 'critical' || s === 'high'
-      ? 'var(--sev-critical-text)'
-      : s === 'medium'
-        ? 'var(--sev-medium-text)'
-        : 'var(--sev-low-text)'
+  const ordinalById = useMemo(() => transactionOrdinals(txns, props.fileId), [txns, props.fileId])
+  const timeZone = props.timezone === 'local' ? undefined : 'UTC'
+  const timeFormatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+        timeZone,
+      }),
+    [timeZone],
+  )
+  const firstTimestamp = txns.reduce(
+    (earliest, txn) => (txn.start_ts > 0 && (earliest === 0 || txn.start_ts < earliest) ? txn.start_ts : earliest),
+    0,
+  )
+  const firstDate =
+    firstTimestamp &&
+    `${new Intl.DateTimeFormat('en-GB', {
+      dateStyle: 'medium',
+      timeZone,
+    }).format(firstTimestamp * 1000)} ${timeZone ?? 'local time'}`
+
+  const sortIndicator = (key: string) => {
+    const sorted = table.getColumn(key)?.getIsSorted()
+    return sorted === 'asc' ? (
+      <IconChevronUp size={14} strokeWidth={1.8} />
+    ) : sorted === 'desc' ? (
+      <IconChevronDown size={14} strokeWidth={1.8} />
+    ) : null
+  }
+  const ariaSort = (key: string) => {
+    const sorted = table.getColumn(key)?.getIsSorted()
+    return sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'
+  }
 
   return (
-    <Stack gap={0} style={{ height: '100%', overflow: 'hidden' }}>
+    <div className="investigation-view">
+      <div className="investigation-heading txn-heading">
+        <div>
+          <h1 className="view-heading">Transactions</h1>
+          {!loading && !err && (
+            <p>
+              {txns.length} transaction{txns.length === 1 ? '' : 's'} ·{' '}
+              {txns
+                .reduce((sum, txn) => sum + txn.rows_inserted + txn.rows_updated + txn.rows_deleted, 0)
+                .toLocaleString()}{' '}
+              row changes{firstDate ? ` · ${firstDate}` : ''}
+            </p>
+          )}
+        </div>
+        {!loading && !err && txns.length > 0 && (
+          <Button variant="outline" onClick={() => afterTransactions.current?.focus()}>
+            Skip transactions
+          </Button>
+        )}
+      </div>
+      {props.findingsState && props.findingsState.status !== 'ready' && (
+        <Alert role="status" className="flex items-center justify-between gap-2">
+          <span>
+            {props.findingsState.status === 'loading'
+              ? 'Loading findings...'
+              : props.findingsState.status === 'stale'
+                ? 'Previously loaded findings may be out of date.'
+                : 'Findings unavailable. Transaction warnings cannot be verified.'}
+          </span>
+          {props.findingsState.error && (
+            <Button variant="outline" onClick={props.onRetryFindings}>
+              Retry findings
+            </Button>
+          )}
+        </Alert>
+      )}
       {err && (
-        <Alert color="red" role="alert" radius={0} mb={0}>
-          {err}
-          <Button size="xs" variant="outline" color="blue" ml="xs" onClick={() => setFetchKey((k) => k + 1)}>
-            retry
+        <Alert variant="error" role="alert" className="flex items-center justify-between mb-0">
+          <span>{err}</span>
+          <Button variant="outline" className="ml-2" onClick={() => setFetchKey((k) => k + 1)}>
+            Retry
           </Button>
         </Alert>
       )}
-      {loading && txns.length === 0 && (
-        <Text c="dimmed" p="md">
-          loading transactions…
-        </Text>
-      )}
+      {loading && txns.length === 0 && <p className="p-4">loading transactions...</p>}
       {!loading && txns.length === 0 && !err && (
-        <Center py="xl">
-          <Text c="dimmed" role="status">
-            No transactions in this file.
-          </Text>
-        </Center>
+        <Empty role="status">
+          <EmptyHeader>
+            <EmptyTitle>No transactions in this file.</EmptyTitle>
+          </EmptyHeader>
+          {props.onViewEvents && (
+            <Button variant="outline" onClick={props.onViewEvents}>
+              View events
+            </Button>
+          )}
+        </Empty>
       )}
-      {!loading && (
-        <div style={{ flex: 1, overflowY: 'auto' }}>
-          <Table stickyHeader fz="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th w="1.5rem"></Table.Th>
-                <Table.Th {...sortableProps('start_pos')} style={{ cursor: 'pointer' }}>
-                  txn / gtid{sortIndicator('start_pos')}
-                </Table.Th>
-                <Table.Th>start</Table.Th>
-                <Table.Th {...sortableProps('duration')} style={{ cursor: 'pointer' }}>
-                  duration{sortIndicator('duration')}
-                </Table.Th>
-                <Table.Th {...sortableProps('event_count')} style={{ cursor: 'pointer' }}>
-                  events{sortIndicator('event_count')}
-                </Table.Th>
-                <Table.Th {...sortableProps('rows')} style={{ cursor: 'pointer' }}>
-                  I / U / D{sortIndicator('rows')}
-                </Table.Th>
-                <Table.Th>status</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {sorted.map((t) => (
-                <Table.Tr key={t.id} {...clickableRow(() => props.onOpenTxn(t.id))} style={{ cursor: 'pointer' }}>
-                  <Table.Td ta="center" w="1.5rem">
+      {!loading && !err && txns.length > 0 && (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <Table className="secondary-table txn-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead aria-sort={ariaSort('start_pos')}>
+                  <Button variant="ghost" onClick={table.getColumn('start_pos')?.getToggleSortingHandler()}>
+                    Transaction{sortIndicator('start_pos')}
+                  </Button>
+                </TableHead>
+                <TableHead className="text-right">Start position</TableHead>
+                <TableHead>Start time ({props.timezone === 'local' ? 'Local' : 'UTC'})</TableHead>
+                <TableHead className="text-right" aria-sort={ariaSort('duration')}>
+                  <Button
+                    variant="ghost"
+                    className="ml-auto"
+                    onClick={table.getColumn('duration')?.getToggleSortingHandler()}
+                  >
+                    Duration{sortIndicator('duration')}
+                  </Button>
+                </TableHead>
+                <TableHead className="text-right" aria-sort={ariaSort('event_count')}>
+                  <Button
+                    variant="ghost"
+                    className="ml-auto"
+                    onClick={table.getColumn('event_count')?.getToggleSortingHandler()}
+                  >
+                    Events{sortIndicator('event_count')}
+                  </Button>
+                </TableHead>
+                <TableHead className="text-right" aria-sort={ariaSort('rows')}>
+                  <Button
+                    variant="ghost"
+                    className="ml-auto"
+                    onClick={table.getColumn('rows')?.getToggleSortingHandler()}
+                  >
+                    Rows{sortIndicator('rows')}
+                  </Button>
+                </TableHead>
+                <TableHead>Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {table.getRowModel().rows.map(({ original: t }) => (
+                <TableRow key={t.id} {...clickableRow(() => props.onOpenTxn(t.id))} className="cursor-pointer">
+                  <TableCell className="data-text">
+                    <Tooltip>
+                      <TooltipTrigger render={<span tabIndex={0}>Txn {ordinalById.get(t.id)}</span>} />
+                      <TooltipPopup className="trunc-cell-tooltip trunc-cell-tooltip-code">
+                        {t.gtid && t.gtid !== 'ANONYMOUS' ? t.gtid : `Indexed transaction ${t.id}`}
+                      </TooltipPopup>
+                    </Tooltip>
                     {props.txnSeverity.has(t.id) && (
-                      <Tooltip label={`anomaly: ${props.txnSeverity.get(t.id)}`} openDelay={150} withinPortal>
-                        <span
-                          style={{ color: sevColor(props.txnSeverity.get(t.id)!) }}
-                          aria-label={`anomaly: ${props.txnSeverity.get(t.id)}`}
-                        >
-                          <Warning size={12} />
-                        </span>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <span
+                              className="transaction-warning event-row-severity"
+                              data-severity={props.txnSeverity.get(t.id)}
+                              tabIndex={0}
+                              aria-label={`anomaly: ${props.txnSeverity.get(t.id)}`}
+                            >
+                              <Warning size={12} />
+                            </span>
+                          }
+                        />
+                        <TooltipPopup side="top" align="center">
+                          {`anomaly: ${props.txnSeverity.get(t.id)}`}
+                        </TooltipPopup>
                       </Tooltip>
                     )}
-                  </Table.Td>
-                  <Table.Td ff="monospace" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    <Text span fw={600}>
-                      txn {ordinalById.get(t.id)}
-                    </Text>
-                    <Text span c="dimmed" size="xs" ml={6}>
-                      {t.gtid && t.gtid !== 'ANONYMOUS' ? t.gtid : `@ ${t.start_pos}`}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td ff="monospace">
-                    {t.start_ts ? new Date(t.start_ts * 1000).toISOString().slice(0, 19).replace('T', ' ') : ''}
-                  </Table.Td>
-                  <Table.Td ff="monospace" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {t.commit_ts && t.start_ts ? `${t.commit_ts - t.start_ts}s` : ''}
-                  </Table.Td>
-                  <Table.Td ff="monospace" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {t.event_count}
-                  </Table.Td>
-                  <Table.Td ff="monospace" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {t.rows_inserted} / {t.rows_updated} / {t.rows_deleted}
-                  </Table.Td>
-                  <Table.Td>
+                  </TableCell>
+                  <TableCell className="text-right data-text">{t.start_pos}</TableCell>
+                  <TableCell className="data-text">
+                    {t.start_ts > 0 ? (
+                      <time dateTime={new Date(t.start_ts * 1000).toISOString()}>
+                        {timeFormatter.format(t.start_ts * 1000)}
+                      </time>
+                    ) : (
+                      <span aria-label="Start time unavailable">-</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {durationSeconds(t) !== undefined ? (
+                      `${durationSeconds(t)} s`
+                    ) : (
+                      <span aria-label="Duration unavailable">-</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{t.event_count}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={<span tabIndex={0}>{t.rows_inserted + t.rows_updated + t.rows_deleted}</span>}
+                      />
+                      <TooltipPopup>
+                        Insert {t.rows_inserted} · Update {t.rows_updated} · Delete {t.rows_deleted}
+                      </TooltipPopup>
+                    </Tooltip>
+                  </TableCell>
+                  <TableCell>
                     <Badge
-                      color={t.status === 'committed' ? 'green' : t.status === 'incomplete' ? 'red' : 'gray'}
-                      variant="light"
+                      variant={
+                        t.status === 'committed' ? 'secondary' : t.status === 'incomplete' ? 'destructive' : 'secondary'
+                      }
                       size="sm"
-                      ff="monospace"
-                      style={{ cursor: 'inherit' }}
+                      className="cursor-inherit"
+                      data-status={t.status.replace('_', ' ')}
                     >
-                      {t.status}
+                      {t.status.replace('_', ' ')}
                     </Badge>
-                  </Table.Td>
-                </Table.Tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </Table.Tbody>
+            </TableBody>
           </Table>
+          <p className="txn-precision-note" tabIndex={-1} ref={afterTransactions}>
+            {firstTimestamp > 0 ? 'Timestamps have one-second precision.' : 'Transaction start times are unavailable.'}
+          </p>
         </div>
       )}
-    </Stack>
+    </div>
   )
 }

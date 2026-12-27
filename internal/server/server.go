@@ -86,10 +86,9 @@ func New(s *store.Store, reg *adapter.Registry, cfg *config.Config) *Server {
 // goroutine for background startup indexing.
 // scanMu serialises concurrent invocations so two goroutines never race on
 // the same binlog file.
-func (srv *Server) ScanAndIndex() error {
+func (srv *Server) ScanAndIndex() (scanErr error) {
 	srv.scanMu.Lock()
 	defer srv.scanMu.Unlock()
-
 	srv.cfgMu.RLock()
 	watchDir := srv.cfg.WatchDir
 	spoolDir := srv.cfg.SpoolDir()
@@ -102,6 +101,36 @@ func (srv *Server) ScanAndIndex() error {
 	} else if n > 0 {
 		log.Printf("removed %d duplicate file row(s)", n)
 	}
+	requests, err := srv.store.ReindexRequests()
+	if err != nil {
+		return fmt.Errorf("load reindex requests: %w", err)
+	}
+	pending := make(map[int64]string)
+	for id, request := range requests {
+		if request.Error == "" {
+			pending[id] = request.Decoder
+		}
+	}
+	failRequest := func(id int64, message string) {
+		decoder, exists := pending[id]
+		if !exists {
+			return
+		}
+		changed, err := srv.store.FailReindex(id, decoder, message)
+		if err != nil {
+			log.Printf("record reindex failure for file %d: %v", id, err)
+		} else if changed {
+			srv.broadcast(fmt.Sprintf(`{"type":"index_error","file_id":%d}`, id))
+		}
+		delete(pending, id)
+	}
+	defer func() {
+		if scanErr != nil {
+			for id := range pending {
+				failRequest(id, "Re-index discovery failed. Check the watched files and retry.")
+			}
+		}
+	}()
 
 	found, err := scanner.Scan(watchDir)
 	if err != nil {
@@ -121,8 +150,8 @@ func (srv *Server) ScanAndIndex() error {
 			found = append(found, spoolFound...)
 		}
 	}
-	dec := srv.reg.ForRole(adapter.RoleIndexer)
-	if dec == nil {
+	defaultIndexer := srv.reg.ForRole(adapter.RoleIndexer)
+	if defaultIndexer == nil {
 		return fmt.Errorf("no indexer adapter configured")
 	}
 	for _, d := range found {
@@ -136,22 +165,35 @@ func (srv *Server) ScanAndIndex() error {
 			f.State = store.FileStateError
 			f.Error = "bad magic bytes — not a binlog"
 			_ = srv.store.UpsertFile(f)
+			failRequest(f.ID, "File is not a valid binlog")
 			continue
 		}
 		// Size-equality is the change signal: a file REPLACED with different
 		// content of the exact same size is not detected (acceptable — binlogs
 		// are append-only in practice; a manual re-index covers the edge).
-		if f.State == store.FileStateReady && f.LastIndexedOffset == d.Size &&
-			f.IndexedByAdapter == dec.Name() {
-			continue // unchanged, already indexed by this adapter
+		requestedDecoder, explicit := pending[f.ID]
+		if !explicit && f.State == store.FileStateReady && f.LastIndexedOffset == d.Size {
+			continue // A new default applies to new files and explicit rebuilds.
 		}
-		// Capture BEFORE mutating state: a ready file that only grew, indexed
-		// by this same resume-capable adapter, takes the append path.
-		canAppend := f.ID != 0 && f.State == store.FileStateReady &&
-			f.IndexedByAdapter == dec.Name() &&
-			dec.Capabilities().ResumeDecode &&
-			f.LastIndexedOffset > adapter.BinlogHeaderEnd && d.Size > f.LastIndexedOffset
+		// Preserve the existing prefix with its original decoder when a ready
+		// file grows, even if the configured default has since changed.
+		dec := defaultIndexer
+		if explicit && requestedDecoder != "" {
+			dec = srv.reg.Get(requestedDecoder)
+			if dec == nil || !dec.Capabilities().FullScan {
+				failRequest(f.ID, "Requested indexer is unavailable. Choose an indexer and retry.")
+				continue
+			}
+		}
+		canAppend := false
+		if !explicit && f.State == store.FileStateReady && f.LastIndexedOffset > adapter.BinlogHeaderEnd && d.Size > f.LastIndexedOffset {
+			if previous := srv.reg.Get(f.IndexedByAdapter); previous != nil && previous.Capabilities().ResumeDecode {
+				dec = previous
+				canAppend = true
+			}
+		}
 		f.State = store.FileStateIndexing
+		f.Error = ""
 		if err := srv.store.UpsertFile(f); err != nil {
 			return err
 		}
@@ -171,8 +213,22 @@ func (srv *Server) ScanAndIndex() error {
 		if !appended {
 			if err := ix.IndexFile(context.Background(), f, cb); err != nil {
 				log.Printf("index %s failed: %v", f.Path, err)
-				srv.broadcast(fmt.Sprintf(`{"type":"index_error","file_id":%d}`, f.ID))
+				if explicit {
+					failRequest(f.ID, "Re-index failed. Check the file and retry.")
+				} else {
+					srv.broadcast(fmt.Sprintf(`{"type":"index_error","file_id":%d}`, f.ID))
+				}
 				continue // one bad file must not block the rest
+			}
+		}
+		if explicit {
+			if err := srv.store.CompleteReindex(f.ID, requestedDecoder); err != nil {
+				return fmt.Errorf("complete reindex for file %d: %w", f.ID, err)
+			}
+			delete(pending, f.ID)
+		} else if !appended {
+			if err := srv.store.ClearFailedReindex(f.ID); err != nil {
+				return fmt.Errorf("clear recovered reindex failure for file %d: %w", f.ID, err)
 			}
 		}
 		srv.broadcast(fmt.Sprintf(`{"type":"index_done","file_id":%d}`, f.ID))
@@ -210,6 +266,9 @@ func (srv *Server) ScanAndIndex() error {
 		}
 		f.State = store.FileStateStale
 		_ = srv.store.UpsertFile(f)
+	}
+	for id := range pending {
+		failRequest(id, "File is unavailable for re-indexing")
 	}
 
 	srv.pruneSpool()
@@ -302,8 +361,8 @@ func (srv *Server) triggerDetectAll() {
 // triggerDetectAll, including the reclaim that closes the race between the dirty
 // check and clearing the pending flag.
 func (srv *Server) triggerScan() {
+	srv.scanDirty.Store(true)
 	if !srv.scanPending.CompareAndSwap(false, true) {
-		srv.scanDirty.Store(true)
 		return
 	}
 	go func() {
@@ -426,9 +485,33 @@ func (srv *Server) startSpoolWatch(ctx context.Context, dir string) {
 	})
 }
 
-// Handler returns the full HTTP mux.
+// Handler serves the HTTP API and SSE without the web UI.
 func (srv *Server) Handler() http.Handler {
+	return srv.handler(nil, "")
+}
+
+// HandlerWithUI serves the API and the embedded web UI used by the CLI.
+func (srv *Server) HandlerWithUI(version string) http.Handler {
+	return srv.handler(uiHandler(), version)
+}
+
+func (srv *Server) handler(ui http.Handler, version string) http.Handler {
 	mux := http.NewServeMux()
+	uiMode := "api-only"
+	if ui != nil {
+		mux.Handle("/", ui)
+		uiMode = "embedded"
+	}
+	if version == "" {
+		version = "dev"
+	}
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
+		respondJSON(w, http.StatusOK, struct {
+			Status  string `json:"status"`
+			Version string `json:"version"`
+			UIMode  string `json:"ui_mode"`
+		}{Status: "ok", Version: version, UIMode: uiMode})
+	})
 	mux.HandleFunc("GET /api/files", srv.handleListFiles)
 	mux.HandleFunc("POST /api/files/{id}/reindex", srv.handleReindex)
 	mux.HandleFunc("POST /api/files/{id}/detect", srv.handleDetect)
@@ -449,7 +532,6 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", srv.handleSSE)
 	mux.HandleFunc("GET /api/stream/status", srv.handleStreamStatus)
 	mux.HandleFunc("POST /api/stream/restart-from-current", srv.handleStreamRestart)
-	mux.Handle("/", uiHandler())
 	// guardBrowser inside logRequests so refused requests are still logged.
 	return logRequests(guardBrowser(mux))
 }

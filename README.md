@@ -244,17 +244,18 @@ All parameters can be configured via environment variables or CLI flags:
                                   └─────────────┬─────────────┘
                                                 │
                                   ┌─────────────▼─────────────┐
-                                  │    SQLite Metadata Index   │
+                                  │   SQLite Metadata Index   │
                                   │  (Transactions, DDL, Pos) │
                                   └─────────────┬─────────────┘
                                                 │
                                   ┌─────────────▼─────────────┐
-                                  │  Go HTTP Server (Chi/SSE) │
+                                  │ Go HTTP Server (net/http) │
+                                  │    REST API and SSE       │
                                   └─────────────┬─────────────┘
                                                 │
                                   ┌─────────────▼─────────────┐
                                   │   Embedded React 19 UI    │
-                                  │    (Mantine 9, Vite)      │
+                                  │ (Coss UI, Base UI, Vite)  │
                                   └───────────────────────────┘
 ```
 

@@ -2,8 +2,12 @@ import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { clickableRow } from '../lib/a11y'
 import type { EventRow } from '../lib/types'
-import { Alert, Badge, Center, Stack, Table, Text } from '@mantine/core'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import TruncCell from '../components/TruncCell'
+import KindBadge from '../components/KindBadge'
 
 const DDL_PREFIXES = ['CREATE', 'ALTER', 'DROP', 'TRUNCATE']
 
@@ -12,65 +16,96 @@ function ddlKind(sql: string): string | null {
   return DDL_PREFIXES.find((p) => u.startsWith(p)) ?? null
 }
 
-// Split a unix-seconds timestamp into [date, clock] so the time column can
-// render two clean lines (date over clock) instead of wrapping mid-token.
-function fmtTimeParts(ts: number): [string, string] {
-  if (!ts) return ['', '']
-  const iso = new Date(ts * 1000).toISOString()
-  return [iso.slice(0, 10), iso.slice(11, 19)]
+function fmtTime(ts: number, timezone: 'utc' | 'local'): string {
+  if (!ts) return ''
+  return timezone === 'local'
+    ? new Date(ts * 1000).toLocaleTimeString(undefined, { hour12: false })
+    : new Date(ts * 1000).toISOString().slice(11, 19)
 }
 
 // One DDL row. The statement column uses the shared TruncCell, which shows the
 // COMPLETE decoded statement in its tooltip (lazily fetched via fileId+pos) since
 // the list only carries a truncated `summary` preview.
-function DdlRow({ fileId, e, onOpen }: { fileId: number; e: EventRow; onOpen: (pos: number) => void }) {
+function DdlRow({
+  fileId,
+  e,
+  onOpen,
+  timezone,
+}: {
+  fileId: number
+  e: EventRow
+  onOpen: (pos: number) => void
+  timezone: 'utc' | 'local'
+}) {
+  const kind = ddlKind(e.summary)
   return (
-    <Table.Tr {...clickableRow(() => onOpen(e.pos))} style={{ cursor: 'pointer' }}>
-      <Table.Td style={{ fontVariantNumeric: 'tabular-nums' }} ff="monospace">
-        {e.pos}
-      </Table.Td>
-      <Table.Td ff="monospace" style={{ whiteSpace: 'nowrap', width: '1%' }}>
-        {(() => {
-          const [date, clock] = fmtTimeParts(e.ts)
-          return (
-            <>
-              <div>{date}</div>
-              <Text size="xs" c="dimmed">
-                {clock}
-              </Text>
-            </>
-          )
-        })()}
-      </Table.Td>
-      <Table.Td style={{ width: '1%', whiteSpace: 'nowrap' }}>
-        <Badge color="grape" variant="light" size="sm" ff="monospace" styles={{ label: { overflow: 'visible' } }}>
-          {ddlKind(e.summary)}
-        </Badge>
-      </Table.Td>
-      <TruncCell label={e.summary} className="summary" fileId={fileId} pos={e.pos} mono />
-    </Table.Tr>
+    <TableRow {...clickableRow(() => onOpen(e.pos))} className="cursor-pointer">
+      <TableCell className="w-fit">
+        <KindBadge typeName={kind ?? 'DDL'} size="sm" />
+      </TableCell>
+      <TableCell className="data-text">
+        {e.ts ? (
+          <time dateTime={new Date(e.ts * 1000).toISOString()} title={new Date(e.ts * 1000).toISOString()} tabIndex={0}>
+            {fmtTime(e.ts, timezone)}
+          </time>
+        ) : null}
+      </TableCell>
+      <TruncCell label={e.summary} className="truncate" fileId={fileId} pos={e.pos} mono />
+      <TableCell className="text-right tabular-nums">
+        <Button
+          variant="link"
+          className="investigation-position"
+          aria-label={'Open event at position ' + e.pos}
+          onKeyDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation()
+            onOpen(e.pos)
+          }}
+        >
+          {e.pos}
+        </Button>
+      </TableCell>
+    </TableRow>
   )
 }
 
 interface SchemaViewProps {
   fileId: number
   onOpenEvent: (pos: number) => void
+  timezone?: 'utc' | 'local'
+  onViewEvents?: () => void
 }
 
-export default function SchemaView({ fileId, onOpenEvent }: SchemaViewProps) {
+export default function SchemaView({ fileId, onOpenEvent, timezone = 'utc', onViewEvents }: SchemaViewProps) {
   const [events, setEvents] = useState<EventRow[]>([])
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
+    setEvents([])
+    setErr('')
     // QUERY events only; DDL filtering happens client-side.
-    api
-      .events({ file: fileId, type: 'QUERY', limit: 1000 })
-      .then((page) => {
+    const load = async () => {
+      const all: EventRow[] = []
+      let cursor = 0
+      const seen = new Set<number>()
+      do {
+        seen.add(cursor)
+        const page = await api.events({ file: fileId, type: 'QUERY', limit: 1000, cursor })
         if (cancelled) return
-        setEvents(page.events.filter((e) => ddlKind(e.summary)))
+        all.push(...page.events.filter((event) => ddlKind(event.summary)))
+        if (!page.next_cursor || seen.has(page.next_cursor)) break
+        cursor = page.next_cursor
+      } while (!cancelled)
+      return all
+    }
+    load()
+      .then((all) => {
+        if (cancelled) return
+        setEvents(all ?? [])
         setErr('')
       })
       .catch((e: unknown) => {
@@ -82,44 +117,58 @@ export default function SchemaView({ fileId, onOpenEvent }: SchemaViewProps) {
     return () => {
       cancelled = true
     }
-  }, [fileId])
+  }, [fileId, retry])
 
   return (
-    <Stack gap={0} style={{ height: '100%', overflow: 'hidden' }}>
+    <div className="investigation-view">
+      <div className="investigation-heading">
+        <h1 className="view-heading">Schema / DDL</h1>
+        {!loading && !err && (
+          <p>
+            {events.length} statement{events.length === 1 ? '' : 's'}
+          </p>
+        )}
+      </div>
       {err && (
-        <Alert color="red" role="alert" radius={0} mb={0}>
-          {err}
+        <Alert variant="error" role="alert" className="mb-0">
+          {err}{' '}
+          <Button variant="outline" onClick={() => setRetry((value) => value + 1)}>
+            Retry
+          </Button>
         </Alert>
       )}
       {loading && events.length === 0 ? (
-        <Text c="dimmed" p="md">
-          loading schema timeline…
-        </Text>
-      ) : events.length === 0 ? (
-        <Center py="xl">
-          <Text c="dimmed" role="status">
-            No DDL statements in this file.
-          </Text>
-        </Center>
-      ) : (
-        <div style={{ flex: 1, overflowY: 'auto' }}>
-          <Table stickyHeader fz="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>pos</Table.Th>
-                <Table.Th>time</Table.Th>
-                <Table.Th>kind</Table.Th>
-                <Table.Th>statement</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
+        <p className="p-4">loading schema timeline...</p>
+      ) : events.length === 0 && !err ? (
+        <Empty role="status">
+          <EmptyHeader>
+            <EmptyTitle>No DDL statements in this file.</EmptyTitle>
+          </EmptyHeader>
+          {onViewEvents && (
+            <Button variant="outline" onClick={onViewEvents}>
+              View events
+            </Button>
+          )}
+        </Empty>
+      ) : events.length > 0 ? (
+        <div className="flex-1 overflow-y-auto">
+          <Table className="secondary-table schema-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Kind</TableHead>
+                <TableHead>Time ({timezone === 'local' ? 'Local' : 'UTC'})</TableHead>
+                <TableHead>Statement</TableHead>
+                <TableHead className="text-right">Position</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {events.map((e) => (
-                <DdlRow key={e.pos} fileId={fileId} e={e} onOpen={onOpenEvent} />
+                <DdlRow key={e.pos} fileId={fileId} e={e} onOpen={onOpenEvent} timezone={timezone} />
               ))}
-            </Table.Tbody>
+            </TableBody>
           </Table>
         </div>
-      )}
-    </Stack>
+      ) : null}
+    </div>
   )
 }

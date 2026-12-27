@@ -1,0 +1,24 @@
+# Keep the vendored sources byte-identical to coss-stock-lock.json.
+src/components/ui/alert.tsx
+src/components/ui/badge.tsx
+src/components/ui/button.tsx
+src/components/ui/card.tsx
+src/components/ui/checkbox.tsx
+src/components/ui/combobox.tsx
+src/components/ui/dialog.tsx
+src/components/ui/empty.tsx
+src/components/ui/input.tsx
+src/components/ui/label.tsx
+src/components/ui/number-field.tsx
+src/components/ui/radio-group.tsx
+src/components/ui/scroll-area.tsx
+src/components/ui/select.tsx
+src/components/ui/sheet.tsx
+src/components/ui/skeleton.tsx
+src/components/ui/spinner.tsx
+src/components/ui/switch.tsx
+src/components/ui/table.tsx
+src/components/ui/tabs.tsx
+src/components/ui/toast.tsx
+src/components/ui/tooltip.tsx
+src/lib/segmented-control.ts

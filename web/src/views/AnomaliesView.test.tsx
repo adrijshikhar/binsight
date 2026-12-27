@@ -1,40 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
-import { MantineProvider } from '@mantine/core'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import AnomaliesView from './AnomaliesView'
-import { theme } from '../theme'
 import * as apiModule from '../lib/api'
 import type { Anomaly } from '../lib/types'
 
-// jsdom doesn't implement matchMedia — Mantine's color-scheme hook needs it.
-Object.defineProperty(window, 'matchMedia', {
-  writable: true,
-  value: vi.fn().mockImplementation((query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  })),
-})
-
-// jsdom doesn't implement ResizeObserver — Mantine needs it.
-;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class ResizeObserver {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-
 function wrap(ui: React.ReactElement) {
-  return render(
-    <MantineProvider theme={theme} defaultColorScheme="dark">
-      {ui}
-    </MantineProvider>,
-  )
+  return render(ui)
 }
 
 const MOCK_ANOMALIES: Anomaly[] = [
@@ -43,7 +16,7 @@ const MOCK_ANOMALIES: Anomaly[] = [
     file_id: 1,
     detector: 'huge_txn_rows',
     severity: 'high',
-    txn_id: 42,
+    txn_id: 14,
     metric: 5000,
     threshold: 1000,
     message: 'Transaction has too many rows',
@@ -78,7 +51,7 @@ beforeEach(() => {
 describe('AnomaliesView', () => {
   it('shows loading text initially', () => {
     wrap(<AnomaliesView {...makeProps()} />)
-    expect(screen.getByText(/loading anomalies/i)).toBeTruthy()
+    expect(screen.getByText(/loading findings/i)).toBeTruthy()
   })
 
   it('renders anomaly rows after load', async () => {
@@ -89,18 +62,20 @@ describe('AnomaliesView', () => {
     })
   })
 
-  it('shows severity badges', async () => {
+  it('shows severity badges with data-severity', async () => {
     wrap(<AnomaliesView {...makeProps()} />)
     await waitFor(() => {
-      expect(screen.getByText('high')).toBeTruthy()
-      expect(screen.getByText('critical')).toBeTruthy()
+      const badges = document.querySelectorAll('[data-slot="badge"]')
+      expect(badges.length).toBe(2)
+      expect(badges[0].getAttribute('data-severity')).toBe('high')
+      expect(badges[1].getAttribute('data-severity')).toBe('critical')
     })
   })
 
   it('shows txn link for anomalies with txn_id', async () => {
     wrap(<AnomaliesView {...makeProps()} />)
     await waitFor(() => {
-      expect(screen.getByText('txn #42')).toBeTruthy()
+      expect(screen.getByText('Transaction ID 14')).toBeTruthy()
     })
   })
 
@@ -114,9 +89,32 @@ describe('AnomaliesView', () => {
   it('calls onOpenTxn when txn link is clicked', async () => {
     const onOpenTxn = vi.fn()
     wrap(<AnomaliesView {...makeProps({ onOpenTxn })} />)
-    await waitFor(() => screen.getByText('txn #42'))
-    screen.getByText('txn #42').dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(onOpenTxn).toHaveBeenCalledWith(42)
+    await waitFor(() => screen.getByText('Transaction ID 14'))
+    screen.getByText('Transaction ID 14').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(onOpenTxn).toHaveBeenCalledExactlyOnceWith(14)
+  })
+
+  it('activates txn link on keyboard Enter key', async () => {
+    const onOpenTxn = vi.fn()
+    wrap(<AnomaliesView {...makeProps({ onOpenTxn, transactionOrdinals: new Map([[14, 8]]) })} />)
+    const link = await screen.findByRole('button', { name: 'Txn 8' })
+    link.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(onOpenTxn).toHaveBeenCalledExactlyOnceWith(14)
+  })
+
+  it('reveals the untouched finding, table and applicable metric on first focus', async () => {
+    const message = '  Long evidence\n  with preserved trailing space  '
+    vi.spyOn(apiModule.api, 'anomalies').mockResolvedValue([
+      { ...MOCK_ANOMALIES[0], message, db_name: 'archive', table_name: 'orders' },
+    ])
+    wrap(<AnomaliesView {...makeProps()} />)
+    const cell = await screen.findByRole('cell', { name: /long evidence/i })
+    await act(async () => cell.focus())
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip.textContent).toContain(message)
+    expect(tooltip.textContent).toContain('archive.orders')
+    expect(tooltip.textContent).toMatch(/Observed 5000 rows.*Threshold 1000 rows/)
   })
 
   it('calls onOpenEvent when event link is clicked', async () => {
@@ -124,7 +122,17 @@ describe('AnomaliesView', () => {
     wrap(<AnomaliesView {...makeProps({ onOpenEvent })} />)
     await waitFor(() => screen.getByText('@ 100'))
     screen.getByText('@ 100').dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(onOpenEvent).toHaveBeenCalledWith(100)
+    expect(onOpenEvent).toHaveBeenCalledWith(100, true)
+  })
+
+  it('activates event link on keyboard Space key', async () => {
+    const onOpenEvent = vi.fn()
+    wrap(<AnomaliesView {...makeProps({ onOpenEvent })} />)
+    await waitFor(() => screen.getByText('@ 100'))
+    const link = screen.getByRole('button', { name: '@ 100' })
+    link.focus()
+    await userEvent.keyboard(' ')
+    expect(onOpenEvent).toHaveBeenCalledWith(100, true)
   })
 
   it('shows empty state when no anomalies', async () => {
@@ -145,11 +153,21 @@ describe('AnomaliesView', () => {
 
   it('shows severity filter select', () => {
     wrap(<AnomaliesView {...makeProps()} />)
-    expect(screen.getByRole('combobox')).toBeTruthy()
+    expect(screen.getByRole('combobox').textContent).toContain('All severities')
   })
 
   it('shows re-run detection button', () => {
     wrap(<AnomaliesView {...makeProps()} />)
-    expect(screen.getByRole('button', { name: /re-run detection/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /run detection/i })).toBeTruthy()
+  })
+
+  it('preserves high and critical severity on rows', async () => {
+    wrap(<AnomaliesView {...makeProps()} />)
+    await waitFor(() => {
+      expect(screen.getByText('huge_txn_rows')).toBeTruthy()
+    })
+    const rows = screen.getAllByRole('row')
+    expect(rows[1].getAttribute('data-severity')).toMatch(/high|critical/)
+    expect(rows[2].getAttribute('data-severity')).toMatch(/high|critical/)
   })
 })

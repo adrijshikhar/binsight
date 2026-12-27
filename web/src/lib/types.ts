@@ -1,3 +1,5 @@
+export type FindingsStatus = { status: 'loading' | 'ready' | 'error' | 'stale'; error?: string }
+
 export interface BinlogFile {
   id: number
   path: string
@@ -10,6 +12,7 @@ export interface BinlogFile {
   adapter_version: string
   last_indexed_offset: number
   indexed_at: string
+  index_revision?: number
   state: 'indexing' | 'ready' | 'error' | 'growing' | 'stale'
   error: string
   anomaly_count?: number
@@ -78,6 +81,7 @@ export interface RowImage {
 }
 
 export interface EventDetail {
+  rawJSON?: string
   schema_version: number
   header: {
     pos: number
@@ -95,7 +99,7 @@ export interface EventDetail {
     table_id?: number
     sql?: string
     gtid?: string
-    xid?: number
+    xid?: number | ExactInteger
     column_types?: string[]
     // column_names is present only for FULL row-metadata binlogs (MySQL 8.0+);
     // when absent the UI falls back to positional @1..@n.
@@ -128,7 +132,7 @@ export interface DiffField {
   values: Record<string, string>
   agree: boolean
   // partial: only some adapters produced this field (a coverage gap, not a value
-  // conflict) — e.g. an adapter that couldn't decode this layer.
+  // conflict) - e.g. an adapter that couldn't decode this layer.
   partial?: boolean
   severity: 'header' | 'decoded' | 'info'
 }
@@ -274,4 +278,10 @@ export interface FileMetrics {
   largest_events: EventRef[]
   largest_txns: TxnRef[]
   series: Bucket[]
+}
+export class ExactInteger {
+  constructor(readonly token: string) {}
+  toString() {
+    return this.token
+  }
 }

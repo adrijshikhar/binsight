@@ -1,378 +1,239 @@
-import { useEffect, useState } from 'react'
-import { NavLink, Stack, Text, Badge, Box, Tooltip, ActionIcon, Group } from '@mantine/core'
 import {
-  IconDatabase,
-  IconSettings,
-  IconLayoutSidebar,
-  IconLayoutSidebarRight,
-  IconTriangleInverted,
-} from '@tabler/icons-react'
-import { severityColor } from './icons'
-import { api } from '../lib/api'
-import type { BinlogFile, StreamStatus, TypeCount } from '../lib/types'
-import styles from './Sidebar.module.css'
+  Braces,
+  FileText,
+  LayoutDashboard,
+  Layers,
+  List,
+  PanelLeft,
+  Radio,
+  Settings,
+  Table2,
+  TriangleAlert,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
+import { fmtBytes } from '../lib/format'
+import type { BinlogFile, StreamStatus } from '../lib/types'
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+const VIEWS = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'events', label: 'Events', icon: List },
+  { id: 'txns', label: 'Transactions', icon: Layers },
+  { id: 'tables', label: 'Tables', icon: Table2 },
+  { id: 'anomalies', label: 'Anomalies', icon: TriangleAlert },
+  { id: 'schema', label: 'Schema / DDL', icon: Braces },
+] as const
 
-function fmtSize(n: number): string {
-  if (n > 1 << 20) return (n / (1 << 20)).toFixed(1) + ' MB'
-  if (n > 1 << 10) return (n / (1 << 10)).toFixed(1) + ' KB'
-  return n + ' B'
-}
+export type WorkspaceView = (typeof VIEWS)[number]['id']
 
-const ROW_TYPES = new Set([
-  'WRITE_ROWS_V2',
-  'WRITE_ROWS_V1',
-  'UPDATE_ROWS_V2',
-  'UPDATE_ROWS_V1',
-  'DELETE_ROWS_V2',
-  'DELETE_ROWS_V1',
-])
-
-// ---------------------------------------------------------------------------
-// StateDot
-// ---------------------------------------------------------------------------
-
-/** Coloured dot indicating the file's indexing state. Pulse animation on
- *  "indexing" is handled by Sidebar.module.css so it never bleeds into global
- *  CSS. Reduced-motion preference disables the animation. */
-function StateDot({ state }: { state: string }) {
-  // Build the class string by composing the base + state class from the module.
-  const cls = [styles.st, styles[state as keyof typeof styles]].filter(Boolean).join(' ')
-  return <span className={cls} aria-label={state} />
-}
-
-// ---------------------------------------------------------------------------
-// TypeBreakdown
-// ---------------------------------------------------------------------------
-
-/** Per-type event count panel shown under the active file's NavLink. */
-function TypeBreakdown({ file }: { file: BinlogFile }) {
-  const [counts, setCounts] = useState<TypeCount[]>([])
-  const [err, setErr] = useState('')
-
-  useEffect(() => {
-    let live = true
-    api
-      .typeCounts(file.id)
-      .then((c) => {
-        if (live) {
-          setCounts(c)
-          setErr('')
-        }
-      })
-      .catch((e: unknown) => {
-        if (live) setErr(e instanceof Error ? e.message : String(e))
-      })
-    return () => {
-      live = false
-    }
-  }, [file.id, file.state])
-
-  if (err)
-    return (
-      <Text size="xs" c="dimmed" pl={24}>
-        counts unavailable
-      </Text>
-    )
-  if (counts.length === 0) {
-    return (
-      <Text size="xs" c="dimmed" pl={24}>
-        {file.state === 'ready' ? 'no events' : 'indexing…'}
-      </Text>
-    )
-  }
+function BrandMark() {
   return (
-    <Stack gap={1} pl={24} pr={8} pb={6} style={{ borderLeft: '2px solid var(--border)', marginLeft: 14 }}>
-      {counts.map((c) => (
-        <Box key={c.type_name}>
-          <Group justify="space-between" gap={8} wrap="nowrap">
-            <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
-              {c.type_name}
-            </Text>
-            <Text size="xs" style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
-              {c.count.toLocaleString()}
-            </Text>
-          </Group>
-          {ROW_TYPES.has(c.type_name) && c.rows_total > 0 && (
-            <Text size="xs" c="dimmed">
-              {c.rows_total.toLocaleString()} rows
-            </Text>
-          )}
-        </Box>
-      ))}
-    </Stack>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// StreamChip
-// ---------------------------------------------------------------------------
-
-/** Badge showing current remote-streaming state. Hidden when disabled. */
-function StreamChip({ status }: { status: StreamStatus }) {
-  if (status.state === 'disabled') return null
-  const tooltip = status.error ?? `${status.file}:${status.pos}`
-  const colorMap: Record<string, string> = {
-    streaming: 'green',
-    reconnecting: 'orange',
-    connecting: 'gray',
-    error: 'red',
-  }
-  const color = colorMap[status.state] ?? 'gray'
-  return (
-    <Tooltip label={tooltip} withArrow>
-      <Badge
-        size="xs"
-        color={color}
-        variant="light"
-        radius="xl"
-        mx={14}
-        mb={6}
-        role="status"
-        aria-label={`Stream: ${status.state}`}
-        style={{ fontFamily: 'var(--mono)', cursor: 'default', display: 'block', textTransform: 'none' }}
+    <span className="app-brand-icon">
+      <svg
+        className="app-brand-mark"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        aria-hidden="true"
       >
-        {status.state}
-      </Badge>
-    </Tooltip>
+        <path d="M4 6h16M4 12h10M4 18h14" strokeLinecap="round" />
+      </svg>
+    </span>
   )
 }
-
-// ---------------------------------------------------------------------------
-// SidebarProps
-// ---------------------------------------------------------------------------
 
 export interface SidebarProps {
   files: BinlogFile[]
   activeId: number
+  activeView?: WorkspaceView
+  viewHref?: (view: WorkspaceView) => string
+  onViewChange?: (view: WorkspaceView) => void
   collapsed: boolean
-  onToggle: () => void
+  onToggle: (pointer: boolean) => void
   onSelect: (id: number) => void
-  onSettings: () => void
-  onArchitecture: () => void
+  onSettings?: () => void
+  onArchitecture?: () => void
   streamStatus?: StreamStatus
+  indexConnection?: 'connecting' | 'connected' | 'reconnecting'
+  findingsState?: import('../lib/types').FindingsStatus
+  findingsCount?: number
 }
-
-// ---------------------------------------------------------------------------
-// Sidebar
-// ---------------------------------------------------------------------------
 
 export default function Sidebar({
   files,
   activeId,
+  activeView,
+  viewHref,
+  onViewChange,
   collapsed,
   onToggle,
   onSelect,
   onSettings,
-  onArchitecture,
   streamStatus,
+  indexConnection,
+  findingsState,
+  findingsCount,
 }: SidebarProps) {
-  // -------------------------------------------------------------------------
-  // Collapsed icon rail
-  // -------------------------------------------------------------------------
-  if (collapsed) {
-    return (
-      <Stack gap={2} align="center" py={12} h="100%">
-        <Tooltip label="Expand sidebar" position="right" withArrow>
-          <ActionIcon
-            variant="subtle"
-            color="gray"
-            size="sm"
-            onClick={onToggle}
-            aria-label="Expand sidebar"
-            aria-expanded={false}
+  const anomalyCount = findingsState
+    ? (findingsCount ?? 0)
+    : (files.find((file) => file.id === activeId)?.anomaly_count ?? 0)
+  const toggleLabel = collapsed ? 'Expand sidebar' : 'Collapse sidebar'
+  return (
+    <div className="workspace-rail" data-collapsed={collapsed}>
+      <div className="workspace-rail-header">
+        {!collapsed && (
+          <span className="app-brand">
+            <BrandMark />
+            <span>binsight</span>
+          </span>
+        )}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={toggleLabel}
+                aria-expanded={!collapsed}
+                onClick={(event) => onToggle(event.detail > 0)}
+              />
+            }
           >
-            <IconLayoutSidebarRight size={16} />
-          </ActionIcon>
+            {collapsed ? <BrandMark /> : <PanelLeft />}
+          </TooltipTrigger>
+          <TooltipPopup side="right">{toggleLabel}</TooltipPopup>
         </Tooltip>
-
-        {streamStatus && <StreamChip status={streamStatus} />}
-
-        <Stack gap={2} align="center" flex={1} style={{ width: '100%' }}>
-          {files.map((f) => {
-            const fileName = f.path.split('/').pop() ?? f.path
-            const tipText = `${fileName} — ${f.state}${f.anomaly_count ? ` · ${f.anomaly_count} anomalies` : ''}${f.remote ? ' · remote' : ''}`
-            return (
-              <Tooltip key={f.id} label={tipText} position="right" withArrow>
-                <Box
-                  style={{
-                    width: 32,
-                    height: 32,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderRadius: 6,
-                    cursor: 'pointer',
-                    position: 'relative',
-                    background: f.id === activeId ? 'var(--surface-active)' : 'transparent',
-                    boxShadow: f.id === activeId ? 'inset 2px 0 0 var(--accent)' : 'none',
-                  }}
-                  onClick={() => onSelect(f.id)}
-                  aria-label={tipText}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      onSelect(f.id)
-                    }
-                  }}
-                >
-                  <StateDot state={f.state} />
-                  {!!f.anomaly_count && (
-                    <IconTriangleInverted
-                      size={8}
-                      style={{ position: 'absolute', top: 2, right: 2, color: 'var(--orange)' }}
-                      aria-hidden="true"
-                    />
-                  )}
-                </Box>
+      </div>
+      {onViewChange && (
+        <nav className="workspace-views" aria-label="Views">
+          {VIEWS.map(({ id, label, icon: Icon }) => {
+            const link = (
+              <a
+                href={viewHref?.(id) ?? '?tab=' + id}
+                aria-current={activeView === id ? 'page' : undefined}
+                aria-label={label}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                  event.preventDefault()
+                  onViewChange(id)
+                }}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {!collapsed && <span>{label}</span>}
+                {!collapsed &&
+                  id === 'anomalies' &&
+                  (findingsState?.status === 'error' || findingsState?.status === 'stale' ? (
+                    <span className="workspace-view-count">
+                      {findingsState.status === 'error' ? 'Unavailable' : 'Out of date'}
+                    </span>
+                  ) : findingsState?.status !== 'loading' && anomalyCount > 0 ? (
+                    <span className="workspace-view-count">{anomalyCount}</span>
+                  ) : null)}
+              </a>
+            )
+            return collapsed ? (
+              <Tooltip key={id}>
+                <TooltipTrigger render={link} />
+                <TooltipPopup side="right">{label}</TooltipPopup>
               </Tooltip>
+            ) : (
+              <div key={id}>{link}</div>
             )
           })}
-        </Stack>
-
-        <Tooltip label="Architecture" position="right" withArrow>
-          <ActionIcon
-            variant="subtle"
-            color="gray"
-            size="sm"
-            onClick={onArchitecture}
-            aria-label="Open architecture overview"
-          >
-            <IconDatabase size={16} />
-          </ActionIcon>
-        </Tooltip>
-        <Tooltip label="Settings" position="right" withArrow>
-          <ActionIcon variant="subtle" color="gray" size="sm" onClick={onSettings} aria-label="Open settings">
-            <IconSettings size={16} />
-          </ActionIcon>
-        </Tooltip>
-      </Stack>
-    )
-  }
-
-  // -------------------------------------------------------------------------
-  // Expanded sidebar
-  // -------------------------------------------------------------------------
-  return (
-    <Stack gap={0} h="100%">
-      {/* Header row: "Files" label + collapse toggle */}
-      <Group justify="space-between" px={14} pb={8} pt={12} style={{ flexShrink: 0 }}>
-        <Text size="xs" c="dimmed" style={{ textTransform: 'uppercase', letterSpacing: '1.2px', fontWeight: 600 }}>
-          Files
-        </Text>
-        <Tooltip label="Collapse sidebar" withArrow>
-          <ActionIcon
-            variant="subtle"
-            color="gray"
-            size="sm"
-            onClick={onToggle}
-            aria-label="Collapse sidebar"
-            aria-expanded={true}
-          >
-            <IconLayoutSidebar size={16} />
-          </ActionIcon>
-        </Tooltip>
-      </Group>
-
-      {streamStatus && <StreamChip status={streamStatus} />}
-
-      {/* File list */}
-      <Stack gap={0} flex={1} style={{ overflowY: 'auto', minHeight: 0 }}>
-        {files.map((f) => {
-          const fileName = f.path.split('/').pop() ?? f.path
-          const tipText = f.error ? `${fileName} — error: ${f.error}` : f.path
-          const isActive = f.id === activeId
-
-          const rightSection = (
-            <Group gap={4} wrap="nowrap">
-              {f.state !== 'ready' && (
-                <Text
-                  size="xs"
-                  c={f.state === 'error' ? 'red' : 'dimmed'}
-                  style={{ textTransform: 'uppercase', flexShrink: 0 }}
-                >
-                  {f.state}
-                </Text>
-              )}
-              {!!f.anomaly_count && (
-                <Badge
-                  size="xs"
-                  color={severityColor(f.anomaly_max_severity ?? 'low')}
-                  variant="light"
-                  radius="xl"
-                  style={{ flexShrink: 0 }}
-                >
-                  {f.anomaly_count}
-                </Badge>
-              )}
-              {f.remote && (
-                <Badge size="xs" color="accent" variant="light" radius="xl" style={{ flexShrink: 0 }}>
-                  remote
-                </Badge>
-              )}
-            </Group>
-          )
-
+        </nav>
+      )}
+      <div className="workspace-files" aria-label="Binlog files">
+        {!collapsed && <div className="workspace-files-heading">Files</div>}
+        {files.map((file) => {
+          const name = file.path.split('/').pop() ?? file.path
+          const description = file.error ? name + ' - error: ' + file.error : name + ' - ' + file.state
+          const tooltip = (file.error ? description : file.path) + (file.remote ? ' · remote' : '')
           return (
-            <Box key={f.id}>
-              <Tooltip label={tipText} withArrow position="right" openDelay={600}>
-                <NavLink
-                  label={
-                    <Text
-                      size="sm"
-                      ff="monospace"
-                      style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                    >
-                      {fileName}
-                    </Text>
-                  }
-                  description={
-                    <Text size="xs" c="dimmed" ff="monospace">
-                      {fmtSize(f.size)}
-                    </Text>
-                  }
-                  leftSection={<StateDot state={f.state} />}
-                  rightSection={rightSection}
-                  active={isActive}
-                  onClick={() => onSelect(f.id)}
-                  aria-label={f.error ? `${fileName} — error: ${f.error}` : `${fileName} — ${f.state}`}
-                  styles={{
-                    root: {
-                      paddingLeft: 14,
-                      paddingRight: 8,
-                      borderLeft: isActive ? '2px solid var(--accent)' : '2px solid transparent',
-                    },
-                  }}
-                />
-              </Tooltip>
-              {isActive && f.magic_ok && <TypeBreakdown file={f} />}
-            </Box>
+            <Tooltip key={file.id}>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size={collapsed ? 'icon' : 'default'}
+                    aria-pressed={file.id === activeId}
+                    aria-label={description}
+                    className="workspace-file-entry"
+                    onClick={() => onSelect(file.id)}
+                  >
+                    {file.state === 'error' ? (
+                      <TriangleAlert className="workspace-file-error" aria-hidden="true" />
+                    ) : (
+                      <FileText aria-hidden="true" />
+                    )}
+                    {!collapsed && (
+                      <span className="workspace-file-entry-content">
+                        <span className="workspace-file-name">{name}</span>
+                        <span className="workspace-file-metadata">
+                          <span className="workspace-file-state" data-state={file.state}>
+                            {file.state}
+                          </span>
+                          {file.remote && <span>remote</span>}
+                          {!!file.anomaly_count && !onViewChange && <span>{file.anomaly_count}</span>}
+                          <span className="workspace-file-size">{fmtBytes(file.size)}</span>
+                        </span>
+                      </span>
+                    )}
+                  </Button>
+                }
+              />
+              <TooltipPopup side="right">{tooltip}</TooltipPopup>
+            </Tooltip>
           )
         })}
-      </Stack>
-
-      {/* Bottom nav links */}
-      <Box style={{ borderTop: '1px solid var(--border)', flexShrink: 0 }}>
-        <NavLink
-          label="Architecture"
-          leftSection={<IconDatabase size={14} />}
-          onClick={onArchitecture}
-          aria-label="Open architecture overview"
-          styles={{ root: { padding: '10px 14px' } }}
-        />
-        <NavLink
-          label="Settings"
-          leftSection={<IconSettings size={14} />}
-          onClick={onSettings}
-          aria-label="Open settings"
-          styles={{ root: { padding: '10px 14px' } }}
-        />
-      </Box>
-    </Stack>
+      </div>
+      {streamStatus && streamStatus.state !== 'disabled' && (
+        <div className="workspace-stream-status">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Badge
+                  variant={streamStatus.state === 'error' ? 'error' : 'secondary'}
+                  role="status"
+                  aria-label={'Stream: ' + streamStatus.state}
+                />
+              }
+            >
+              {collapsed ? <Radio size={14} /> : streamStatus.state}
+            </TooltipTrigger>
+            <TooltipPopup side="right">
+              {'Stream: ' + streamStatus.state + ' (' + (streamStatus.file || 'no file') + ':' + streamStatus.pos + ')'}
+            </TooltipPopup>
+          </Tooltip>
+        </div>
+      )}
+      {onSettings && (
+        <div className="workspace-rail-footer">
+          <Tooltip disabled={!collapsed}>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size={collapsed ? 'icon' : 'default'}
+                  className="workspace-settings-button"
+                  aria-label="Settings"
+                  onClick={onSettings}
+                />
+              }
+            >
+              <Settings /> {!collapsed && 'Settings'}
+            </TooltipTrigger>
+            <TooltipPopup side="right">Settings</TooltipPopup>
+          </Tooltip>
+        </div>
+      )}
+      {indexConnection && (
+        <div className="workspace-index-status" role="status">
+          <Radio size={14} aria-hidden="true" />
+          <span className={collapsed ? 'sr-only' : undefined}>{'Index updates ' + indexConnection}</span>
+        </div>
+      )}
+    </div>
   )
 }

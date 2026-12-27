@@ -109,11 +109,26 @@ const maxPageSize = 1000
 var validTimezone = map[string]bool{"utc": true, "local": true}
 
 type settingsRequest struct {
-	PageSize int                `json:"page_size"`
-	Timezone string             `json:"timezone"`
-	Roles    config.Roles       `json:"roles"`
-	Anomaly  anomaly.Thresholds `json:"anomaly"`
-	Stream   *config.Stream     `json:"stream"` // nil = untouched
+	PageSize int          `json:"page_size"`
+	Timezone string       `json:"timezone"`
+	Roles    config.Roles `json:"roles"`
+	Anomaly  struct {
+		TxnBytes   *int64 `json:"txn_bytes"`
+		TxnRows    *int64 `json:"txn_rows"`
+		TxnSeconds *int64 `json:"txn_seconds"`
+		EventRows  *int64 `json:"event_rows"`
+	} `json:"anomaly"`
+	Stream *config.Stream `json:"stream"` // nil = untouched
+}
+
+func updateThreshold(current int64, requested *int64, fallback int64) int64 {
+	if requested == nil || *requested < 0 {
+		return current
+	}
+	if *requested == 0 {
+		return fallback
+	}
+	return *requested
 }
 
 func (srv *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
@@ -122,26 +137,6 @@ func (srv *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid settings json: "+err.Error())
 		return
 	}
-	// validate roles against registry capabilities before persisting
-	if req.Roles.Indexer != "" {
-		if err := srv.reg.SetRole(adapter.RoleIndexer, req.Roles.Indexer); err != nil {
-			respondError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
-	if req.Roles.Detail != "" {
-		if err := srv.reg.SetRole(adapter.RoleDetail, req.Roles.Detail); err != nil {
-			respondError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
-	if len(req.Roles.Diff) > 0 {
-		if err := srv.reg.SetDiffSet(req.Roles.Diff); err != nil {
-			respondError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
-
 	if req.Stream != nil {
 		if req.Stream.Flavor == "" {
 			req.Stream.Flavor = "mysql"
@@ -165,11 +160,9 @@ func (srv *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Apply only user-settable fields; preserve boot-time fields (Port,
-	// DataDir, WatchDir) which are set via CLI args / env vars and must not
-	// be clobbered by a partial client payload.
+	// Serialize the read, durable write and publication of each partial update.
 	srv.cfgMu.Lock()
-	streamChanged := false
+	snapshot := *srv.cfg
 	if req.Stream != nil {
 		// An empty password means "keep the stored one" — redactSettings never
 		// hands it back, so a round-tripped payload would otherwise wipe it.
@@ -178,50 +171,49 @@ func (srv *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		// password can no longer be cleared through the API, only replaced;
 		// disabling streaming is the way to stop using it.
 		if req.Stream.Password == "" {
-			req.Stream.Password = srv.cfg.Stream.Password
+			req.Stream.Password = snapshot.Stream.Password
 		}
-		if *req.Stream != srv.cfg.Stream {
-			srv.cfg.Stream = *req.Stream
-			streamChanged = true
-		}
+		snapshot.Stream = *req.Stream
 	}
 	if req.PageSize > 0 {
-		if req.PageSize > maxPageSize {
-			req.PageSize = maxPageSize
-		}
-		srv.cfg.PageSize = req.PageSize
+		snapshot.PageSize = min(req.PageSize, maxPageSize)
 	}
 	// Only persist a recognised timezone mode; unknown values are ignored so a
 	// malformed client payload can never poison the stored setting.
 	if validTimezone[req.Timezone] {
-		srv.cfg.Timezone = req.Timezone
+		snapshot.Timezone = req.Timezone
 	}
 	if req.Roles.Indexer != "" {
-		srv.cfg.Roles.Indexer = req.Roles.Indexer
+		snapshot.Roles.Indexer = req.Roles.Indexer
 	}
 	if req.Roles.Detail != "" {
-		srv.cfg.Roles.Detail = req.Roles.Detail
+		snapshot.Roles.Detail = req.Roles.Detail
 	}
 	if len(req.Roles.Diff) > 0 {
-		srv.cfg.Roles.Diff = req.Roles.Diff
+		snapshot.Roles.Diff = req.Roles.Diff
 	}
-	if req.Anomaly.TxnBytes > 0 {
-		srv.cfg.Anomaly.TxnBytes = req.Anomaly.TxnBytes
+	defaults := anomaly.DefaultThresholds()
+	snapshot.Anomaly.TxnBytes = updateThreshold(snapshot.Anomaly.TxnBytes, req.Anomaly.TxnBytes, defaults.TxnBytes)
+	snapshot.Anomaly.TxnRows = updateThreshold(snapshot.Anomaly.TxnRows, req.Anomaly.TxnRows, defaults.TxnRows)
+	snapshot.Anomaly.TxnSeconds = updateThreshold(snapshot.Anomaly.TxnSeconds, req.Anomaly.TxnSeconds, defaults.TxnSeconds)
+	snapshot.Anomaly.EventRows = updateThreshold(snapshot.Anomaly.EventRows, req.Anomaly.EventRows, defaults.EventRows)
+	streamChanged := snapshot.Stream != srv.cfg.Stream
+	var saveErr error
+	err := srv.reg.UpdateRoles(req.Roles.Indexer, req.Roles.Detail, req.Roles.Diff, func() error {
+		saveErr = config.Save(srv.store, &snapshot)
+		return saveErr
+	})
+	if err == nil {
+		*srv.cfg = snapshot
 	}
-	if req.Anomaly.TxnRows > 0 {
-		srv.cfg.Anomaly.TxnRows = req.Anomaly.TxnRows
-	}
-	if req.Anomaly.TxnSeconds > 0 {
-		srv.cfg.Anomaly.TxnSeconds = req.Anomaly.TxnSeconds
-	}
-	if req.Anomaly.EventRows > 0 {
-		srv.cfg.Anomaly.EventRows = req.Anomaly.EventRows
-	}
-	snapshot := *srv.cfg
 	srv.cfgMu.Unlock()
 
-	if err := config.Save(srv.store, &snapshot); err != nil {
-		respondInternal(w, "save settings", err)
+	if saveErr != nil {
+		respondInternal(w, "save settings", saveErr)
+		return
+	}
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	srv.triggerDetectAll()
@@ -261,6 +253,10 @@ func (srv *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		delete(srv.sseSubs, ch)
 		srv.sseMu.Unlock()
 	}()
+	if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
+		return
+	}
+	flusher.Flush()
 	for {
 		select {
 		case <-r.Context().Done():

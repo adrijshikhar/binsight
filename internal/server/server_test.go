@@ -65,6 +65,51 @@ func get(t *testing.T, ts *httptest.Server, path string, into any) *http.Respons
 	return resp
 }
 
+func TestAPIRoutesDoNotServeUI(t *testing.T) {
+	handler := (&Server{}).Handler()
+	for _, path := range []string{"/", "/index.html"} {
+		req := httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusNotFound {
+			t.Errorf("GET %s returned %d, want %d", path, resp.Code, http.StatusNotFound)
+		}
+	}
+}
+
+func TestHealthReportsMountedUIAndVersion(t *testing.T) {
+	srv := &Server{}
+	for _, tc := range []struct {
+		mode    string
+		version string
+		handler http.Handler
+	}{
+		{mode: "api-only", version: "dev", handler: srv.Handler()},
+		{mode: "embedded", version: "v1.2.3", handler: srv.HandlerWithUI("v1.2.3")},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			resp := httptest.NewRecorder()
+			tc.handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "http://localhost/api/health", nil))
+			if resp.Code != http.StatusOK || resp.Header().Get("Content-Type") != "application/json" {
+				t.Fatalf("health returned %d %q, want 200 application/json", resp.Code, resp.Header().Get("Content-Type"))
+			}
+			var health map[string]string
+			if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+				t.Fatal(err)
+			}
+			if health["status"] != "ok" || health["version"] != tc.version || health["ui_mode"] != tc.mode {
+				t.Fatalf("health = %v, want ok, version %q, mode %q", health, tc.version, tc.mode)
+			}
+		})
+	}
+
+	resp := httptest.NewRecorder()
+	srv.HandlerWithUI("v1.2.3").ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "http://localhost/", nil))
+	if resp.Code != http.StatusOK || !strings.HasPrefix(resp.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("embedded root returned %d %q, want 200 text/html", resp.Code, resp.Header().Get("Content-Type"))
+	}
+}
+
 func TestFilesEndpoint(t *testing.T) {
 	_, ts := newTestServer(t)
 	var files []*store.File
