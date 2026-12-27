@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { XIcon } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
@@ -33,53 +33,66 @@ export interface DrawerProps {
  */
 export default function Drawer({ fileId, event, width, onResizeStart, onWidthChange, onClose }: DrawerProps) {
   const [tab, setTab] = useState<Tab>('details')
-  const [detail, setDetail] = useState<EventDetail | null>(null)
-  const [diff, setDiff] = useState<DiffResult | null>(null)
+  const [detailState, setDetail] = useState<{ fileId: number; pos: number; value: EventDetail } | null>(null)
+  const detail = detailState?.fileId === fileId && detailState.pos === event.pos ? detailState.value : null
+  const detailRequest = useRef(0)
+  const diffRequest = useRef(0)
+  const [copyError, setCopyError] = useState('')
+  const [diffState, setDiff] = useState<{ fileId: number; pos: number; value: DiffResult } | null>(null)
+  const diff = diffState?.fileId === fileId && diffState.pos === event.pos ? diffState.value : null
   // Per-tab error state: each tab tracks its own fetch error so the retry
   // button in the banner always targets the active tab's request.
   const [tabErr, setTabErr] = useState<Partial<Record<Tab, string>>>({})
 
   const setErr = (t: Tab, msg: string) => setTabErr((prev) => ({ ...prev, [t]: msg }))
   const clearErr = (t: Tab) => setTabErr((prev) => ({ ...prev, [t]: '' }))
-  const err = tabErr[tab] ?? ''
+  const err = tabErr[tab === 'json' ? 'details' : tab] ?? ''
 
   const fetchDetail = () => {
-    let cancelled = false
+    const request = ++detailRequest.current
+    setCopyError('')
     setDetail(null)
     setDiff(null)
     setTabErr({})
     api
       .detail(fileId, event.pos)
       .then((d) => {
-        if (!cancelled) setDetail(d)
+        if (request === detailRequest.current) setDetail({ fileId, pos: event.pos, value: d })
       })
       .catch((e: unknown) => {
-        if (!cancelled) setErr('details', e instanceof Error ? e.message : String(e))
+        if (request === detailRequest.current) setErr('details', e instanceof Error ? e.message : String(e))
       })
     return () => {
-      cancelled = true
+      if (request === detailRequest.current) detailRequest.current++
     }
   }
 
   const fetchDiff = () => {
-    let cancelled = false
+    const request = ++diffRequest.current
     clearErr('diff')
     api
       .diff(fileId, event.pos)
       .then((d) => {
-        if (!cancelled) setDiff(d)
+        if (request === diffRequest.current) setDiff({ fileId, pos: event.pos, value: d })
       })
       .catch((e: unknown) => {
-        if (!cancelled) setErr('diff', e instanceof Error ? e.message : String(e))
+        if (request === diffRequest.current) setErr('diff', e instanceof Error ? e.message : String(e))
       })
     return () => {
-      cancelled = true
+      if (request === diffRequest.current) diffRequest.current++
     }
   }
 
   // Reset panes and re-fetch details whenever the selected event changes.
   // Tab is intentionally NOT reset so navigating keeps the user on Hex/Diff/JSON.
-  useEffect(fetchDetail, [fileId, event.pos]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const cleanup = fetchDetail()
+    return () => {
+      cleanup()
+      detailRequest.current++
+      diffRequest.current++
+    }
+  }, [fileId, event.pos]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Lazy-fetch the diff pane the first time it is opened.
   useEffect(() => {
@@ -168,15 +181,15 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
             <WrapArrow /> uint32 end_log_pos overflow - this event crosses 4 GiB
           </div>
           <p>
-            This event&apos;s byte range spans the {fmtBytes(boundary)} ({boundary.toLocaleString()}) mark. The binlog
-            event header stores <code>end_log_pos</code> as a <strong>uint32</strong>, which wraps at 4 GiB, so on disk
-            the server records this event&apos;s end position as the small value below - not its real offset.
+            This event&apos;s byte range spans the {fmtBytes(boundary)} ({String(boundary)}) mark. The binlog event
+            header stores <code>end_log_pos</code> as a <strong>uint32</strong>, which wraps at 4 GiB, so on disk the
+            server records this event&apos;s end position as the small value below - not its real offset.
           </p>
           <KV
             pairs={[
-              ['True end offset (shown here)', event.end_pos.toLocaleString()],
-              ['On-disk end_log_pos (server, uint32)', wrappedEndPos.toLocaleString()],
-              ['4 GiB boundary crossed', boundary.toLocaleString()],
+              ['True end offset (shown here)', String(event.end_pos)],
+              ['On-disk end_log_pos (server, uint32)', String(wrappedEndPos)],
+              ['4 GiB boundary crossed', String(boundary)],
             ]}
           />
           <p>
@@ -222,7 +235,29 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
 
         <TabsPanel value="json" className="min-h-0 flex-1 overflow-auto p-4">
           {detail ? (
-            <pre className="whitespace-pre-wrap break-all">{JSON.stringify(detail, null, 2)}</pre>
+            <>
+              <Button
+                onClick={async () => {
+                  setCopyError('')
+                  const request = detailRequest.current
+                  try {
+                    await navigator.clipboard.writeText(detail.rawJSON ?? JSON.stringify(detail, null, 2))
+                  } catch {
+                    if (request === detailRequest.current) setCopyError('Could not copy JSON to clipboard.')
+                  }
+                }}
+              >
+                Copy JSON
+              </Button>
+              {copyError && (
+                <Alert variant="error" role="alert">
+                  {copyError}
+                </Alert>
+              )}
+              <pre className="whitespace-pre-wrap break-all" translate="no">
+                {detail.rawJSON ?? JSON.stringify(detail, null, 2)}
+              </pre>
+            </>
           ) : (
             <div>loading…</div>
           )}

@@ -3,7 +3,7 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import Drawer from './Drawer'
 import { api } from '../lib/api'
-import type { EventRow } from '../lib/types'
+import { ExactInteger, type EventRow } from '../lib/types'
 
 // jsdom doesn't implement matchMedia.
 Object.defineProperty(window, 'matchMedia', {
@@ -71,11 +71,7 @@ const BASE_EVENT: EventRow = {
 }
 
 function wrap(ui: React.ReactElement) {
-  return render(
-    <div data-theme="dark">
-      {ui}
-    </div>,
-  )
+  return render(<div data-theme="dark">{ui}</div>)
 }
 
 function makeProps(overrides: Partial<Parameters<typeof Drawer>[0]> = {}) {
@@ -230,6 +226,80 @@ describe('Drawer (stock Coss UI)', () => {
     await waitFor(() => {
       expect(vi.mocked(api.diff)).toHaveBeenCalledTimes(2)
     })
+  })
+
+  it('shares exact raw evidence and reports clipboard denial', async () => {
+    const rawJSON = '{"decoded":{"xid":18446744073709551615}}'
+    vi.mocked(api.detail).mockResolvedValueOnce({ header: { type_name: 'XID' }, decoded: { xid: 1 }, rawJSON } as never)
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    wrap(<Drawer {...makeProps()} />)
+    await screen.findByText('commit marker - closes the transaction')
+    fireEvent.click(screen.getByRole('tab', { name: /raw json/i }))
+    expect(await screen.findByText(rawJSON)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /copy/i }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(rawJSON))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/copy/i)
+    expect(api.detail).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports an unavailable clipboard', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    wrap(<Drawer {...makeProps()} />)
+    await screen.findByText('SELECT 1')
+    fireEvent.click(screen.getByRole('tab', { name: /raw json/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /copy/i }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/copy/i)
+  })
+
+  it('distinguishes exact integer changes from strings and null in row images', async () => {
+    vi.mocked(api.detail).mockResolvedValueOnce({
+      header: { type_name: 'UPDATE_ROWS_V2' },
+      decoded: {
+        rows: [
+          {
+            before: [
+              new ExactInteger('9007199254740992'),
+              '123',
+              null,
+              { amount: new ExactInteger('9007199254740992') },
+            ],
+            after: [new ExactInteger('9007199254740993'), 123, null, { amount: new ExactInteger('9007199254740993') }],
+          },
+        ],
+      },
+    } as never)
+    const { container } = wrap(<Drawer {...makeProps()} />)
+    await screen.findByText('9007199254740993')
+    expect(screen.getByText('9007199254740992')).toBeTruthy()
+    expect(screen.getByText('"123"')).toBeTruthy()
+    expect(screen.getAllByText('NULL')).toHaveLength(2)
+    expect(screen.getByText('{"amount":9007199254740993}')).toBeTruthy()
+    expect(container.querySelectorAll('[data-change="modified"]')).toHaveLength(3)
+  })
+
+  it('does not let an obsolete retry replace the next event', async () => {
+    let rejectOld!: (reason: Error) => void
+    vi.mocked(api.detail)
+      .mockRejectedValueOnce(new Error('first failure'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectOld = reject
+          }),
+      )
+      .mockResolvedValueOnce({ header: { type_name: 'QUERY' }, decoded: { sql: 'new event' } } as never)
+    const { rerender } = wrap(<Drawer {...makeProps()} />)
+    await screen.findByText('first failure')
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    rerender(
+      <div data-theme="dark">
+        <Drawer {...makeProps({ event: { ...BASE_EVENT, pos: 300 } })} />
+      </div>,
+    )
+    await screen.findByText('new event')
+    rejectOld(new Error('obsolete error'))
+    await waitFor(() => expect(screen.queryByText('obsolete error')).toBeNull())
   })
 
   it('adjusts width on ArrowLeft and ArrowRight keyboard events on resize handle with clamping', () => {

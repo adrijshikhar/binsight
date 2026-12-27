@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, apiUrl, eventQueryString } from './api'
-import { parseUrlState, buildUrlState } from './url'
+import realDetail from './detail-1547.fixture.json?raw'
 
 describe('eventQueryString', () => {
   it('includes only set params', () => {
@@ -38,66 +38,6 @@ describe('eventQueryString', () => {
   it('omits tail when not set', () => {
     const qs = eventQueryString({ file: 3, cursor: 100 })
     expect(new URLSearchParams(qs).has('tail')).toBe(false)
-  })
-})
-
-describe('URL state helpers (pure functions)', () => {
-  describe('buildUrlState', () => {
-    it('serialises file and tab', () => {
-      const qs = buildUrlState({ file: 42, tab: 'txns' })
-      const p = new URLSearchParams(qs)
-      expect(p.get('file')).toBe('42')
-      expect(p.get('tab')).toBe('txns')
-    })
-
-    it('serialises filter params', () => {
-      const qs = buildUrlState({ type: 'QUERY', db: 'mydb', table: 'orders', q: 'hello' })
-      const p = new URLSearchParams(qs)
-      expect(p.get('type')).toBe('QUERY')
-      expect(p.get('db')).toBe('mydb')
-      expect(p.get('table')).toBe('orders')
-      expect(p.get('q')).toBe('hello')
-    })
-
-    it('omits falsy/zero file', () => {
-      const qs = buildUrlState({ file: 0 })
-      expect(new URLSearchParams(qs).has('file')).toBe(false)
-    })
-
-    it('produces empty string when all fields absent', () => {
-      expect(buildUrlState({})).toBe('')
-    })
-  })
-
-  describe('parseUrlState', () => {
-    it('round-trips with buildUrlState', () => {
-      const state = { file: 7, tab: 'tables', type: 'QUERY', db: 'app', table: 'users', q: 'test' }
-      const parsed = parseUrlState(buildUrlState(state))
-      expect(parsed).toEqual(state)
-    })
-
-    it('returns empty object for empty string', () => {
-      expect(parseUrlState('')).toEqual({})
-    })
-
-    it('ignores non-positive file values', () => {
-      expect(parseUrlState('file=0').file).toBeUndefined()
-      expect(parseUrlState('file=-1').file).toBeUndefined()
-      expect(parseUrlState('file=abc').file).toBeUndefined()
-    })
-
-    it('handles partial state (only file)', () => {
-      const parsed = parseUrlState('file=5')
-      expect(parsed.file).toBe(5)
-      expect(parsed.tab).toBeUndefined()
-    })
-
-    it('handles partial state (only filters)', () => {
-      const parsed = parseUrlState('db=mydb&table=orders')
-      expect(parsed.file).toBeUndefined()
-      expect(parsed.db).toBe('mydb')
-      expect(parsed.table).toBe('orders')
-    })
   })
 })
 
@@ -164,10 +104,48 @@ describe('API transport', () => {
     expect(fetchMock.mock.calls).toEqual([
       ['https://example.test/api/events?file=7&q=a+b'],
       ['https://example.test/api/files/7/detect', { method: 'POST' }],
-      ['https://example.test/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) }],
+      [
+        'https://example.test/api/settings',
+        { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) },
+      ],
       ['https://example.test/api/rescan', { method: 'POST' }],
       ['https://example.test/api/files/7/reindex', { method: 'POST' }],
       ['https://example.test/api/stream/restart-from-current', { method: 'POST' }],
     ])
+  })
+})
+
+describe('exact event detail', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('retains the sample at position 1547', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(realDetail)))
+    const detail = await api.detail(3, 1547)
+    expect(detail.rawJSON).toBe(realDetail)
+    expect(String(detail.decoded?.rows?.[0].after?.[2])).toBe('9223372036854775807')
+    expect(String(detail.decoded?.rows?.[0].after?.[3])).toBe('18446744073709551615')
+  })
+  it('keeps escaped strings and JSON number grammar distinct from integer tokens', async () => {
+    const raw = String.raw`{"header":{"type_name":"XID"},"decoded":{"rows":[{"after":["\u005f_binsight_integer__9007199254740993", "escaped \"9007199254740993\"", 1e20, -0.5, 9007199254740993]}]}}`
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(raw)))
+    const detail = await api.detail(1, 1)
+    const values = detail.decoded?.rows?.[0].after
+    expect(values?.[0]).toBe('__binsight_integer__9007199254740993')
+    expect(values?.[1]).toBe('escaped "9007199254740993"')
+    expect(values?.[2]).toBe(1e20)
+    expect(values?.[3]).toBe(-0.5)
+    expect(String(values?.[4])).toBe('9007199254740993')
+  })
+  it('preserves integer tokens and keeps strings distinct', async () => {
+    const raw =
+      '{"header":{"type_name":"XID"},"decoded":{"xid":18446744073709551615,"rows":[{"before":[9007199254740992,"9007199254740992",null],"after":[9007199254740993,"9007199254740992",null]}]},"native":{"signed":-9223372036854775808}}'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(raw)))
+    const detail = await api.detail(1, 1547)
+    expect(detail.rawJSON).toBe(raw)
+    expect(String(detail.decoded?.xid)).toBe('18446744073709551615')
+    expect(String(detail.decoded?.rows?.[0].before?.[0])).toBe('9007199254740992')
+    expect(String(detail.decoded?.rows?.[0].after?.[0])).toBe('9007199254740993')
+    expect(detail.decoded?.rows?.[0].before?.[1]).toBe('9007199254740992')
+    expect(detail.decoded?.rows?.[0].before?.[2]).toBeNull()
+    expect(String((detail.native as { signed: unknown }).signed)).toBe('-9223372036854775808')
   })
 })

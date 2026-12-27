@@ -6,7 +6,8 @@ import { Card, CardPanel, CardDescription } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Table, TableBody, TableRow, TableCell } from '@/components/ui/table'
-import { fmtBytes } from '../lib/format'
+import { fmtBytes, fmtInt, fmtTimestamp } from '../lib/format'
+import { useDisplayPreferences } from '../lib/displayPreferences'
 import type { Bucket, TypeBytes } from '../lib/types'
 import { kindToDataAttr } from './KindBadge'
 
@@ -30,11 +31,6 @@ export function colorFor(type: string): string {
   return 'var(--muted-foreground)'
 }
 
-// bucket start ts is unix seconds; show wall-clock time.
-function fmtTime(t: number): string {
-  return new Date(t * 1000).toLocaleTimeString()
-}
-
 interface TipItem {
   value?: number | string
   name?: string
@@ -50,6 +46,7 @@ export function ChartTooltip({
   bytes = false,
   time = false,
   positiveOnly = false,
+  timezone = 'utc',
 }: {
   active?: boolean
   payload?: TipItem[]
@@ -57,6 +54,7 @@ export function ChartTooltip({
   bytes?: boolean
   time?: boolean
   positiveOnly?: boolean
+  timezone?: 'utc' | 'local'
 }) {
   if (!active || !payload) return null
   const items = positiveOnly ? payload.filter((p) => Number(p.value ?? 0) > 0) : payload
@@ -64,13 +62,13 @@ export function ChartTooltip({
   return (
     <Card>
       <CardPanel>
-        <CardDescription>{time ? fmtTime(Number(label)) : label}</CardDescription>
+        <CardDescription>{time ? fmtTimestamp(label == null ? undefined : Number(label), timezone) : label}</CardDescription>
         <Table>
           <TableBody>
             {items.map((p) => (
               <TableRow key={String(p.dataKey)}>
                 <TableCell>{p.name}</TableCell>
-                <TableCell>{bytes ? fmtBytes(Number(p.value)) : p.value}</TableCell>
+                <TableCell>{bytes ? fmtBytes(p.value == null ? undefined : Number(p.value)) : typeof p.value === 'number' ? fmtInt(p.value) : p.value}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -140,6 +138,8 @@ export interface MetricsChartsProps {
 // byte throughput, bytes-by-type) plus a full-width chart stacking every event
 // type over time. All data is pre-aggregated server-side.
 export default function MetricsCharts({ series, byType, onOpenType, loading, error, onRetry }: MetricsChartsProps) {
+  const { timezone } = useDisplayPreferences()
+  const fmtTime = (t: number) => fmtTimestamp(t, timezone)
   const [hidden, setHidden] = useState<Record<string, boolean>>({})
   const toggle = (key: string) => setHidden((h) => ({ ...h, [key]: !h[key] }))
 
@@ -147,7 +147,7 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
     return (
       <div className="flex w-full flex-col gap-4 p-4">
         <div className="flex flex-wrap gap-4">
-          {(['events over time', 'bytes/sec over time', 'bytes by type'] as const).map((title) => (
+          {(['events over time', 'bytes per time bucket', 'bytes by type'] as const).map((title) => (
             <div key={title} className="min-w-0 flex-1 basis-64" aria-busy="true">
               <div className="mb-2">{title}</div>
               <Skeleton className="h-60 w-full" aria-label="loading chart" />
@@ -235,19 +235,19 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
               <Label value="time" offset={-4} position="insideBottom" fill={MUTED} />
             </XAxis>
             <YAxis width="auto" padding={{ top: 12 }} {...AXIS} />
-            <Tooltip content={<ChartTooltip time />} />
+            <Tooltip content={<ChartTooltip time timezone={timezone} />} />
             <Bar dataKey="count" fill="var(--primary)" />
           </BarChart>
         </Panel>
 
-        <Panel title="bytes/sec over time" summary="Byte throughput over time">
+        <Panel title="bytes per time bucket" summary="Bytes per time bucket">
           <BarChart data={series} margin={{ top: 4, right: 8, bottom: 20, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
             <XAxis dataKey="t" tickFormatter={fmtTime} minTickGap={32} {...AXIS}>
               <Label value="time" offset={-4} position="insideBottom" fill={MUTED} />
             </XAxis>
             <YAxis tickFormatter={(v) => fmtBytes(Number(v))} width="auto" padding={{ top: 12 }} {...AXIS} />
-            <Tooltip content={<ChartTooltip time bytes />} />
+            <Tooltip content={<ChartTooltip time bytes timezone={timezone} />} />
             <Bar dataKey="bytes" fill="var(--primary)" />
           </BarChart>
         </Panel>
@@ -297,7 +297,7 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
             <Label value="time" offset={-2} position="insideBottom" fill={MUTED} />
           </XAxis>
           <YAxis width="auto" padding={{ top: 12 }} {...AXIS} />
-          <Tooltip content={<ChartTooltip time positiveOnly />} />
+          <Tooltip content={<ChartTooltip time positiveOnly timezone={timezone} />} />
           {/* Stack order: put DELETE (red) at bottom, WRITE (green) above it so they are not directly adjacent */}
           {allTypes
             .slice()

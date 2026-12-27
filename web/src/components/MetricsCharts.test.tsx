@@ -40,6 +40,12 @@ describe('MetricsCharts rendering', () => {
     expect(screen.getByText('1.0 KB')).toBeTruthy()
   })
 
+  it('shows the bucket byte sum and its timestamp in the selected clock', () => {
+    render(<ChartTooltip active bytes time timezone="utc" label={1704067200} payload={[{ name: 'bytes', dataKey: 'bytes', value: 2000 }]} />)
+    expect(screen.getByText('2.0 KB')).toBeTruthy()
+    expect(screen.getByText(new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC' }).format(1704067200000))).toBeTruthy()
+  })
+
   it('omits zero-count stack entries without hiding zero values in other charts', () => {
     const payload = [
       { name: 'QUERY', dataKey: 'QUERY', value: 0 },
@@ -85,7 +91,7 @@ describe('MetricsCharts rendering', () => {
     const chartImgs = container.querySelectorAll('[role="img"]')
     expect(chartImgs.length).toBe(4)
     expect(screen.getByText('events over time')).toBeTruthy()
-    expect(screen.getByText('bytes/sec over time')).toBeTruthy()
+    expect(screen.getByText('bytes per time bucket')).toBeTruthy()
     expect(screen.getByText('bytes by type')).toBeTruthy()
     expect(screen.getByText('event types over time')).toBeTruthy()
   })

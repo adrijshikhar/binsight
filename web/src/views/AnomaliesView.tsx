@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { fmtInt } from '../lib/format'
 import type { Anomaly, Severity } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
@@ -122,7 +123,7 @@ export default function AnomaliesView({ fileId, onOpenTxn, onOpenEvent }: Anomal
                   <TableCell>{a.detector}</TableCell>
                   <TableCell>{[a.db_name, a.table_name].filter(Boolean).join('.')}</TableCell>
                   <TableCell className="tabular-nums text-right">
-                    {a.threshold > 0 ? `${a.metric.toLocaleString()} / ${a.threshold.toLocaleString()}` : '-'}
+                    {a.threshold > 0 ? `${fmtInt(a.metric)} / ${fmtInt(a.threshold)}` : '-'}
                   </TableCell>
                   <TableCell className="max-w-72 truncate">{a.message || '-'}</TableCell>
                   <TableCell>

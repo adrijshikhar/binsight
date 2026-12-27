@@ -6,6 +6,7 @@ import SettingsView from './SettingsView'
 import { ToastProvider, toastManager } from '../components/ui/toast'
 import * as apiModule from '../lib/api'
 import type { Settings, AdapterInfo } from '../lib/types'
+import { DisplayPreferencesProvider, useDisplayPreferences } from '../lib/displayPreferences'
 
 const MOCK_SETTINGS: Settings = {
   port: 8080,
@@ -177,6 +178,94 @@ describe('SettingsView', () => {
     expect(typeof payload.anomaly.txn_bytes).toBe('number')
   })
 
+  it.each([1024, 1073741825, 0])('preserves untouched retention bytes %s in save and export', async (bytes) => {
+    vi.spyOn(apiModule.api, 'settings').mockResolvedValue({ ...MOCK_SETTINGS, stream: { ...MOCK_SETTINGS.stream, max_spool_bytes: bytes } })
+    const saveSpy = vi.spyOn(apiModule.api, 'saveSettings')
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    fireEvent.click(screen.getByRole('tab', { name: 'Backup & transfer' }))
+    const href = screen.getByRole('link', { name: /export json/i }).getAttribute('href')!
+    expect(JSON.parse(decodeURIComponent(href.split(',')[1])).stream.max_spool_bytes).toBe(bytes)
+    fireEvent.click(screen.getByRole('button', { name: /save settings/i }))
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledOnce())
+    expect(saveSpy.mock.calls[0][0].stream.max_spool_bytes).toBe(bytes)
+  })
+
+  it('loads display preferences once and publishes a successful save', async () => {
+    const settingsSpy = vi.spyOn(apiModule.api, 'settings')
+    vi.spyOn(apiModule.api, 'saveSettings').mockResolvedValue({ ...MOCK_SETTINGS, page_size: 250, timezone: 'local' })
+    function Consumer() {
+      const { page_size, timezone } = useDisplayPreferences()
+      return <span>{page_size} {timezone}</span>
+    }
+    wrap(<DisplayPreferencesProvider><Consumer /><SettingsView onClose={() => {}} /></DisplayPreferencesProvider>)
+    await waitForLoad()
+    expect(settingsSpy).toHaveBeenCalledOnce()
+    expect(screen.getByText('500 utc')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /save settings/i }))
+    await screen.findByText('250 local')
+    expect(settingsSpy).toHaveBeenCalledOnce()
+  })
+
+  it('uses defaults after a failed preference load and fetches once under StrictMode', async () => {
+    const settingsSpy = vi.spyOn(apiModule.api, 'settings').mockRejectedValue(new Error('offline'))
+    function Consumer() {
+      const { page_size, timezone, ready } = useDisplayPreferences()
+      return <span>{ready ? `${page_size} ${timezone}` : 'loading'}</span>
+    }
+    wrap(<React.StrictMode><DisplayPreferencesProvider><Consumer /></DisplayPreferencesProvider></React.StrictMode>)
+    await screen.findByText('500 utc')
+    expect(settingsSpy).toHaveBeenCalledOnce()
+  })
+
+  it('converts explicitly edited decimal GB to bytes', async () => {
+    const saveSpy = vi.spyOn(apiModule.api, 'saveSettings')
+    const user = userEvent.setup()
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    await user.click(screen.getByRole('tab', { name: 'Remote streaming' }))
+    const field = screen.getByRole('textbox', { name: /max spool \(GB\)/i })
+    await user.clear(field)
+    await user.type(field, '1.25')
+    await user.click(screen.getByRole('button', { name: /save settings/i }))
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledOnce())
+    expect(saveSpy.mock.calls[0][0].stream.max_spool_bytes).toBe(1250000000)
+  })
+
+  it('keeps saved display preferences when save fails', async () => {
+    vi.spyOn(apiModule.api, 'saveSettings').mockRejectedValue(new Error('offline'))
+    function Consumer() {
+      const { page_size } = useDisplayPreferences()
+      return <span>Saved page size: {page_size}</span>
+    }
+    const user = userEvent.setup()
+    wrap(<DisplayPreferencesProvider><Consumer /><SettingsView onClose={() => {}} /></DisplayPreferencesProvider>)
+    await waitForLoad()
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    const field = screen.getByRole('textbox', { name: /page size/i })
+    await user.clear(field)
+    await user.type(field, '750')
+    await user.click(screen.getByRole('button', { name: /save settings/i }))
+    await waitFor(() => expect(screen.getByText('Saved page size: 500')).toBeTruthy())
+    expect((field as HTMLInputElement).value).toBe('750')
+  })
+
+  it('does not fetch adapters while Settings is closed', async () => {
+    const adaptersSpy = vi.spyOn(apiModule.api, 'adapters')
+    wrap(<DisplayPreferencesProvider><SettingsView opened={false} onClose={() => {}} /></DisplayPreferencesProvider>)
+    await waitFor(() => expect(apiModule.api.settings).toHaveBeenCalledOnce())
+    expect(adaptersSpy).not.toHaveBeenCalled()
+  })
+
+  it('fetches adapters only when the adapters section is opened', async () => {
+    const adaptersSpy = vi.spyOn(apiModule.api, 'adapters')
+    wrap(<DisplayPreferencesProvider><SettingsView initialSection="display" onClose={() => {}} /></DisplayPreferencesProvider>)
+    await screen.findByRole('textbox', { name: /page size/i })
+    expect(adaptersSpy).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('tab', { name: 'Adapters & roles' }))
+    await waitFor(() => expect(adaptersSpy).toHaveBeenCalledOnce())
+  })
+
   it('switches to Watch tab and shows watch_dir', async () => {
     wrap(<SettingsView onClose={() => {}} />)
 
@@ -299,6 +388,30 @@ describe('SettingsView', () => {
     await waitFor(() => expect(restartSpy).toHaveBeenCalledOnce())
   })
 
+  it.each([
+    { ...MOCK_SETTINGS, stream: null },
+    { ...MOCK_SETTINGS, roles: { ...MOCK_SETTINGS.roles, diff: [42] } },
+    { ...MOCK_SETTINGS, anomaly: { ...MOCK_SETTINGS.anomaly, txn_rows: 'bad' } },
+  ])('rejects invalid nested imports without changing the current draft', async (invalid) => {
+    const user = userEvent.setup()
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    await user.click(screen.getByRole('tab', { name: 'Display' }))
+    const pageSize = screen.getByRole('textbox', { name: /page size/i })
+    await user.clear(pageSize)
+    await user.type(pageSize, '750')
+    await user.click(screen.getByRole('tab', { name: 'Backup & transfer' }))
+    const input = document.getElementById('import-json') as HTMLInputElement
+    const file = new File([''], 'settings.json', { type: 'application/json' })
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(JSON.stringify(invalid)) })
+    fireEvent.change(input, { target: { files: [file] } })
+    expect((await screen.findByRole('alert')).textContent).toContain('malformed settings')
+    const href = screen.getByRole('link', { name: /export json/i }).getAttribute('href')!
+    const exported = JSON.parse(decodeURIComponent(href.split(',')[1]))
+    expect(exported.page_size).toBe(750)
+    expect(exported.stream.max_spool_bytes).toBe(MOCK_SETTINGS.stream.max_spool_bytes)
+  })
+
   it('shows an inline error for malformed settings JSON imports', async () => {
     wrap(<SettingsView onClose={() => {}} />)
     await waitForLoad()
@@ -327,5 +440,23 @@ describe('SettingsView', () => {
       expect(exportLink.getAttribute('href')).toContain('data:application/json')
       expect(exportLink.getAttribute('download')).toBe('binsight-settings.json')
     })
+  })
+
+  it('preserves imported retention bytes on export and save', async () => {
+    const saveSpy = vi.spyOn(apiModule.api, 'saveSettings')
+    wrap(<SettingsView onClose={() => {}} />)
+    await waitForLoad()
+    fireEvent.click(screen.getByRole('tab', { name: 'Backup & transfer' }))
+    const imported = { ...MOCK_SETTINGS, stream: { ...MOCK_SETTINGS.stream, max_spool_bytes: 1073741825 } }
+    const file = new File([JSON.stringify(imported)], 'settings.json', { type: 'application/json' })
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(JSON.stringify(imported)) })
+    fireEvent.change(document.getElementById('import-json')!, { target: { files: [file] } })
+    await waitFor(() => {
+      const href = screen.getByRole('link', { name: /export json/i }).getAttribute('href')!
+      expect(JSON.parse(decodeURIComponent(href.split(',')[1])).stream.max_spool_bytes).toBe(1073741825)
+    })
+    fireEvent.click(screen.getByRole('button', { name: /save settings/i }))
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledOnce())
+    expect(saveSpy.mock.calls[0][0].stream.max_spool_bytes).toBe(1073741825)
   })
 })

@@ -70,6 +70,24 @@ describe('TxnsView', () => {
     })
   })
 
+  it('shows zero duration for completed transactions and no duration for incomplete ones', async () => {
+    vi.spyOn(apiModule.api, 'txns').mockResolvedValue([
+      { ...MOCK_TXNS[0], commit_ts: MOCK_TXNS[0].start_ts }, MOCK_TXNS[1],
+    ])
+    wrap(<TxnsView {...makeProps()} />)
+    await waitFor(() => screen.getByText('txn 1'))
+    const rows = document.querySelectorAll<HTMLTableRowElement>('tbody tr')
+    expect(rows[0].cells[3].textContent).toBe('0\u00a0s')
+    expect(rows[1].cells[3].textContent).toBe('-')
+  })
+
+  it('treats a zero commit timestamp as unavailable even for a committed record', async () => {
+    vi.spyOn(apiModule.api, 'txns').mockResolvedValue([{ ...MOCK_TXNS[0], commit_ts: 0 }])
+    wrap(<TxnsView {...makeProps()} />)
+    await waitFor(() => screen.getByText('txn 1'))
+    expect(document.querySelector<HTMLTableRowElement>('tbody tr')!.cells[3].textContent).toBe('-')
+  })
+
   it('shows status badges with committed and incomplete semantic variants', async () => {
     wrap(<TxnsView {...makeProps()} />)
     await waitFor(() => {

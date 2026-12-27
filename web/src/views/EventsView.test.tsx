@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { useState, useEffect } from 'react'
 import EventsView from './EventsView'
 import { SSEContext, type IndexEvent } from '../lib/sse'
 import type { EventRow, Severity } from '../lib/types'
+import { emptyFilters } from '../components/FilterBar'
 
 // jsdom doesn't implement matchMedia - Mantine's color-scheme hook needs it.
 Object.defineProperty(window, 'matchMedia', {
@@ -35,6 +36,9 @@ vi.mock('../lib/api', () => ({
   },
 }))
 
+const displayPreferences = { timezone: 'utc', page_size: 123, ready: true }
+vi.mock('../lib/displayPreferences', () => ({ useDisplayPreferences: () => displayPreferences }))
+
 // Pull the mocked api back in so we can assert on the spies.
 import { api } from '../lib/api'
 const eventsMock = api.events as unknown as ReturnType<typeof vi.fn>
@@ -47,23 +51,21 @@ const OTHER_FILE = 2
 // other props), so reusing the same object/function identities across rerenders
 // prevents spurious refetches that would otherwise come from new `[]`/closures
 // on every render.
+const STABLE_FILTERS = { ...emptyFilters, types: ['QUERY'], q: 'restored' }
 const STABLE_TXN_IDS: number[] = []
 const STABLE_SEVERITY = new Map<number, Severity>()
 const noopSelect = (_e: EventRow) => {}
-const noopConsume = () => {}
 const noopRemoveTxn = (_id: number) => {}
 
 function baseProps(fileId = ACTIVE_FILE) {
   return {
     fileId,
     txnIds: STABLE_TXN_IDS,
-    dbFilter: '',
-    tableFilter: '',
-    typeFilter: '',
+    filters: STABLE_FILTERS,
+    onFiltersChange: vi.fn(),
     selectedPos: -1,
     onSelect: noopSelect,
     posSeverity: STABLE_SEVERITY,
-    onConsumeFilters: noopConsume,
     onRemoveTxn: noopRemoveTxn,
   }
 }
@@ -108,10 +110,50 @@ async function settleInitialLoad() {
 
 describe('EventsView live mode', () => {
   beforeEach(() => {
-    eventsMock.mockClear()
+    eventsMock.mockReset().mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
     tablesMock.mockClear()
+    displayPreferences.timezone = 'utc'
+    displayPreferences.page_size = 123
+    displayPreferences.ready = true
     // Reset URL so writeUrlState/readUrlState don't leak filters across tests.
     window.history.replaceState(null, '', '/')
+  })
+
+  it('starts with controlled filters and the saved page size in normal and live requests', async () => {
+    renderView(null)
+    await settleInitialLoad()
+    expect(eventsMock.mock.calls[0][0]).toMatchObject({ type: 'QUERY', q: 'restored', limit: 123 })
+    fireEvent.click(followButton())
+    await waitFor(() => expect(eventsMock.mock.calls.some((c) => c[0]?.tail === 123)).toBe(true))
+  })
+
+  it('waits for saved preferences before requesting events', async () => {
+    displayPreferences.ready = false
+    const view = renderView(null)
+    expect(eventsMock).not.toHaveBeenCalled()
+    displayPreferences.ready = true
+    view.rerender(wrapEv(null))
+    await waitFor(() => expect(eventsMock.mock.calls[0][0].limit).toBe(123))
+  })
+
+  it('does not reload events when only the saved clock changes', async () => {
+    const view = renderView(null)
+    await settleInitialLoad()
+    const calls = eventsMock.mock.calls.length
+    displayPreferences.timezone = 'local'
+    view.rerender(wrapEv(null))
+    expect(eventsMock).toHaveBeenCalledTimes(calls)
+  })
+
+  it('ignores an old file response after switching files', async () => {
+    let resolveOld!: (page: object) => void
+    eventsMock.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+    const view = renderView(null, ACTIVE_FILE)
+    await settleInitialLoad()
+    view.rerender(wrapEv(null, OTHER_FILE))
+    await waitFor(() => expect(eventsMock.mock.calls.some((c) => c[0].file === OTHER_FILE)).toBe(true))
+    await act(async () => { resolveOld({ events: [], next_cursor: 0, total: 9876 }) })
+    expect(screen.queryByText(/9876/)).toBeNull()
   })
 
   it('1. toggling Follow issues a tail query (tail set, no cursor)', async () => {
