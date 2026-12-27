@@ -28,6 +28,8 @@ type File struct {
 	IndexedAt         string `json:"indexed_at"`
 	State             string `json:"state"`
 	Error             string `json:"error"`
+	// IndexRevision advances only after a successful full rebuild.
+	IndexRevision int64 `json:"index_revision"`
 	// Enrichment fields — NOT columns. Populated by handleListFiles from
 	// AnomalyFileSummary; absent from fileCols/scanFile/UpsertFile.
 	AnomalyCount       int64  `json:"anomaly_count"`
@@ -37,37 +39,47 @@ type File struct {
 	Remote bool `json:"remote"`
 }
 
+// FinishFullIndex atomically publishes a completed rebuild and its identity.
+func (s *Store) FinishFullIndex(f *File) error {
+	return s.upsertFile(f, true)
+}
+
 func (s *Store) UpsertFile(f *File) error {
+	return s.upsertFile(f, false)
+}
+
+func (s *Store) upsertFile(f *File, fullIndex bool) error {
 	f.IndexedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.DB.Exec(`
+	delta := 0
+	if fullIndex {
+		delta = 1
+	}
+	return s.DB.QueryRow(`
 		INSERT INTO files (path,size,magic_ok,format_version,server_version,checksum_algo,
-			indexed_by_adapter,adapter_version,last_indexed_offset,indexed_at,state,error)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+			indexed_by_adapter,adapter_version,last_indexed_offset,indexed_at,state,error,index_revision)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(path) DO UPDATE SET
 			size=excluded.size, magic_ok=excluded.magic_ok,
 			format_version=excluded.format_version, server_version=excluded.server_version,
 			checksum_algo=excluded.checksum_algo, indexed_by_adapter=excluded.indexed_by_adapter,
 			adapter_version=excluded.adapter_version, last_indexed_offset=excluded.last_indexed_offset,
-			indexed_at=excluded.indexed_at, state=excluded.state, error=excluded.error`,
+			indexed_at=excluded.indexed_at, state=excluded.state, error=excluded.error,
+			index_revision=files.index_revision+excluded.index_revision
+		RETURNING id,index_revision`,
 		f.Path, f.Size, f.MagicOK, f.FormatVersion, f.ServerVersion, f.ChecksumAlgo,
-		f.IndexedByAdapter, f.AdapterVersion, f.LastIndexedOffset, f.IndexedAt, f.State, f.Error)
-	if err != nil {
-		return err
-	}
-	// Resolve the row id by path — reliable for both insert and conflict-update.
-	return s.DB.QueryRow(`SELECT id FROM files WHERE path=?`, f.Path).Scan(&f.ID)
+		f.IndexedByAdapter, f.AdapterVersion, f.LastIndexedOffset, f.IndexedAt, f.State, f.Error, delta).Scan(&f.ID, &f.IndexRevision)
 }
 
 func scanFile(row interface{ Scan(...any) error }) (*File, error) {
 	var f File
 	err := row.Scan(&f.ID, &f.Path, &f.Size, &f.MagicOK, &f.FormatVersion, &f.ServerVersion,
 		&f.ChecksumAlgo, &f.IndexedByAdapter, &f.AdapterVersion, &f.LastIndexedOffset,
-		&f.IndexedAt, &f.State, &f.Error)
+		&f.IndexedAt, &f.State, &f.Error, &f.IndexRevision)
 	return &f, err
 }
 
 const fileCols = `id,path,size,magic_ok,format_version,server_version,checksum_algo,
-	indexed_by_adapter,adapter_version,last_indexed_offset,indexed_at,state,error`
+	indexed_by_adapter,adapter_version,last_indexed_offset,indexed_at,state,error,index_revision`
 
 func (s *Store) GetFile(id int64) (*File, error) {
 	return scanFile(s.DB.QueryRow(`SELECT `+fileCols+` FROM files WHERE id=?`, id))
@@ -186,10 +198,13 @@ func (s *Store) DedupeFiles() (int, error) {
 	}()
 	for _, duplicate := range toDelete {
 		// Keep accepted re-index intent when deleting a legacy duplicate row.
-		if _, err = tx.Exec(`INSERT INTO reindex_requests(file_id,error)
-			SELECT ?,error FROM reindex_requests WHERE file_id=?
-			ON CONFLICT(file_id) DO UPDATE SET error=CASE
-				WHEN reindex_requests.error='' OR excluded.error='' THEN '' ELSE reindex_requests.error END`,
+		if _, err = tx.Exec(`INSERT INTO reindex_requests(file_id,error,decoder)
+			SELECT ?,error,decoder FROM reindex_requests WHERE file_id=?
+			ON CONFLICT(file_id) DO UPDATE SET
+				error=CASE WHEN reindex_requests.error='' AND excluded.error='' AND reindex_requests.decoder<>excluded.decoder
+					THEN 'Conflicting queued indexers. Retry re-index.'
+					WHEN reindex_requests.error='' OR excluded.error='' THEN '' ELSE reindex_requests.error END,
+				decoder=CASE WHEN reindex_requests.error<>'' AND excluded.error='' THEN excluded.decoder ELSE reindex_requests.decoder END`,
 			duplicate.keepID, duplicate.id); err != nil {
 			return 0, err
 		}

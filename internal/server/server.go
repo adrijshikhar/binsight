@@ -105,19 +105,21 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 	if err != nil {
 		return fmt.Errorf("load reindex requests: %w", err)
 	}
-	pending := make(map[int64]bool)
-	for id, message := range requests {
-		if message == "" {
-			pending[id] = true
+	pending := make(map[int64]string)
+	for id, request := range requests {
+		if request.Error == "" {
+			pending[id] = request.Decoder
 		}
 	}
 	failRequest := func(id int64, message string) {
-		if !pending[id] {
+		decoder, exists := pending[id]
+		if !exists {
 			return
 		}
-		if err := srv.store.FailReindex(id, message); err != nil {
+		changed, err := srv.store.FailReindex(id, decoder, message)
+		if err != nil {
 			log.Printf("record reindex failure for file %d: %v", id, err)
-		} else {
+		} else if changed {
 			srv.broadcast(fmt.Sprintf(`{"type":"index_error","file_id":%d}`, id))
 		}
 		delete(pending, id)
@@ -169,13 +171,20 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 		// Size-equality is the change signal: a file REPLACED with different
 		// content of the exact same size is not detected (acceptable — binlogs
 		// are append-only in practice; a manual re-index covers the edge).
-		explicit := pending[f.ID]
+		requestedDecoder, explicit := pending[f.ID]
 		if !explicit && f.State == store.FileStateReady && f.LastIndexedOffset == d.Size {
 			continue // A new default applies to new files and explicit rebuilds.
 		}
 		// Preserve the existing prefix with its original decoder when a ready
 		// file grows, even if the configured default has since changed.
 		dec := defaultIndexer
+		if explicit && requestedDecoder != "" {
+			dec = srv.reg.Get(requestedDecoder)
+			if dec == nil || !dec.Capabilities().FullScan {
+				failRequest(f.ID, "Requested indexer is unavailable. Choose an indexer and retry.")
+				continue
+			}
+		}
 		canAppend := false
 		if !explicit && f.State == store.FileStateReady && f.LastIndexedOffset > adapter.BinlogHeaderEnd && d.Size > f.LastIndexedOffset {
 			if previous := srv.reg.Get(f.IndexedByAdapter); previous != nil && previous.Capabilities().ResumeDecode {
@@ -213,7 +222,7 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 			}
 		}
 		if explicit {
-			if err := srv.store.CompleteReindex(f.ID); err != nil {
+			if err := srv.store.CompleteReindex(f.ID, requestedDecoder); err != nil {
 				return fmt.Errorf("complete reindex for file %d: %w", f.ID, err)
 			}
 			delete(pending, f.ID)

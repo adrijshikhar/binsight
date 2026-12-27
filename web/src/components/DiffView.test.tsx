@@ -5,7 +5,6 @@ import userEvent from '@testing-library/user-event'
 import DiffView, { RowImages } from './DiffView'
 import type { DiffResult } from '../lib/types'
 
-// jsdom doesn't implement matchMedia - Mantine's color-scheme hook needs it.
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: (query: string) => ({

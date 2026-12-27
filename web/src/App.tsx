@@ -113,6 +113,33 @@ function remapTxnIds(ids: number[], aliases?: ReadonlyMap<number, number | null>
   return { mapped: [...mapped], removed }
 }
 
+type TransactionAliases = { to: number; ids: ReadonlyMap<number, number | null> }
+
+function translateTxnFilters(ids: number[], revision: number, aliases: TransactionAliases[]) {
+  let mapped = ids
+  let removed = 0
+  for (const entry of aliases) {
+    if (revision >= entry.to) continue
+    const result = remapTxnIds(mapped, entry.ids)
+    mapped = result.mapped
+    removed += result.removed
+    revision = entry.to
+  }
+  return { mapped, removed, revision }
+}
+
+function isRebuild(previous: BinlogFile, current: BinlogFile) {
+  if (previous.index_revision !== undefined && current.index_revision !== undefined)
+    return previous.index_revision !== current.index_revision
+  return (
+    current.indexed_by_adapter !== previous.indexed_by_adapter ||
+    current.last_indexed_offset < previous.last_indexed_offset ||
+    (current.size === previous.size &&
+      current.last_indexed_offset === previous.last_indexed_offset &&
+      current.indexed_at !== previous.indexed_at)
+  )
+}
+
 function beginResize(event: PointerEvent, update: (dx: number) => void) {
   event.preventDefault()
   const startX = event.clientX
@@ -195,7 +222,11 @@ export default function App() {
   txnIdsRef.current = txnIds
   const [removedTxnFilters, setRemovedTxnFilters] = useState(0)
   const [eventPos, setEventPos] = useState(initialUrl.event)
-  const [rebuiltRevision, setRebuiltRevision] = useState(0)
+  const [fileRebuilds, setFileRebuilds] = useState<Record<number, number>>({})
+  const rebuiltRevision = fileRebuilds[fileId] ?? 0
+  const txnFilterRevision = useRef(0)
+  const [txnAttempt, setTxnAttempt] = useState(0)
+  const [txnFetchError, setTxnFetchError] = useState<{ file: number; revision: number } | null>(null)
   const [selection, setSelection] = useState<{ event: EventRow; revision: number } | null>(null)
   const selected =
     selection?.revision === rebuiltRevision && selection.event.file_id === fileId && selection.event.pos === eventPos
@@ -206,9 +237,14 @@ export default function App() {
   const [orderedEvents, setOrderedEvents] = useState<EventRow[]>([])
   const [filesErr, setFilesErr] = useState('')
   const [lastIndexEvent, setLastIndexEvent] = useState<IndexEvent | null>(null)
+  const [completedIndex, setCompletedIndex] = useState<IndexEvent | null>(null)
   const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null)
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'reconnecting'>('connecting')
-  const [transactions, setTransactions] = useState<Txn[]>([])
+  const [txnSnapshot, setTxnSnapshot] = useState<{ file: number; revision: number; values: Txn[] }>()
+  const transactions = useMemo(
+    () => (txnSnapshot?.file === fileId && txnSnapshot.revision === rebuiltRevision ? txnSnapshot.values : []),
+    [txnSnapshot, fileId, rebuiltRevision],
+  )
   const [workspaceSettings, setWorkspaceSettings] = useState<Settings | null>(null)
   const [live, setLive] = useState(false)
   const [sidebar, setSidebar] = useState(loadPrefs)
@@ -289,11 +325,11 @@ export default function App() {
   const request = useRef(0)
   const fileListRequest = useRef(0)
   const availableFiles = useRef<BinlogFile[] | null>(null)
-  const lastReadyFile = useRef<BinlogFile | null>(null)
-  const knownTransactions = useRef(new Map<number, Map<number, Txn>>())
-  const rebuiltTransactions = useRef(new Map<number, Map<number, number | null>>())
-  const pendingTxnRebuild = useRef<number | null>(null)
-  const [eventsRevision, setEventsRevision] = useState(0)
+  const readyFiles = useRef(new Map<number, BinlogFile>())
+  const knownTransactions = useRef(new Map<number, { revision: number; byId: Map<number, Txn> }>())
+  const rebuiltTransactions = useRef(new Map<number, TransactionAliases[]>())
+  const historicalTxnFilters = useRef(new Map<number, Set<number>>())
+  const pendingIndexEvent = useRef<IndexEvent | null>(null)
   const [overviewRevisions, setOverviewRevisions] = useState<Record<number, number>>({})
   const shortcuts = useShortcutBindings()
   const overlayOpen = settingsOpen || architectureOpen || helpOpen
@@ -336,6 +372,7 @@ export default function App() {
     eventOrigin.current = null
     request.current += 1
     if (resetFilters) {
+      txnFilterRevision.current = 0
       setSeverity('')
       setTxnIds([])
       setFilters(emptyFilters)
@@ -348,8 +385,31 @@ export default function App() {
       .files()
       .then((next) => {
         if (requestId !== fileListRequest.current) return
+        const rebuilt: number[] = []
+        for (const item of next) {
+          if (item.state !== 'ready') continue
+          const previous = readyFiles.current.get(item.id)
+          if (previous && isRebuild(previous, item)) rebuilt.push(item.id)
+          readyFiles.current.set(item.id, item)
+        }
+        if (rebuilt.length) {
+          setFileRebuilds((revisions) => {
+            const updated = { ...revisions }
+            for (const id of rebuilt) updated[id] = (updated[id] ?? 0) + 1
+            return updated
+          })
+          if (chartEntry.current && rebuilt.includes(chartEntry.current.fileId)) {
+            chartEntry.current = null
+            setChartRestore(undefined)
+          }
+        }
         availableFiles.current = next
         setFiles(next)
+        if (pendingIndexEvent.current) {
+          setLastIndexEvent(pendingIndexEvent.current)
+          setCompletedIndex(pendingIndexEvent.current)
+          pendingIndexEvent.current = null
+        }
         setFilesLoaded(true)
         setFilesErr('')
         const fid = fileIdRef.current
@@ -379,9 +439,10 @@ export default function App() {
     source.onopen = () => {
       if (previouslyConnected && reconnecting) {
         clearTimeout(timer)
+        if (fileIdRef.current)
+          pendingIndexEvent.current = { type: 'reconnected', file_id: fileIdRef.current, seq: ++sequence }
         refreshFiles()
         pollStream()
-        if (fileIdRef.current) setLastIndexEvent({ type: 'reconnected', file_id: fileIdRef.current, seq: ++sequence })
       }
       previouslyConnected = true
       reconnecting = false
@@ -402,7 +463,13 @@ export default function App() {
         } else if (typeof message?.file_id === 'number' && typeof message.type === 'string') {
           const fileId = message.file_id
           const revision = ++sequence
-          setLastIndexEvent({ type: message.type, file_id: fileId, seq: revision })
+          const indexEvent = { type: message.type, file_id: fileId, seq: revision }
+          // Read file revisions before letting Events or transaction lookups refresh.
+          if (message.type === 'index_done') {
+            if (fileId === fileIdRef.current) pendingIndexEvent.current = indexEvent
+          } else {
+            setLastIndexEvent(indexEvent)
+          }
           if (message.type === 'index_done' || message.type === 'index_error') {
             setOverviewRevisions((revisions) => ({ ...revisions, [fileId]: revision }))
           }
@@ -439,63 +506,66 @@ export default function App() {
   useEffect(() => {
     if (lastIndexDone) setIndexRevision(lastIndexDone)
   }, [lastIndexDone])
+  const txnIndexRevision = completedIndex?.file_id === fileId ? completedIndex.seq : 0
   const file = files.find((item) => item.id === fileId)
-  const previousReady = lastReadyFile.current
-  const replacedIndex =
-    !!file &&
-    file.state === 'ready' &&
-    previousReady?.id === file.id &&
-    (file.indexed_by_adapter !== previousReady.indexed_by_adapter ||
-      file.last_indexed_offset < previousReady.last_indexed_offset ||
-      (file.size === previousReady.size &&
-        file.last_indexed_offset === previousReady.last_indexed_offset &&
-        file.indexed_at !== previousReady.indexed_at))
-  const rebuilding = file?.state === 'indexing' || replacedIndex
+  const rebuilding = file?.state === 'indexing'
+  const txnFiltersBlocked = txnIds.length > 0 && txnFilterRevision.current < rebuiltRevision
   const {
     findings: anomalies,
     state: findingsState,
     retry: retryFindings,
   } = useFindings(fileId, indexRevision, rebuiltRevision * 2 + (rebuilding ? 1 : 0), !rebuilding)
   useEffect(() => {
-    if (!fileId) return
+    if (!fileId || rebuilding || !['events', 'txns', 'anomalies'].includes(tab)) return
     let active = true
-    if (tab === 'events' || tab === 'txns' || tab === 'anomalies' || pendingTxnRebuild.current === fileId)
-      api
-        .txns(fileId)
-        .then((values) => {
-          if (!active || fileIdRef.current !== fileId) return
-          const current = values.filter((txn) => txn.file_id === fileId)
-          const known = knownTransactions.current.get(fileId) ?? new Map<number, Txn>()
-          if (pendingTxnRebuild.current === fileId) {
-            const replacements = transactionRebuildAliases(known, current)
-            const aliases = rebuiltTransactions.current.get(fileId) ?? new Map<number, number | null>()
-            for (const [source, target] of aliases) {
-              if (target !== null && replacements.has(target)) aliases.set(source, replacements.get(target)!)
-            }
-            for (const [source, target] of replacements) aliases.set(source, target)
-            rebuiltTransactions.current.set(fileId, aliases)
-            const ids = txnIdsRef.current
-            const { mapped, removed } = remapTxnIds(ids, replacements)
-            if (mapped.length !== ids.length || mapped.some((id, index) => id !== ids[index])) {
-              historyAction.current = 'replace'
-              setTxnIds(mapped)
-            }
-            if (removed) setRemovedTxnFilters(removed)
-            known.clear()
-            pendingTxnRebuild.current = null
-            setEventsRevision((revision) => revision + 1)
+    setTxnFetchError(null)
+    api
+      .txns(fileId)
+      .then((values) => {
+        if (!active || fileIdRef.current !== fileId) return
+        const current = values.filter((txn) => txn.file_id === fileId)
+        const known = knownTransactions.current.get(fileId)
+        const aliases = rebuiltTransactions.current.get(fileId) ?? []
+        if (rebuiltRevision > (known?.revision ?? 0)) {
+          const usedIds = historicalTxnFilters.current.get(fileId) ?? new Set<number>()
+          const previous = new Map<number, Txn>()
+          for (const id of usedIds) {
+            const txn = known?.byId.get(id)
+            if (txn) previous.set(id, txn)
           }
-          // A notification can expose fresh IDs before the file-list poll confirms the rebuild.
-          // Retain old identities until that confirmation and a successful replacement fetch.
-          for (const txn of current) if (!known.has(txn.id)) known.set(txn.id, txn)
-          knownTransactions.current.set(fileId, known)
-          setTransactions(current)
-        })
-        .catch(() => {})
+          const replacements = transactionRebuildAliases(previous, current)
+          for (const replacement of replacements.values()) {
+            if (replacement !== null) usedIds.add(replacement)
+          }
+          historicalTxnFilters.current.set(fileId, usedIds)
+          aliases.push({ to: rebuiltRevision, ids: replacements })
+          rebuiltTransactions.current.set(fileId, aliases)
+        }
+        const ids = txnIdsRef.current
+        if (txnFilterRevision.current < rebuiltRevision) {
+          const { mapped, removed } = translateTxnFilters(ids, txnFilterRevision.current, aliases)
+          txnFilterRevision.current = rebuiltRevision
+          if (mapped.length !== ids.length || mapped.some((id, index) => id !== ids[index])) {
+            historyAction.current = 'replace'
+            setTxnIds(mapped)
+          } else if (ids.length) {
+            historyAction.current = 'replace'
+            setHistoryRevision((value) => value + 1)
+          }
+          if (removed) setRemovedTxnFilters(removed)
+        }
+        const byId = known?.revision === rebuiltRevision ? known.byId : new Map<number, Txn>()
+        for (const txn of current) if (!byId.has(txn.id)) byId.set(txn.id, txn)
+        knownTransactions.current.set(fileId, { revision: rebuiltRevision, byId })
+        setTxnSnapshot({ file: fileId, revision: rebuiltRevision, values: current })
+      })
+      .catch(() => {
+        if (active) setTxnFetchError({ file: fileId, revision: rebuiltRevision })
+      })
     return () => {
       active = false
     }
-  }, [fileId, indexRevision, rebuiltRevision, tab])
+  }, [fileId, txnIndexRevision, rebuiltRevision, rebuilding, tab, txnAttempt])
 
   useEffect(() => {
     if (eventPos === undefined || !fileId || selected) return
@@ -536,14 +606,22 @@ export default function App() {
   useEffect(() => {
     const action = historyAction.current
     historyAction.current = 'push'
+    if (txnIds.length) {
+      const usedIds = historicalTxnFilters.current.get(fileId) ?? new Set<number>()
+      for (const id of txnIds) usedIds.add(id)
+      historicalTxnFilters.current.set(fileId, usedIds)
+    }
     if (action === 'pop') return
     if (action === 'replace') writeUrlState(urlState)
-    else {
-      pushUrlState(urlState)
-      if (tab === 'events' && eventViewRef.current?.file === fileId) {
-        window.history.replaceState({ ...window.history.state, binsightEvents: eventViewRef.current }, '')
-      }
-    }
+    else pushUrlState(urlState)
+    window.history.replaceState(
+      {
+        ...window.history.state,
+        ...(tab === 'events' && eventViewRef.current?.file === fileId && { binsightEvents: eventViewRef.current }),
+        binsightTxnRevision: txnFilterRevision.current,
+      },
+      '',
+    )
   }, [fileId, tab, eventPos, txnIds, filters, severity, historyRevision])
 
   useEffect(() => {
@@ -586,8 +664,17 @@ export default function App() {
       setSeverity(snapshot.severity ?? '')
       setFilters(readFilters(snapshot))
       const ids = readTxnIds(snapshot)
-      const aliases = rebuiltTransactions.current.get(id)
-      const { mapped, removed } = remapTxnIds(ids, aliases)
+      const revision = event.state?.binsightTxnRevision
+      const {
+        mapped,
+        removed,
+        revision: mappedRevision,
+      } = translateTxnFilters(
+        ids,
+        Number.isSafeInteger(revision) ? revision : 0,
+        rebuiltTransactions.current.get(id) ?? [],
+      )
+      txnFilterRevision.current = mappedRevision
       if (mapped.length !== ids.length || mapped.some((txnId, index) => txnId !== ids[index]))
         historyAction.current = 'replace'
       setTxnIds(mapped)
@@ -606,24 +693,6 @@ export default function App() {
     if (tab !== 'overview') setChartRestore(undefined)
   }, [tab])
 
-  useEffect(() => {
-    if (!file || file.state !== 'ready') return
-    const previous = lastReadyFile.current
-    lastReadyFile.current = file
-    if (previous?.id !== file.id) return
-    const replaced =
-      file.indexed_by_adapter !== previous.indexed_by_adapter ||
-      file.last_indexed_offset < previous.last_indexed_offset ||
-      (file.size === previous.size &&
-        file.last_indexed_offset === previous.last_indexed_offset &&
-        file.indexed_at !== previous.indexed_at)
-    if (replaced) {
-      chartEntry.current = null
-      setChartRestore(undefined)
-      pendingTxnRebuild.current = file.id
-      setRebuiltRevision((revision) => revision + 1)
-    }
-  }, [file])
   const { txnSeverity, posSeverity } = useMemo(() => {
     const txnSeverity = new Map<number, Severity>()
     const posSeverity = new Map<number, Severity>()
@@ -707,6 +776,7 @@ export default function App() {
   }
   const openTxn = (id: number) => {
     setFilters(emptyFilters)
+    txnFilterRevision.current = rebuiltRevision
     setTxnIds([id])
     setTab('events')
   }
@@ -856,7 +926,7 @@ export default function App() {
     eventViewRef.current = next
     window.history.replaceState({ ...window.history.state, binsightEvents: next }, '')
   }
-  const inspector = selected && !replacedIndex && (
+  const inspector = selected && (
     <div className="workspace-inspector" style={{ width: displayedDrawerWidth }}>
       <Drawer
         key={rebuiltRevision}
@@ -1103,6 +1173,7 @@ export default function App() {
               onFiltersChange={changeFilters}
               onChangeTxns={(ids) => {
                 clearEventForFilter()
+                if (!txnFiltersBlocked || ids.length === 0) txnFilterRevision.current = rebuiltRevision
                 setTxnIds(ids)
               }}
               onMissingResultsHelp={() => openHelp('missing')}
@@ -1110,9 +1181,17 @@ export default function App() {
               txnSeverity={txnSeverity}
               timezone={timezone}
               pageSize={workspaceSettings?.page_size}
-              rebuiltRevision={eventsRevision}
+              rebuiltRevision={rebuiltRevision}
+              txnFilterRecovery={
+                txnFiltersBlocked
+                  ? txnFetchError?.file === fileId && txnFetchError.revision === rebuiltRevision
+                    ? 'error'
+                    : 'loading'
+                  : undefined
+              }
+              onRetryTxnFilters={() => setTxnAttempt((value) => value + 1)}
               selectedPos={eventPos ?? -1}
-              selectedTimestamp={replacedIndex ? undefined : selected?.ts}
+              selectedTimestamp={selected?.ts}
               onSelect={(event) => {
                 if (!selected) {
                   eventOrigin.current = document.querySelector<HTMLElement>('[data-event-position="' + event.pos + '"]')

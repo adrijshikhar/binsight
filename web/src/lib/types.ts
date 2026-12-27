@@ -12,6 +12,7 @@ export interface BinlogFile {
   adapter_version: string
   last_indexed_offset: number
   indexed_at: string
+  index_revision?: number
   state: 'indexing' | 'ready' | 'error' | 'growing' | 'stale'
   error: string
   anomaly_count?: number

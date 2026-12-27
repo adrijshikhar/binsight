@@ -43,6 +43,8 @@ export interface EventsViewProps {
   timezone?: 'utc' | 'local'
   pageSize?: number
   rebuiltRevision?: number
+  txnFilterRecovery?: 'loading' | 'error'
+  onRetryTxnFilters?: () => void
   selectedPos: number
   selectedTimestamp?: number
   onSelect: (e: EventRow) => void
@@ -154,8 +156,13 @@ export default function EventsView(props: EventsViewProps) {
 
   const load = useCallback(
     (fromCursor: number, append: boolean, refresh = false, reveal = true) => {
-      if (!props.fileId) {
+      if (!props.fileId || props.txnFilterRecovery) {
         setLoading(false)
+        setEvents([])
+        setTotal(0)
+        setNextCursor(0)
+        setWindowed(false)
+        setErr('')
         return
       }
       setErr('')
@@ -234,7 +241,7 @@ export default function EventsView(props: EventsViewProps) {
           if (!append && loadGenRef.current === gen) setLoading(false)
         })
     },
-    [props.fileId, props.txnIds, filters, live, pageSize],
+    [props.fileId, props.txnIds, props.txnFilterRecovery, filters, live, pageSize],
   )
 
   useEffect(() => {
@@ -320,8 +327,8 @@ export default function EventsView(props: EventsViewProps) {
 
   const { onOrderedEvents } = props
   useEffect(() => {
-    onOrderedEvents?.(loading ? [] : flatEvents)
-  }, [flatEvents, loading, onOrderedEvents])
+    onOrderedEvents?.(loading || props.txnFilterRecovery ? [] : flatEvents)
+  }, [flatEvents, loading, onOrderedEvents, props.txnFilterRecovery])
 
   // Flatten into one linear list for the virtualizer
   const visualRows = useMemo<VisualRow<TxnGroup, EventRow>[]>(() => {
@@ -683,7 +690,7 @@ export default function EventsView(props: EventsViewProps) {
     filters.dbs.length > 0 ||
     filters.tables.length > 0 ||
     props.txnIds.length > 0
-  const emptyState = !err && (
+  const emptyState = !err && !props.txnFilterRecovery && (
     <Empty>
       <EmptyHeader>
         <EmptyTitle>
@@ -780,7 +787,25 @@ export default function EventsView(props: EventsViewProps) {
               )}
             </Alert>
           )}
-          {err && (
+          {props.txnFilterRecovery && (
+            <Alert
+              role={props.txnFilterRecovery === 'error' ? 'alert' : 'status'}
+              variant={props.txnFilterRecovery === 'error' ? 'error' : 'default'}
+              className="events-findings-alert"
+            >
+              <span>
+                {props.txnFilterRecovery === 'error'
+                  ? 'Transaction filters could not be verified for the rebuilt file.'
+                  : 'Verifying transaction filters for the rebuilt file...'}
+              </span>
+              {props.txnFilterRecovery === 'error' && (
+                <Button variant="outline" onClick={props.onRetryTxnFilters}>
+                  Retry transaction filters
+                </Button>
+              )}
+            </Alert>
+          )}
+          {err && !props.txnFilterRecovery && (
             <Alert variant="error" className="flex items-center justify-between">
               <span>{err}</span>
               <Button variant="outline" onClick={() => load(0, false, events.length > 0)}>
@@ -794,7 +819,7 @@ export default function EventsView(props: EventsViewProps) {
             </Alert>
           )}
           <EventsTable<TxnGroup, EventRow>
-            visualRows={visualRows}
+            visualRows={props.txnFilterRecovery ? [] : visualRows}
             renderEventRow={renderEventRow}
             renderGroupRow={renderGroupRow}
             colgroup={colgroup}
@@ -809,32 +834,36 @@ export default function EventsView(props: EventsViewProps) {
         </div>
         <footer className="events-status">
           <span>
-            {err && events.length === 0
-              ? 'Events unavailable'
-              : err
-                ? `${events.length} loaded ${events.length === 1 ? 'event' : 'events'} (may be out of date)`
-                : loading && events.length === 0
-                  ? 'Loading events'
-                  : `${eventCount} ${eventCount === 1 ? 'event' : 'events'}${live ? ' (live)' : ''}`}
+            {props.txnFilterRecovery
+              ? 'Events paused for transaction filters'
+              : err && events.length === 0
+                ? 'Events unavailable'
+                : err
+                  ? `${events.length} loaded ${events.length === 1 ? 'event' : 'events'} (may be out of date)`
+                  : loading && events.length === 0
+                    ? 'Loading events'
+                    : `${eventCount} ${eventCount === 1 ? 'event' : 'events'}${live ? ' (live)' : ''}`}
           </span>
-          <span>
-            {err && events.length === 0 ? (
-              'Transaction count unavailable'
-            ) : loading ? (
-              'Loading transactions'
-            ) : (
-              <>
-                {txnCount} {nextCursor > 0 || windowed || live || err ? 'loaded ' : ''}
-                {txnCount === 1 ? 'transaction' : 'transactions'}
-              </>
-            )}
-          </span>
-          {windowed && (
+          {!props.txnFilterRecovery && (
+            <span>
+              {err && events.length === 0 ? (
+                'Transaction count unavailable'
+              ) : loading ? (
+                'Loading transactions'
+              ) : (
+                <>
+                  {txnCount} {nextCursor > 0 || windowed || live || err ? 'loaded ' : ''}
+                  {txnCount === 1 ? 'transaction' : 'transactions'}
+                </>
+              )}
+            </span>
+          )}
+          {!props.txnFilterRecovery && windowed && (
             <Button variant="ghost" onClick={() => load(0, false, false, false)}>
               First page
             </Button>
           )}
-          {!loading && !live && nextCursor > 0 && (
+          {!props.txnFilterRecovery && !loading && !live && nextCursor > 0 && (
             <Button
               variant="ghost"
               onClick={() => load(nextCursor, true)}
@@ -845,7 +874,7 @@ export default function EventsView(props: EventsViewProps) {
           )}
           <div className="events-status-context">
             {hasSelection && <span className="events-status-value">Selected {props.selectedPos}</span>}
-            {!props.inspector && eventDate && (
+            {!props.txnFilterRecovery && !props.inspector && eventDate && (
               <span
                 className="events-status-value"
                 title={

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/adrijshikhar/binsight/internal/adapter"
 	"github.com/adrijshikhar/binsight/internal/store"
 )
 
@@ -36,11 +37,11 @@ func (srv *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, f := range files {
-		if message, queued := requests[f.ID]; queued && f.State != store.FileStateStale && f.MagicOK {
-			if message == "" {
+		if request, queued := requests[f.ID]; queued && f.State != store.FileStateStale && f.MagicOK {
+			if request.Error == "" {
 				f.State, f.Error = store.FileStateIndexing, ""
 			} else {
-				f.State, f.Error = store.FileStateError, message
+				f.State, f.Error = store.FileStateError, request.Error
 			}
 		}
 		f.Remote = srv.isSpoolPath(f.Path)
@@ -70,8 +71,17 @@ func (srv *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusConflict, "file is unavailable for re-indexing")
 		return
 	}
-	if err := srv.store.EnqueueReindex(r.Context(), id); err != nil {
+	decoder := srv.reg.ForRole(adapter.RoleIndexer)
+	if decoder == nil {
+		respondError(w, http.StatusServiceUnavailable, "indexer is unavailable")
+		return
+	}
+	if err := srv.store.EnqueueReindex(r.Context(), id, decoder.Name()); err != nil {
 		if r.Context().Err() != nil {
+			return
+		}
+		if errors.Is(err, store.ErrReindexDecoderConflict) {
+			respondError(w, http.StatusConflict, "Re-index is already queued with a different indexer. Wait for it to finish, then retry.")
 			return
 		}
 		respondInternal(w, "queue reindex", err)

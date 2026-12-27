@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -142,10 +143,10 @@ func TestQueuedReindexDiscoveryFailureAndRetry(t *testing.T) {
 func TestFailedReindexDoesNotMaskStaleOrAutomaticRecovery(t *testing.T) {
 	srv, files := queuedFixtures(t, 1)
 	file := files[0]
-	if err := srv.store.EnqueueReindex(context.Background(), file.ID); err != nil {
+	if err := srv.store.EnqueueReindex(context.Background(), file.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.FailReindex(file.ID, "previous failure"); err != nil {
+	if _, err := srv.store.FailReindex(file.ID, "", "previous failure"); err != nil {
 		t.Fatal(err)
 	}
 	file.State = store.FileStateStale
@@ -176,7 +177,7 @@ func TestQueuedReindexSurvivesStoreRestart(t *testing.T) {
 	srv, files := queuedFixtures(t, 2)
 	first := eventID(t, srv, files[0].ID)
 	other := eventID(t, srv, files[1].ID)
-	if err := srv.store.EnqueueReindex(context.Background(), files[0].ID); err != nil {
+	if err := srv.store.EnqueueReindex(context.Background(), files[0].ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	var seq int
@@ -384,5 +385,210 @@ func TestQueuedReindexOverlappingRequests(t *testing.T) {
 	drain()
 	if counts[files[0].ID] != 2 {
 		t.Fatalf("intentional later rebuild missing: %v", counts)
+	}
+}
+
+func TestReindexRejectsDifferentDecoderUntilActiveCompletes(t *testing.T) {
+	srv, files := queuedFixtures(t, 1)
+	first := &blockedReindexDecoder{Decoder: gomysql.New(), blocked: make(chan struct{}), release: make(chan struct{})}
+	second := alternateIndexer{gomysql.New()}
+	srv.reg.Register(first)
+	srv.reg.Register(second)
+	if err := srv.reg.SetRole(adapter.RoleIndexer, first.Name()); err != nil {
+		t.Fatal(err)
+	}
+	if got := postReindex(srv, files[0].ID); got != http.StatusAccepted {
+		t.Fatalf("first POST: %d", got)
+	}
+	select {
+	case <-first.blocked:
+	case <-time.After(time.Second):
+		t.Fatal("first decoder did not start")
+	}
+	release := sync.OnceFunc(func() { close(first.release) })
+	defer release()
+	if err := srv.reg.SetRole(adapter.RoleIndexer, second.Name()); err != nil {
+		t.Fatal(err)
+	}
+	if got := postReindex(srv, files[0].ID); got != http.StatusConflict {
+		t.Fatalf("different decoder POST = %d, want conflict", got)
+	}
+	release()
+	waitPendingClear(t, srv)
+	file, err := srv.store.GetFile(files[0].ID)
+	if err != nil || file.IndexedByAdapter != first.Name() {
+		t.Fatalf("first rebuild: %+v %v", file, err)
+	}
+	if got := postReindex(srv, files[0].ID); got != http.StatusAccepted {
+		t.Fatalf("retry POST: %d", got)
+	}
+	waitPendingClear(t, srv)
+	file, err = srv.store.GetFile(files[0].ID)
+	if err != nil || file.IndexedByAdapter != second.Name() {
+		t.Fatalf("second rebuild: %+v %v", file, err)
+	}
+}
+
+func TestQueuedReindexKeepsDecoderWhenDefaultChangesBeforeScan(t *testing.T) {
+	srv, files := queuedFixtures(t, 1)
+	first := alternateIndexer{gomysql.New()}
+	srv.reg.Register(first)
+	if err := srv.reg.SetRole(adapter.RoleIndexer, first.Name()); err != nil {
+		t.Fatal(err)
+	}
+	srv.scanMu.Lock()
+	if got := postReindex(srv, files[0].ID); got != http.StatusAccepted {
+		srv.scanMu.Unlock()
+		t.Fatalf("first POST: %d", got)
+	}
+	if err := srv.reg.SetRole(adapter.RoleIndexer, "go-mysql"); err != nil {
+		srv.scanMu.Unlock()
+		t.Fatal(err)
+	}
+	if got := postReindex(srv, files[0].ID); got != http.StatusConflict {
+		srv.scanMu.Unlock()
+		t.Fatalf("different decoder POST: %d", got)
+	}
+	srv.scanMu.Unlock()
+	waitPendingClear(t, srv)
+	file, err := srv.store.GetFile(files[0].ID)
+	if err != nil || file.IndexedByAdapter != first.Name() {
+		t.Fatalf("queued decoder changed: %+v %v", file, err)
+	}
+}
+
+func TestFileIndexRevisionTracksOnlySuccessfulFullRebuilds(t *testing.T) {
+	srv, files := queuedFixtures(t, 1)
+	readRevision := func() int64 {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/files", nil))
+		var listed []struct {
+			ID       int64 `json:"id"`
+			Revision int64 `json:"index_revision"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed) != 1 {
+			t.Fatalf("files: %s", rec.Body.String())
+		}
+		return listed[0].Revision
+	}
+	initial := readRevision()
+	if initial < 1 {
+		t.Fatalf("initial revision = %d", initial)
+	}
+	data, err := os.ReadFile(files[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := srv.store.QueryEvents(store.EventFilter{FileID: files[0].ID, Limit: 1})
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("events: %v", err)
+	}
+	if err := os.WriteFile(files[0].Path, data[:page.Events[0].EndPos], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.ScanAndIndex(); err != nil {
+		t.Fatal(err)
+	}
+	truncated := readRevision()
+	if truncated <= initial {
+		t.Fatalf("full rebuild did not advance revision: %d -> %d", initial, truncated)
+	}
+	if err := os.WriteFile(files[0].Path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.ScanAndIndex(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readRevision(); got != truncated {
+		t.Fatalf("append changed revision: %d -> %d", truncated, got)
+	}
+	if got := postReindex(srv, files[0].ID); got != http.StatusAccepted {
+		t.Fatalf("POST: %d", got)
+	}
+	waitPendingClear(t, srv)
+	full := readRevision()
+	if full <= truncated {
+		t.Fatalf("explicit rebuild did not advance: %d -> %d", truncated, full)
+	}
+	index := filepath.Join(srv.cfg.WatchDir, "binlog.index")
+	if err := os.WriteFile(index, []byte(strings.Repeat("x", 70000)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := postReindex(srv, files[0].ID); got != http.StatusAccepted {
+		t.Fatalf("failed POST: %d", got)
+	}
+	waitPendingClear(t, srv)
+	if got := readRevision(); got != full {
+		t.Fatalf("failed rebuild changed revision: %d -> %d", full, got)
+	}
+}
+
+type noResumeDecoder struct{ adapter.Decoder }
+
+func (d noResumeDecoder) Name() string { return "no-resume" }
+func (d noResumeDecoder) Capabilities() adapter.Capabilities {
+	c := d.Decoder.Capabilities()
+	c.ResumeDecode = false
+	return c
+}
+
+type failingReindexDecoder struct{ adapter.Decoder }
+
+func (d failingReindexDecoder) Name() string { return "failing-indexer" }
+func (d failingReindexDecoder) Decode(context.Context, adapter.Source, adapter.DecodeOpts) (adapter.EventStream, error) {
+	return nil, errors.New("decode failure")
+}
+
+func TestIndexRevisionAdvancesWhenGrowthRequiresFullRebuild(t *testing.T) {
+	srv, files := queuedFixtures(t, 1)
+	data, err := os.ReadFile(files[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := srv.store.QueryEvents(store.EventFilter{FileID: files[0].ID, Limit: 1})
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("events: %v", err)
+	}
+	if err := os.WriteFile(files[0].Path, data[:page.Events[0].EndPos], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.ScanAndIndex(); err != nil {
+		t.Fatal(err)
+	}
+	decoder := noResumeDecoder{gomysql.New()}
+	srv.reg.Register(decoder)
+	if err := srv.reg.SetRole(adapter.RoleIndexer, decoder.Name()); err != nil {
+		t.Fatal(err)
+	}
+	if got := postReindex(srv, files[0].ID); got != http.StatusAccepted {
+		t.Fatalf("POST: %d", got)
+	}
+	waitPendingClear(t, srv)
+	before, err := srv.store.GetFile(files[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files[0].Path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.ScanAndIndex(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := srv.store.GetFile(files[0].ID)
+	if err != nil || after.IndexRevision <= before.IndexRevision {
+		t.Fatalf("growth full revision: %+v -> %+v (%v)", before, after, err)
+	}
+	fail := failingReindexDecoder{gomysql.New()}
+	srv.reg.Register(fail)
+	if err := srv.reg.SetRole(adapter.RoleIndexer, fail.Name()); err != nil {
+		t.Fatal(err)
+	}
+	if got := postReindex(srv, files[0].ID); got != http.StatusAccepted {
+		t.Fatalf("failed POST: %d", got)
+	}
+	waitPendingClear(t, srv)
+	failed, err := srv.store.GetFile(files[0].ID)
+	if err != nil || failed.IndexRevision != after.IndexRevision {
+		t.Fatalf("failed rebuild changed revision: %+v %v", failed, err)
 	}
 }

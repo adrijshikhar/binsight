@@ -6,7 +6,6 @@ import { emptyFilters } from '../components/FilterBar'
 import { SSEContext, type IndexEvent } from '../lib/sse'
 import type { EventRow, Severity } from '../lib/types'
 
-// jsdom doesn't implement matchMedia - Mantine's color-scheme hook needs it.
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: vi.fn().mockImplementation((query: string) => ({
@@ -21,7 +20,6 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 })
 
-// jsdom doesn't implement ResizeObserver - Mantine's SegmentedControl/FloatingIndicator needs it.
 ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class ResizeObserver {
   observe() {}
   unobserve() {}

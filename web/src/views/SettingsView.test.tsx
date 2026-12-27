@@ -281,7 +281,7 @@ describe('SettingsView', () => {
     await user.type(returned, valid)
     expect(returned.getAttribute('aria-invalid')).toBe('false')
     expect(returned.getAttribute('aria-describedby')).toBeNull()
-    expect(save.disabled).toBe(false)
+    expect(save.disabled).toBe(true)
   })
 
   it('reflects the server threshold after saving zero to restore its default', async () => {
@@ -443,9 +443,9 @@ describe('SettingsView', () => {
   it('Save payload preserves stream nested shape with numeric types', async () => {
     const saveSpy = vi.spyOn(apiModule.api, 'saveSettings').mockResolvedValue({ ...MOCK_SETTINGS })
 
-    wrap(<SettingsView onClose={() => {}} />)
+    wrap(<SettingsView initialSection="display" onClose={() => {}} />)
 
-    await waitForLoad()
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Page size' }), { target: { value: '250' } })
 
     const saveBtn = screen.getByRole('button', { name: /save all changes/i })
     await act(async () => {
@@ -495,8 +495,8 @@ describe('SettingsView', () => {
 
   it('shows toast notification on save success', async () => {
     const toastSpy = vi.spyOn(toastManager, 'add')
-    wrap(<SettingsView onClose={() => {}} />)
-    await waitForLoad()
+    wrap(<SettingsView initialSection="display" onClose={() => {}} />)
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Page size' }), { target: { value: '250' } })
 
     const saveBtn = screen.getByRole('button', { name: /save all changes/i })
     await act(async () => {

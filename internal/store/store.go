@@ -24,6 +24,25 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	for _, column := range []struct{ table, name, ddl string }{
+		{"files", "index_revision", `ALTER TABLE files ADD COLUMN index_revision INTEGER NOT NULL DEFAULT 0`},
+		{"reindex_requests", "decoder", `ALTER TABLE reindex_requests ADD COLUMN decoder TEXT NOT NULL DEFAULT ''`},
+	} {
+		var count int
+		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, column.table, column.name).Scan(&count); err != nil {
+			db.Close()
+			return nil, err
+		}
+		if count == 0 {
+			if _, err := db.Exec(column.ddl); err != nil {
+				// Another opener may have added the column after our check.
+				if checkErr := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, column.table, column.name).Scan(&count); checkErr != nil || count == 0 {
+					db.Close()
+					return nil, err
+				}
+			}
+		}
+	}
 	return &Store{DB: db}, nil
 }
 

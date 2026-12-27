@@ -4,9 +4,8 @@ import userEvent from '@testing-library/user-event'
 import App from './App'
 import { ColorSchemeProvider } from './lib/colorScheme'
 import { api } from './lib/api'
-import type { BinlogFile, EventRow, Txn } from './lib/types'
+import type { BinlogFile, EventRow, Settings, Txn } from './lib/types'
 
-// jsdom doesn't implement matchMedia - Mantine's color-scheme hook needs it.
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: vi.fn().mockImplementation((query: string) => ({
@@ -21,7 +20,6 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 })
 
-// jsdom doesn't implement ResizeObserver - Mantine's SegmentedControl needs it.
 ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class ResizeObserver {
   observe() {}
   unobserve() {}
@@ -80,6 +78,7 @@ vi.mock('./lib/api', () => ({
       }),
     ),
     adapters: vi.fn(() => Promise.resolve([])),
+    saveSettings: vi.fn((settings: Settings) => Promise.resolve(settings)),
   },
 }))
 
@@ -541,6 +540,109 @@ describe('App - AppShell + tab routing', () => {
     expect(screen.getByText('Index updates connected')).toBeTruthy()
   })
 
+  it.each([false, true])(
+    'refreshes a rebuilt file while transaction lookup is unavailable (filter=%s)',
+    async (filtered) => {
+      const file = { id: 1, path: '/data/mysql-bin.000001', state: 'ready', size: 80, index_revision: 1 } as BinlogFile
+      const txn = { id: 14, file_id: 1, start_pos: 4, gtid: 'source:1' } as Txn
+      window.history.replaceState(null, '', '/?file=1&tab=events' + (filtered ? '&txn=14' : ''))
+      vi.mocked(api.files).mockResolvedValue([file])
+      vi.mocked(api.txns).mockResolvedValue([txn])
+      vi.mocked(api.events).mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
+      try {
+        await renderApp()
+        vi.mocked(api.events).mockClear()
+        vi.mocked(api.files).mockResolvedValue([{ ...file, size: 240, index_revision: 2 }])
+        vi.mocked(api.txns).mockRejectedValue(new Error('Transactions unavailable'))
+        act(() => {
+          MockEventSource.active.onopen?.()
+          MockEventSource.active.onerror?.(new Event('error'))
+          MockEventSource.active.onopen?.()
+        })
+        if (filtered) {
+          const retry = await screen.findByRole('button', { name: 'Retry transaction filters' })
+          expect(screen.queryByText('No events match these filters.')).toBeNull()
+          expect(api.events).not.toHaveBeenCalled()
+          vi.mocked(api.txns).mockResolvedValue([{ ...txn, id: 24 }])
+          fireEvent.click(retry)
+          await waitFor(() => expect(api.events).toHaveBeenCalledWith(expect.objectContaining({ txn: '24' })))
+          expect(new URLSearchParams(location.search).get('txn')).toBe('24')
+        } else {
+          await waitFor(() => expect(api.events).toHaveBeenCalledWith(expect.objectContaining({ file: 1 })))
+        }
+      } finally {
+        vi.mocked(api.txns).mockResolvedValue([])
+      }
+    },
+  )
+
+  it('does not pause transaction-filtered events on an append with the same index revision', async () => {
+    const file = { id: 1, path: '/data/mysql-bin.000001', state: 'ready', size: 80, index_revision: 4 } as BinlogFile
+    const txn = { id: 14, file_id: 1, start_pos: 4, gtid: 'source:1' } as Txn
+    window.history.replaceState(null, '', '/?file=1&tab=events&txn=14')
+    vi.mocked(api.files).mockResolvedValue([file])
+    vi.mocked(api.txns).mockResolvedValue([txn])
+    try {
+      await renderApp()
+      vi.mocked(api.txns).mockClear()
+      vi.mocked(api.txns).mockRejectedValue(new Error('Transactions unavailable'))
+      vi.mocked(api.files).mockResolvedValue([{ ...file, size: 240, last_indexed_offset: 240 }])
+      await act(async () => {
+        MockEventSource.active.onopen?.()
+        MockEventSource.active.onerror?.(new Event('error'))
+        MockEventSource.active.onopen?.()
+      })
+      await waitFor(() => expect(api.txns).toHaveBeenCalledWith(1))
+      expect(screen.queryByRole('button', { name: 'Retry transaction filters' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Remove Txn 1 filter' })).toBeTruthy()
+      expect(new URLSearchParams(location.search).get('txn')).toBe('14')
+    } finally {
+      vi.mocked(api.txns).mockResolvedValue([])
+    }
+  })
+
+  it('restores transaction filters when Back returns to a file rebuilt in the background', async () => {
+    const fileA = { id: 1, path: '/data/a.binlog', state: 'ready', size: 80, index_revision: 1 } as BinlogFile
+    const fileB = { ...fileA, id: 2, path: '/data/b.binlog' }
+    const txn = { id: 14, file_id: 1, start_pos: 4, gtid: 'source:1' } as Txn
+    const originalUrl = '/?file=1&tab=events&txn=14&db=example'
+    window.history.replaceState(null, '', originalUrl)
+    vi.mocked(api.files).mockResolvedValue([fileA, fileB])
+    vi.mocked(api.txns).mockImplementation(async (id) => (id === 1 ? [txn] : []))
+    try {
+      await renderApp()
+      expect(await screen.findByRole('button', { name: 'Remove Txn 1 filter' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'b.binlog - ready' }))
+      await waitFor(() => expect(new URLSearchParams(location.search).get('file')).toBe('2'))
+
+      vi.mocked(api.files).mockResolvedValue([
+        { ...fileA, size: 240, index_revision: 2 },
+        { ...fileB, size: 96, index_revision: 2 },
+      ])
+      vi.mocked(api.txns).mockImplementation(async (id) => (id === 1 ? [{ ...txn, id: 24 }] : []))
+      await act(async () => {
+        MockEventSource.active.onopen?.()
+        MockEventSource.active.onerror?.(new Event('error'))
+        MockEventSource.active.onopen?.()
+      })
+
+      vi.mocked(api.events).mockClear()
+      await act(
+        () =>
+          new Promise<void>((resolve) => {
+            window.addEventListener('popstate', () => resolve(), { once: true })
+            history.back()
+          }),
+      )
+      await waitFor(() => expect(new URLSearchParams(location.search).get('txn')).toBe('24'))
+      expect(new URLSearchParams(location.search).get('db')).toBe('example')
+      expect(api.events).not.toHaveBeenCalledWith(expect.objectContaining({ file: 1, txn: '14' }))
+      expect(api.events).toHaveBeenCalledWith(expect.objectContaining({ file: 1, txn: '24' }))
+    } finally {
+      vi.mocked(api.txns).mockResolvedValue([])
+    }
+  })
+
   it('replaces verified transaction IDs after a rebuild without changing the other filters', async () => {
     const oldUrl = '/?file=3&tab=events&txn=14,15,16,90&db=corpus&type=UPDATE_ROWS_V2&event=4791'
     window.history.replaceState(null, '', oldUrl)
@@ -627,6 +729,40 @@ describe('App - AppShell + tab routing', () => {
     expect(api.events).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ file: 1, cursor: 0 }))
   })
 
+  it('reloads settings on a fresh open and disables an unchanged save', async () => {
+    vi.mocked(api.saveSettings).mockClear()
+    await renderApp()
+    const trigger = screen.getByRole('button', { name: 'Settings' })
+    fireEvent.click(trigger)
+    const original = await screen.findByRole('button', { name: 'Save all changes' })
+    expect((original as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(original)
+    expect(api.saveSettings).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull())
+    const settings = await api.settings()
+    vi.mocked(api.settings).mockResolvedValueOnce({
+      ...settings,
+      page_size: 275,
+      stream: { ...settings.stream, host: 'updated.local' },
+    })
+    fireEvent.click(trigger)
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    fireEvent.click(await within(dialog).findByRole('tab', { name: 'Display' }))
+    const size = within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Page size' })
+    expect(size.value).toBe('275')
+    fireEvent.change(size, { target: { value: '325' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save all changes' }))
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          page_size: 325,
+          stream: expect.objectContaining({ host: 'updated.local' }),
+        }),
+      ),
+    )
+  })
+
   it('opens Settings and the separate Architecture dialog', async () => {
     const user = userEvent.setup()
     await renderApp()
@@ -648,6 +784,7 @@ describe('App - AppShell + tab routing', () => {
     await user.clear(size)
     await user.type(size, '250')
 
+    vi.mocked(api.settings).mockClear()
     await user.click(within(modal).getByRole('button', { name: 'Architecture' }))
     const architecture = await screen.findByRole('dialog', { name: 'Architecture' })
     expect(within(architecture).getAllByRole('heading', { name: 'Architecture' })).toHaveLength(1)
@@ -659,6 +796,7 @@ describe('App - AppShell + tab routing', () => {
       expect(document.activeElement).toBe(within(settings).getByRole('button', { name: 'Architecture' })),
     )
     expect((within(settings).getByRole('textbox', { name: 'Page size' }) as HTMLInputElement).value).toBe('250')
+    expect(api.settings).not.toHaveBeenCalled()
     await user.click(within(settings).getByRole('button', { name: 'Cancel' }))
     await user.click(screen.getByRole('button', { name: 'Discard changes' }))
     expect(screen.getByRole('link', { name: 'Events' }).getAttribute('aria-current')).toBe('page')

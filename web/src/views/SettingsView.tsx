@@ -244,7 +244,13 @@ export default function SettingsView(props: SettingsViewProps) {
   const adapters = loadedAdapters ?? []
 
   useLayoutEffect(() => {
-    if (opened && !returningFromArchitecture.current) setActive(props.initialSection ?? 'decoding')
+    if (returningFromArchitecture.current) return
+    if (opened) setActive(props.initialSection ?? 'decoding')
+    else {
+      savedSettings.current = null
+      setSettings(null)
+      setLoadError('')
+    }
   }, [opened, props.initialSection])
 
   useLayoutEffect(() => {
@@ -495,7 +501,7 @@ export default function SettingsView(props: SettingsViewProps) {
   }
 
   const save = async (file?: BinlogFile) => {
-    if (!canSave || busy || !payload || (scheduleError && !serverDirty && !localDirty)) return
+    if (!canSave || busy || !payload || (!serverDirty && !localDirty)) return
     setPending('save')
     try {
       const browserOnly = localDraft && !serverDirty
@@ -526,6 +532,7 @@ export default function SettingsView(props: SettingsViewProps) {
   }
 
   const requestSave = () => {
+    if (!canSave || busy || (!serverDirty && !localDirty)) return
     if (indexerChanged) confirm({ kind: 'indexer', file: eligibleFile })
     else void save()
   }
@@ -1339,7 +1346,7 @@ export default function SettingsView(props: SettingsViewProps) {
               <ActionButton
                 action={saveError ? 'retry' : 'save'}
                 onClick={requestSave}
-                disabled={busy || !canSave || Boolean(scheduleError && !serverDirty && !localDirty)}
+                disabled={busy || !canSave || (!serverDirty && !localDirty)}
               >
                 {pending === 'save' ? 'Saving...' : saveError ? 'Retry' : 'Save all changes'}
               </ActionButton>
