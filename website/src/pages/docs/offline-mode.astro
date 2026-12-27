@@ -1,6 +1,5 @@
 ---
 import DocsLayout from '../../layouts/DocsLayout.astro';
-import CodeBlock from '../../components/ui/CodeBlock.astro';
 
 const headings = [
   { depth: 2, slug: 'how-it-works', text: 'How Offline Mode Works' },
@@ -52,13 +51,8 @@ const headings = [
 
   <h2 id="sqlite-index">Zero-Config SQLite Index</h2>
   <p>
-    The index lives in your user home directory and requires zero configuration. To wipe the cache and force a complete re-index of a directory:
+    The CLI stores its index in <code>~/.binsight/index.db</code> by default. Set <code>BINSIGHT_DATA_DIR</code> or use <code>--data-dir</code> to choose a separate directory.
   </p>
-  <CodeBlock
-    code="binsight serve --clean-index /var/lib/mysql"
-    lang="bash"
-    title="Terminal"
-  />
 
   <h2 id="air-gapped">Air-Gapped Compliance</h2>
   <p>
@@ -67,6 +61,6 @@ const headings = [
   <ul>
     <li>Binsight opens binlog files with <code>O_RDONLY</code> permissions.</li>
     <li>Binsight makes zero outbound telemetry or analytics calls.</li>
-    <li>The web UI assets (HTML, CSS, JS, fonts) are embedded directly into the Go binary at compile time—no CDN requests are performed during execution.</li>
+    <li>Packaged releases embed the web UI assets (HTML, CSS, JS, fonts) in the Go binary and do not require CDN requests.</li>
   </ul>
 </DocsLayout>

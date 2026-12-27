@@ -1,10 +1,12 @@
 package server
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -32,7 +34,7 @@ func loopbackHost(host string) bool {
 		h = host // no port present
 	}
 	h = strings.Trim(h, "[]") // bare IPv6 literal
-	if h == "localhost" {
+	if strings.EqualFold(h, "localhost") {
 		return true
 	}
 	ip := net.ParseIP(h)
@@ -63,21 +65,59 @@ func crossOrigin(req *http.Request) bool {
 // guardBrowser refuses requests a hostile web page could aim at this
 // unauthenticated local server.
 //
-// The Host allowlist is dropped when BINSIGHT_BIND is set: the operator has then
+// The Host allowlist is dropped for a non-loopback bind: the operator has then
 // deliberately exposed the server behind a trusted network or reverse proxy,
 // where a non-loopback (or proxy-rewritten) Host is the norm. Making the check
 // unsatisfiable there would just break the documented deployment.
 func guardBrowser(next http.Handler) http.Handler {
-	checkHost := os.Getenv("BINSIGHT_BIND") == "" // boot-time; see cmd/binsight/main.go
+	h, _ := guardDevCORS(next, os.Getenv("BINSIGHT_BIND"), nil)
+	return h
+}
+
+func guardDevCORS(next http.Handler, bind string, origins []string) (http.Handler, error) {
+	allowed := make(map[string]bool, len(origins))
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || u.String() != origin || u.Hostname() == "" || strings.Contains(u.Host, "*") || strings.HasSuffix(u.Host, ":") {
+			return nil, fmt.Errorf("invalid development CORS origin %q", origin)
+		}
+		if port := u.Port(); port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 {
+				return nil, fmt.Errorf("invalid development CORS origin %q", origin)
+			}
+		}
+		allowed[origin] = true
+	}
+	checkHost := bind == "" || loopbackHost(bind) || strings.EqualFold(bind, "localhost.")
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if checkHost && !loopbackHost(req.Host) {
 			respondError(w, http.StatusForbidden, "host not allowed")
 			return
 		}
-		if crossOrigin(req) {
+		path := req.URL.EscapedPath()
+		api := path == "/api" || strings.HasPrefix(path, "/api/")
+		origin := req.Header.Get("Origin")
+		if api && len(allowed) > 0 {
+			w.Header().Add("Vary", "Origin")
+		}
+		permitted := api && allowed[origin]
+		if crossOrigin(req) && !permitted {
 			respondError(w, http.StatusForbidden, "cross-origin request refused")
 			return
 		}
+		if permitted {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			method := req.Header.Get("Access-Control-Request-Method")
+			if req.Method == http.MethodOptions && (method == "GET" || method == "HEAD" || method == "POST" || method == "PUT") {
+				w.Header().Add("Vary", "Access-Control-Request-Method")
+				w.Header().Add("Vary", "Access-Control-Request-Headers")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		next.ServeHTTP(w, req)
-	})
+	}), nil
 }

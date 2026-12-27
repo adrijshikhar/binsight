@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, eventQueryString } from './api'
+import { api, apiUrl, eventQueryString } from './api'
 import { parseUrlState, buildUrlState } from './url'
 
 describe('eventQueryString', () => {
@@ -134,5 +134,40 @@ describe('api.anomalies', () => {
     expect(calls[0]).toBe('/api/anomalies?file=5&severity=high')
     await api.anomalies(5)
     expect(calls[1]).toBe('/api/anomalies?file=5')
+  })
+})
+
+describe('API transport', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps same-origin URLs and joins a configured base with query strings', () => {
+    vi.stubEnv('VITE_API_BASE', '')
+    expect(apiUrl('/api/events?file=3')).toBe('/api/events?file=3')
+    vi.stubEnv('VITE_API_BASE', 'https://example.test/root/')
+    expect(apiUrl('/api/events?file=3')).toBe('https://example.test/root/api/events?file=3')
+  })
+
+  it('uses the base for reads and all mutations while preserving their requests', async () => {
+    vi.stubEnv('VITE_API_BASE', 'https://example.test/')
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+    vi.stubGlobal('fetch', fetchMock)
+    const settings = { port: 8080 } as Parameters<typeof api.saveSettings>[0]
+    await api.events({ file: 7, q: 'a b' })
+    await api.detect(7)
+    await api.saveSettings(settings)
+    await api.rescan()
+    await api.reindex(7)
+    await api.restartStreamFromCurrent()
+    expect(fetchMock.mock.calls).toEqual([
+      ['https://example.test/api/events?file=7&q=a+b'],
+      ['https://example.test/api/files/7/detect', { method: 'POST' }],
+      ['https://example.test/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) }],
+      ['https://example.test/api/rescan', { method: 'POST' }],
+      ['https://example.test/api/files/7/reindex', { method: 'POST' }],
+      ['https://example.test/api/stream/restart-from-current', { method: 'POST' }],
+    ])
   })
 })

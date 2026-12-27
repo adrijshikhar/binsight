@@ -37,8 +37,7 @@ replay_pid*
 
 # Go binaries
 /binlog-viewer
-internal/server/dist/*
-!internal/server/dist/index.html
+internal/server/dist/
 web/node_modules/
 web/dist/
 web/tsconfig.tsbuildinfo

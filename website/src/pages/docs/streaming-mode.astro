@@ -32,16 +32,16 @@ const headings = [
 
   <h2 id="configuration">Enabling Live Replication</h2>
   <p>
-    Configure streaming mode using CLI flags or environment variables:
+    Configure streaming mode using environment variables or saved settings:
   </p>
   <CodeBlock
-    code={`binsight serve \\
-  --stream.enabled=true \\
-  --stream.host=10.0.1.25 \\
-  --stream.port=3306 \\
-  --stream.user=binsight_reader \\
-  --stream.password=SecretPass123 \\
-  --stream.flavor=mysql`}
+    code={`BINSIGHT_STREAM_ENABLED=true \\
+BINSIGHT_STREAM_HOST=10.0.1.25 \\
+BINSIGHT_STREAM_PORT=3306 \\
+BINSIGHT_STREAM_USER=binsight_reader \\
+BINSIGHT_STREAM_PASSWORD=SecretPass123 \\
+BINSIGHT_STREAM_FLAVOR=mysql \\
+binsight serve /path/to/binlogs`}
     lang="bash"
     title="Terminal"
   />
@@ -63,7 +63,7 @@ FLUSH PRIVILEGES;`}
     To protect the host machine from running out of RAM during sudden high-throughput database bursts, Binsight implements a bounded in-memory spooler governed by:
   </p>
   <CodeBlock
-    code="--stream.max-spool-bytes=536870912  # Defaults to 512 MB"
+    code="BINSIGHT_STREAM_MAX_SPOOL_BYTES=536870912 binsight serve /path/to/binlogs"
     lang="bash"
     title="Terminal"
   />

@@ -15,8 +15,12 @@ import type {
   TypeCount,
 } from './types'
 
+export function apiUrl(path: string): string {
+  return `${(import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')}${path}`
+}
+
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(path)
+  const res = await fetch(apiUrl(path))
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }))
     throw new Error(body.error ?? res.statusText)
@@ -63,7 +67,7 @@ export const api = {
   anomalies: (file: number, severity?: Severity | '') =>
     get<Anomaly[]>(`/api/anomalies?file=${file}${severity ? `&severity=${severity}` : ''}`),
   detect: async (file: number): Promise<void> => {
-    const res = await fetch(`/api/files/${file}/detect`, { method: 'POST' })
+    const res = await fetch(apiUrl(`/api/files/${file}/detect`), { method: 'POST' })
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: res.statusText }))
       throw new Error(body.error ?? res.statusText)
@@ -72,7 +76,7 @@ export const api = {
   settings: () => get<Settings>('/api/settings'),
   adapters: () => get<AdapterInfo[]>('/api/adapters'),
   saveSettings: async (s: Settings): Promise<Settings> => {
-    const res = await fetch('/api/settings', {
+    const res = await fetch(apiUrl('/api/settings'), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(s),
@@ -84,14 +88,14 @@ export const api = {
     return res.json()
   },
   rescan: async (): Promise<void> => {
-    const res = await fetch('/api/rescan', { method: 'POST' })
+    const res = await fetch(apiUrl('/api/rescan'), { method: 'POST' })
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: res.statusText }))
       throw new Error(body.error ?? res.statusText)
     }
   },
   reindex: async (file: number): Promise<void> => {
-    const res = await fetch(`/api/files/${file}/reindex`, { method: 'POST' })
+    const res = await fetch(apiUrl(`/api/files/${file}/reindex`), { method: 'POST' })
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: res.statusText }))
       throw new Error(body.error ?? res.statusText)
@@ -99,7 +103,7 @@ export const api = {
   },
   streamStatus: () => get<StreamStatus>('/api/stream/status'),
   restartStreamFromCurrent: async (): Promise<void> => {
-    const res = await fetch('/api/stream/restart-from-current', { method: 'POST' })
+    const res = await fetch(apiUrl('/api/stream/restart-from-current'), { method: 'POST' })
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: res.statusText }))
       throw new Error(body.error ?? res.statusText)

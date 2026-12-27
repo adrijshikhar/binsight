@@ -16,7 +16,7 @@ const headings = [
   headings={headings}
 >
   <p>
-    Binsight follows 12-factor application design principles. Every configuration option can be passed via command line flags or defined as environment variables prefixed with <code>BINSIGHT_</code>.
+    Place <code>serve</code> flags before the optional binlog file or directory, for example <code>binsight serve --port 8081 /path/to/binlogs</code>. Streaming options are configured through environment variables or saved settings.
   </p>
 
   <h2 id="cli-flags">Command Line Flags</h2>
@@ -46,38 +46,20 @@ const headings = [
           <td class="py-2 px-4">Directory where the local SQLite index cache is stored.</td>
         </tr>
         <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--clean-index</td>
+          <td class="py-2 px-4 text-[#58a6ff] font-bold">--ui-dir</td>
+          <td class="py-2 px-4">unset</td>
+          <td class="py-2 px-4">Serve a built UI directory containing index.html. Invalid directories fail startup.</td>
+        </tr>
+        <tr>
+          <td class="py-2 px-4 text-[#58a6ff] font-bold">--api-only</td>
           <td class="py-2 px-4">false</td>
-          <td class="py-2 px-4">Wipes the SQLite index on startup and forces a re-index.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.enabled</td>
-          <td class="py-2 px-4">false</td>
-          <td class="py-2 px-4">Enables live MySQL replication streaming over port 3306.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.host</td>
-          <td class="py-2 px-4">127.0.0.1</td>
-          <td class="py-2 px-4">Remote MySQL primary / replica hostname or IP.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.port</td>
-          <td class="py-2 px-4">3306</td>
-          <td class="py-2 px-4">Remote MySQL server port.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.user</td>
-          <td class="py-2 px-4">root</td>
-          <td class="py-2 px-4">Replication user account name.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.flavor</td>
-          <td class="py-2 px-4">mysql</td>
-          <td class="py-2 px-4">Protocol dialect: <code>mysql</code> or <code>mariadb</code>.</td>
+          <td class="py-2 px-4">Disable the UI, even when --ui-dir is supplied.</td>
         </tr>
       </tbody>
     </table>
   </div>
+
+  <p>Without a positional path, the CLI uses the configured watch directory or falls back to <code>.</code>; Docker sets <code>/data</code>. A tagless build without <code>--ui-dir</code> serves an informational landing page. Packaged builds embed the UI. The <code>/api/health</code> response reports <code>ui_mode</code> as <code>api-only</code>, <code>dir</code>, or <code>embedded</code>.</p>
 
   <h2 id="environment-variables">Environment Variables (BINSIGHT_*)</h2>
   <p>
@@ -88,33 +70,37 @@ const headings = [
       <thead class="bg-[#161f2c] border-b border-[#2d3b4f] text-[#8b949e]">
         <tr>
           <th class="py-2.5 px-4 text-left">Environment Variable</th>
-          <th class="py-2.5 px-4 text-left">Equivalent Flag</th>
+          <th class="py-2.5 px-4 text-left">Purpose</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-[#212c3d] text-[#c9d1d9]">
         <tr>
           <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_BIND</td>
-          <td class="py-2 px-4">--bind</td>
+          <td class="py-2 px-4">Listen address</td>
         </tr>
         <tr>
           <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_PORT</td>
-          <td class="py-2 px-4">--port</td>
+          <td class="py-2 px-4">Listen port</td>
         </tr>
         <tr>
           <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_DATA_DIR</td>
-          <td class="py-2 px-4">--data-dir</td>
+          <td class="py-2 px-4">Index and spool directory</td>
+        </tr>
+        <tr>
+          <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_WATCH_DIR</td>
+          <td class="py-2 px-4">Binlog file or directory to scan</td>
         </tr>
         <tr>
           <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_STREAM_ENABLED</td>
-          <td class="py-2 px-4">--stream.enabled</td>
+          <td class="py-2 px-4">Enable streaming</td>
         </tr>
         <tr>
           <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_STREAM_HOST</td>
-          <td class="py-2 px-4">--stream.host</td>
+          <td class="py-2 px-4">Streaming host</td>
         </tr>
         <tr>
           <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_STREAM_PASSWORD</td>
-          <td class="py-2 px-4">--stream.password</td>
+          <td class="py-2 px-4">Streaming password</td>
         </tr>
       </tbody>
     </table>
@@ -127,6 +113,7 @@ const headings = [
   <ol>
     <li>Command line flags (highest precedence)</li>
     <li>Environment variables (<code>BINSIGHT_*</code>)</li>
+    <li>Saved settings, where applicable</li>
     <li>Built-in application defaults (lowest precedence)</li>
   </ol>
 </DocsLayout>
