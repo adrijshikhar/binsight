@@ -1,28 +1,47 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Virtualizer } from '@tanstack/react-virtual'
-import { Alert, Badge, Button, Switch, Table, Tooltip } from '@mantine/core'
-import { IconChevronRight } from '@tabler/icons-react'
-import '../components/table-utils.module.css'
+import {
+  getCoreRowModel,
+  getExpandedRowModel,
+  getSortedRowModel,
+  useReactTable,
+  type ColumnDef,
+  type ExpandedState,
+  type SortingState,
+} from '@tanstack/react-table'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Empty, EmptyHeader, EmptyTitle, EmptyContent } from '@/components/ui/empty'
+import { Table, TableHeader, TableRow, TableHead, TableCell } from '@/components/ui/table'
+import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
+import { IconChevronRight, IconChevronUp, IconChevronDown } from '@tabler/icons-react'
 import { api } from '../lib/api'
 import { useIndexEvent } from '../lib/sse'
-import { clickable, clickableRow } from '../lib/a11y'
+import { clickableRow } from '../lib/a11y'
 import { fmtBytes } from '../lib/format'
 import { readUrlState, writeUrlState } from '../lib/url'
 import type { EventRow, Severity } from '../lib/types'
 import EventsTable, { type VisualRow } from '../components/EventsTable'
 import FilterBar, { type Filters, emptyFilters } from '../components/FilterBar'
 import TruncCell from '../components/TruncCell'
-import { Warning, WrapArrow, kindBadgeStyle } from '../components/icons'
-
-/** Columns that can be sorted client-side. Unsorted = stream/load order (default). */
-type SortKey = 'pos' | 'ts' | 'size' | 'rows'
+import KindBadge from '../components/KindBadge'
+import { Warning, WrapArrow } from '../components/icons'
 
 /** Group type used inside the VisualRow union */
 // ordinal: a per-file, 1-based transaction number assigned in stream order at
-// grouping time. Readable and contiguous for ANY binlog — GTID or not (a
+// grouping time. Readable and contiguous for ANY binlog - GTID or not (a
 // GTID-less file has no seqno; GTID seqnos can also be huge/non-contiguous on
 // replicas). The exact GTID stays visible in each row for precise reference.
-type TxnGroup = { txnId: number; ordinal: number; events: EventRow[] }
+type TxnGroup = { txnId: number; ordinal: number; rowId: string; events: EventRow[] }
+type EventTreeRow = { id: string; event?: EventRow; group?: TxnGroup; subRows?: EventTreeRow[] }
+
+function kindToDataAttr(typeName: string): string {
+  if (typeName.startsWith('WRITE_ROWS_')) return typeName
+  if (typeName.startsWith('UPDATE_ROWS_')) return typeName
+  if (typeName.startsWith('DELETE_ROWS_')) return typeName
+  if (typeName === 'QUERY' || typeName === 'XID' || typeName === 'TABLE_MAP') return typeName
+  return 'default'
+}
 
 /** Number of body columns (kept in sync with the <colgroup> / colSpan usage). */
 const COL_COUNT = 9
@@ -65,18 +84,20 @@ export interface EventsViewProps {
   posSeverity: Map<number, Severity>
   onConsumeFilters: () => void
   onRemoveTxn: (id: number) => void
+  live: boolean
+  onToggleLive: (live: boolean) => void
 }
 
 export default function EventsView(props: EventsViewProps) {
+  const { live, onToggleLive } = props
   const [filters, setFilters] = useState<Filters>(initialFilters)
   const [events, setEvents] = useState<EventRow[]>([])
   const [nextCursor, setNextCursor] = useState(0)
   const [total, setTotal] = useState(0)
   const [grouped, setGrouped] = useState(true)
-  const [collapsed, setCollapsed] = useState<Set<number>>(new Set())
+  const [expanded, setExpanded] = useState<ExpandedState>(true)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
-  const [live, setLive] = useState(false)
   // refs forwarded into EventsTable so the parent can drive virtualizer + scroll
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -89,10 +110,10 @@ export default function EventsView(props: EventsViewProps) {
   const searchRef = useRef<HTMLInputElement>(null)
   // Generation counter: incremented each time a non-append load fires
   const loadGenRef = useRef(0)
+  const seenGroupIdsRef = useRef(new Set<string>())
 
   // Client-side column sort
-  const [sortKey, setSortKey] = useState<SortKey | null>(null)
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
+  const [sorting, setSorting] = useState<SortingState>([])
 
   useEffect(() => {
     let mounted = true
@@ -131,12 +152,8 @@ export default function EventsView(props: EventsViewProps) {
 
   // Reset collapsed groups on file switch
   useEffect(() => {
-    setCollapsed(new Set())
-  }, [props.fileId])
-
-  // Live/follow is per-file: switching files must reset it
-  useEffect(() => {
-    setLive(false)
+    setExpanded(true)
+    seenGroupIdsRef.current.clear()
   }, [props.fileId])
 
   // Sync filter state to URL
@@ -200,71 +217,80 @@ export default function EventsView(props: EventsViewProps) {
     load(0, false)
   }, [indexEvent, live, props.fileId, load])
 
-  // Sorted copy of events for display
-  const sortedEvents = useMemo<EventRow[]>(() => {
-    if (!sortKey) return events
-    const s = [...events]
-    s.sort((a, b) => {
-      let diff = 0
-      switch (sortKey) {
-        case 'pos':
-          diff = a.pos - b.pos
-          break
-        case 'ts':
-          diff = a.ts - b.ts
-          break
-        case 'size':
-          diff = a.size - b.size
-          break
-        case 'rows':
-          diff = a.rows_count - b.rows_count
-          break
-      }
-      return sortDir === 'asc' ? diff : -diff
-    })
-    return s
-  }, [events, sortKey, sortDir])
-
-  const groups = useMemo(() => {
-    if (!grouped) return null
-    const out: TxnGroup[] = []
+  const treeRows = useMemo<EventTreeRow[]>(() => {
+    if (!grouped) return events.map((event) => ({ id: `event:${event.pos}`, event }))
+    const out: EventTreeRow[] = []
     let ord = 0
-    for (const e of sortedEvents) {
+    for (const e of events) {
       const tid = e.txn_id ?? 0
-      const last = out[out.length - 1]
-      if (last && last.txnId === tid) last.events.push(e)
-      else out.push({ txnId: tid, ordinal: tid !== 0 ? ++ord : 0, events: [e] })
+      const last = out[out.length - 1]?.group
+      if (tid !== 0 && last?.txnId === tid) {
+        last.events.push(e)
+        out[out.length - 1].subRows!.push({ id: `event:${e.pos}`, event: e })
+      } else if (tid === 0) {
+        out.push({ id: `event:${e.pos}`, event: e })
+      } else {
+        const group = { txnId: tid, ordinal: ++ord, rowId: `txn:${tid}:${e.pos}`, events: [e] }
+        out.push({ id: group.rowId, group, subRows: [{ id: `event:${e.pos}`, event: e }] })
+      }
     }
     return out
-  }, [sortedEvents, grouped])
+  }, [events, grouped])
+
+  const columns = useMemo<ColumnDef<EventTreeRow>[]>(
+    () => [
+      { id: 'pos', accessorFn: (row) => row.event?.pos ?? row.group?.events[0]?.pos ?? 0 },
+      { id: 'ts', accessorFn: (row) => row.event?.ts ?? row.group?.events[0]?.ts ?? 0 },
+      { id: 'size', accessorFn: (row) => row.event?.size ?? row.group?.events.reduce((n, e) => n + e.size, 0) ?? 0 },
+      {
+        id: 'rows',
+        accessorFn: (row) => row.event?.rows_count ?? row.group?.events.reduce((n, e) => n + e.rows_count, 0) ?? 0,
+      },
+    ],
+    [],
+  )
+  const table = useReactTable({
+    data: treeRows,
+    columns,
+    state: { sorting, expanded },
+    onSortingChange: setSorting,
+    onExpandedChange: setExpanded,
+    getRowId: (row) => row.id,
+    getSubRows: (row) => row.subRows,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getExpandedRowModel: getExpandedRowModel(),
+    autoResetExpanded: false,
+    enableSortingRemoval: false,
+    enableMultiSort: false,
+    sortDescFirst: false,
+  })
+
+  useEffect(() => {
+    const groupIds = treeRows.flatMap((row) => (row.group ? [row.id] : []))
+    const newGroupIds = groupIds.filter((id) => !seenGroupIdsRef.current.has(id))
+    newGroupIds.forEach((id) => seenGroupIdsRef.current.add(id))
+    if (newGroupIds.length === 0) return
+    setExpanded((current) => {
+      if (current === true) return current
+      return { ...current, ...Object.fromEntries(newGroupIds.map((id) => [id, true])) }
+    })
+  }, [treeRows])
 
   // Flat ordered list of visible event rows (for j/k navigation)
   const flatEvents = useMemo<EventRow[]>(() => {
-    if (!grouped || !groups) return sortedEvents
-    const out: EventRow[] = []
-    for (const g of groups) {
-      if (g.txnId === 0 || !collapsed.has(g.txnId)) {
-        for (const e of g.events) out.push(e)
-      }
-    }
-    return out
-  }, [sortedEvents, grouped, groups, collapsed])
+    return table.getRowModel().rows.flatMap((row) => (row.original.event ? [row.original.event] : []))
+  }, [table, sorting, expanded, treeRows])
 
   // Flatten into one linear list for the virtualizer
   const visualRows = useMemo<VisualRow<TxnGroup, EventRow>[]>(() => {
     const out: VisualRow<TxnGroup, EventRow>[] = []
-    if (grouped && groups) {
-      for (const g of groups) {
-        if (g.txnId !== 0) out.push({ kind: 'group', g })
-        if (g.txnId === 0 || !collapsed.has(g.txnId)) {
-          for (const e of g.events) out.push({ kind: 'event', e })
-        }
-      }
-    } else {
-      for (const e of sortedEvents) out.push({ kind: 'event', e })
+    for (const row of table.getRowModel().rows) {
+      if (row.original.group) out.push({ kind: 'group', g: row.original.group })
+      else if (row.original.event) out.push({ kind: 'event', e: row.original.event })
     }
     return out
-  }, [grouped, groups, collapsed, sortedEvents])
+  }, [table, sorting, expanded, treeRows])
 
   // pos -> visualRows index, for scrolling a j/k-selected event into view
   const posToVisualIndex = useMemo(() => {
@@ -286,41 +312,14 @@ export default function EventsView(props: EventsViewProps) {
     }
   }, [events, live, visualRows.length])
 
-  /** Toggle sort: same key → flip direction; different key → asc. */
-  const handleSort = (key: SortKey) => {
-    if (sortKey === key) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
-    } else {
-      setSortKey(key)
-      setSortDir('asc')
-    }
+  const sortIndicator = (key: string) => {
+    const sorted = table.getColumn(key)?.getIsSorted()
+    return sorted === 'asc' ? <IconChevronUp size={12} /> : sorted === 'desc' ? <IconChevronDown size={12} /> : null
   }
-
-  /** Render a caret for the active sort column. */
-  const sortIndicator = (key: SortKey) =>
-    sortKey === key ? (
-      <IconChevronRight
-        size={12}
-        className="sort-caret"
-        style={{ transform: sortDir === 'asc' ? 'rotate(90deg)' : undefined, transition: 'transform 0.15s ease' }}
-      />
-    ) : null
-
-  /** Props to spread onto a sortable <th>. */
-  const sortableProps = (key: SortKey) => ({
-    'data-sortable': true,
-    'aria-sort':
-      sortKey === key ? (sortDir === 'asc' ? ('ascending' as const) : ('descending' as const)) : ('none' as const),
-    ...clickable(() => handleSort(key)),
-  })
-
-  const toggleCollapsed = (txnId: number) =>
-    setCollapsed((s) => {
-      const n = new Set(s)
-      if (n.has(txnId)) n.delete(txnId)
-      else n.add(txnId)
-      return n
-    })
+  const ariaSort = (key: string) => {
+    const sorted = table.getColumn(key)?.getIsSorted()
+    return sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'
+  }
 
   // Global keyboard shortcuts: j/k navigation, t toggle, / focus search
   useEffect(() => {
@@ -355,34 +354,27 @@ export default function EventsView(props: EventsViewProps) {
   // ── Row renderers ──────────────────────────────────────────────────────────
 
   const renderGroupRow = (g: TxnGroup, index: number, measureRef: (el: Element | null) => void) => {
-    const isCollapsed = collapsed.has(g.txnId)
+    const groupRow = table.getRow(g.rowId)
+    const isCollapsed = !groupRow.getIsExpanded()
     const rows = g.events.reduce((n, e) => n + e.rows_count, 0)
     const label = `txn ${g.ordinal}`
     return (
-      <Table.Tr
-        key={`g${g.txnId}`}
+      <TableRow
+        key={g.rowId}
         data-index={index}
         ref={measureRef}
-        className="txn-hdr"
-        {...clickableRow(() => toggleCollapsed(g.txnId))}
+
+        {...clickableRow(groupRow.getToggleExpandedHandler())}
       >
-        <Table.Td colSpan={COL_COUNT}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <IconChevronRight
-              size={12}
-              className="caret"
-              style={{
-                transform: !isCollapsed ? 'rotate(90deg)' : undefined,
-                transition: 'transform 0.15s ease',
-                flexShrink: 0,
-              }}
-            />
+        <TableCell colSpan={COL_COUNT}>
+          <span className="inline-flex items-center gap-2">
+            <IconChevronRight size={12} className={!isCollapsed ? 'shrink-0 rotate-90' : 'shrink-0'} />
             <span>
               <span className="gtid">{label}</span> · {g.events.length} events · {rows} rows
             </span>
           </span>
-        </Table.Td>
-      </Table.Tr>
+        </TableCell>
+      </TableRow>
     )
   }
 
@@ -394,56 +386,70 @@ export default function EventsView(props: EventsViewProps) {
       `(server records it as ${e.end_pos % UINT32}). The viewer shows the TRUE byte offset instead.`
     const tblLabel = [e.db_name, e.table_name].filter(Boolean).join('.')
     return (
-      <Table.Tr
+      <TableRow
         key={e.pos}
         data-index={index}
         ref={measureRef}
-        className={`${index % 2 ? 'zebra-odd' : ''}${e.pos === props.selectedPos ? ' selected' : ''}${wrapped ? ' pos-wrap-row' : ''}`}
+        data-state={e.pos === props.selectedPos ? 'selected' : undefined}
         {...clickableRow(() => props.onSelect(e))}
       >
-        <Table.Td className="anom-marker">
+        <TableCell className="text-center">
           {wrapped ? (
-            <Tooltip label={wrapTitle} openDelay={150} withinPortal>
-              <span className="warn pos-wrap-marker" aria-label={wrapTitle}>
-                <WrapArrow size={12} />
-              </span>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="text-warning-foreground pos-wrap-marker" aria-label={wrapTitle}>
+                    <WrapArrow size={12} />
+                  </span>
+                }
+              />
+              <TooltipPopup side="top" align="center">
+                {wrapTitle}
+              </TooltipPopup>
             </Tooltip>
           ) : (
             props.posSeverity.has(e.pos) && (
-              <Tooltip label={`anomaly: ${props.posSeverity.get(e.pos)}`} openDelay={150} withinPortal>
-                <span
-                  className={`warn sev-${props.posSeverity.get(e.pos)}`}
-                  aria-label={`anomaly: ${props.posSeverity.get(e.pos)}`}
-                >
-                  <Warning size={12} />
-                </span>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="text-warning-foreground" aria-label={`anomaly: ${props.posSeverity.get(e.pos)}`}>
+                      <Warning size={12} />
+                    </span>
+                  }
+                />
+                <TooltipPopup side="top" align="center">
+                  {`anomaly: ${props.posSeverity.get(e.pos)}`}
+                </TooltipPopup>
               </Tooltip>
             )
           )}
-        </Table.Td>
-        <Table.Td className="pos num">{e.pos}</Table.Td>
-        <Table.Td>{fmtTime(e.ts)}</Table.Td>
-        <Table.Td>
-          <Badge variant="light" size="sm" style={{ ...kindBadgeStyle(e.type_name), cursor: 'inherit' }}>
-            {e.type_name}
-          </Badge>
-        </Table.Td>
-        <TruncCell label={tblLabel} className="tbl" />
-        <TruncCell label={e.summary} className="summary" fileId={props.fileId} pos={e.pos} />
-        <Table.Td className="num">{e.rows_count > 0 ? e.rows_count : ''}</Table.Td>
-        <Table.Td className="num">{fmtBytes(e.size)}</Table.Td>
-        <Tooltip label={wrapped ? wrapTitle : undefined} openDelay={150} withinPortal disabled={!wrapped}>
-          <Table.Td className="pos num" aria-label={wrapped ? wrapTitle : undefined}>
-            {e.end_pos}
-            {wrapped && (
-              <>
-                {' '}
-                <WrapArrow size={12} />
-              </>
-            )}
-          </Table.Td>
-        </Tooltip>
-      </Table.Tr>
+        </TableCell>
+        <TableCell className="text-right tabular-nums">{e.pos}</TableCell>
+        <TableCell className="data-text">{fmtTime(e.ts)}</TableCell>
+        <TableCell>
+          <KindBadge typeName={e.type_name} size="sm" />
+        </TableCell>
+        <TruncCell label={tblLabel} className="truncate" />
+        <TruncCell label={e.summary} className="truncate" fileId={props.fileId} pos={e.pos} />
+        <TableCell className="text-right tabular-nums">{e.rows_count > 0 ? e.rows_count : ''}</TableCell>
+        <TableCell className="text-right tabular-nums">{fmtBytes(e.size)}</TableCell>
+        {wrapped ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <TableCell className="text-right tabular-nums" aria-label={wrapTitle}>
+                  {e.end_pos} <WrapArrow size={12} />
+                </TableCell>
+              }
+            />
+            <TooltipPopup side="top" align="center">
+              {wrapTitle}
+            </TooltipPopup>
+          </Tooltip>
+        ) : (
+          <TableCell className="text-right tabular-nums">{e.end_pos}</TableCell>
+        )}
+      </TableRow>
     )
   }
 
@@ -451,80 +457,73 @@ export default function EventsView(props: EventsViewProps) {
 
   const colgroup = (
     <colgroup>
-      <col style={{ width: 28 }} />
-      <col style={{ width: 120 }} />
-      <col style={{ width: 150 }} />
-      <col style={{ width: 130 }} />
-      <col style={{ width: 160 }} />
+      <col className="w-7" />
+      <col className="w-36" />
+      <col className="w-36" />
+      <col className="w-44" />
+      <col className="w-32" />
       <col />
-      <col style={{ width: 70 }} />
-      <col style={{ width: 90 }} />
-      <col style={{ width: 120 }} />
+      <col className="w-24" />
+      <col className="w-24" />
+      <col className="w-24" />
     </colgroup>
   )
 
   const thead = (
-    <Table.Thead>
-      <Table.Tr>
-        <Table.Th scope="col"></Table.Th>
-        <Table.Th scope="col" className="num" {...sortableProps('pos')}>
-          start pos{sortIndicator('pos')}
-        </Table.Th>
-        <Table.Th scope="col" {...sortableProps('ts')}>
-          time{sortIndicator('ts')}
-        </Table.Th>
-        <Table.Th scope="col">type</Table.Th>
-        <Table.Th scope="col">db.table</Table.Th>
-        <Table.Th scope="col">summary</Table.Th>
-        <Table.Th scope="col" className="num" {...sortableProps('rows')}>
-          rows{sortIndicator('rows')}
-        </Table.Th>
-        <Table.Th scope="col" className="num" {...sortableProps('size')}>
-          size{sortIndicator('size')}
-        </Table.Th>
-        <Table.Th scope="col" className="num">
+    <TableHeader>
+      <TableRow>
+        <TableHead scope="col"></TableHead>
+        <TableHead scope="col" aria-sort={ariaSort('pos')}>
+          <Button variant="ghost" onClick={table.getColumn('pos')?.getToggleSortingHandler()}>
+            start pos{sortIndicator('pos')}
+          </Button>
+        </TableHead>
+        <TableHead scope="col" aria-sort={ariaSort('ts')}>
+          <Button variant="ghost" onClick={table.getColumn('ts')?.getToggleSortingHandler()}>
+            time{sortIndicator('ts')}
+          </Button>
+        </TableHead>
+        <TableHead scope="col">type</TableHead>
+        <TableHead scope="col">db.table</TableHead>
+        <TableHead scope="col">summary</TableHead>
+        <TableHead scope="col" aria-sort={ariaSort('rows')}>
+          <Button variant="ghost" onClick={table.getColumn('rows')?.getToggleSortingHandler()}>
+            rows{sortIndicator('rows')}
+          </Button>
+        </TableHead>
+        <TableHead scope="col" aria-sort={ariaSort('size')}>
+          <Button variant="ghost" onClick={table.getColumn('size')?.getToggleSortingHandler()}>
+            size{sortIndicator('size')}
+          </Button>
+        </TableHead>
+        <TableHead scope="col" className="text-right tabular-nums">
           end pos
-        </Table.Th>
-      </Table.Tr>
-    </Table.Thead>
+        </TableHead>
+      </TableRow>
+    </TableHeader>
   )
 
   const emptyState = (
-    <div className="empty-state">
-      <span>No events match these filters.</span>
-      <button
-        onClick={() => {
-          setFilters(emptyFilters)
-          props.txnIds.forEach(props.onRemoveTxn)
-        }}
-      >
-        clear filters
-      </button>
-    </div>
+    <Empty>
+      <EmptyHeader>
+        <EmptyTitle>No events match these filters.</EmptyTitle>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setFilters(emptyFilters)
+            props.txnIds.forEach(props.onRemoveTxn)
+          }}
+        >
+          clear filters
+        </Button>
+      </EmptyContent>
+    </Empty>
   )
 
   return (
     <>
-      <div className="events-toolbar">
-        <Tooltip
-          label={
-            live
-              ? 'Stop following new events (Live mode is ON)'
-              : 'Follow new events as they are indexed (Live mode is OFF)'
-          }
-          withArrow
-          position="left"
-        >
-          <Switch
-            checked={live}
-            onChange={(e) => setLive(e.currentTarget.checked)}
-            label="Live"
-            size="sm"
-            color="green"
-            aria-label="Follow new events as they are indexed"
-          />
-        </Tooltip>
-      </div>
       <FilterBar
         filters={filters}
         grouped={grouped}
@@ -536,11 +535,13 @@ export default function EventsView(props: EventsViewProps) {
         onToggleGrouped={() => setGrouped((g) => !g)}
         onJump={(pos) => setFilters((f) => ({ ...f, from_pos: pos, to_pos: 0 }))}
         searchRef={searchRef}
+        live={props.live}
+        onToggleLive={props.onToggleLive}
       />
       {err && (
-        <Alert color="red" role="alert" mb={0} radius={0} style={{ borderBottom: '1px solid var(--border)' }}>
-          {err}
-          <Button size="xs" variant="outline" color="blue" ml="xs" onClick={() => load(0, false)}>
+        <Alert variant="error" className="flex items-center justify-between">
+          <span>{err}</span>
+          <Button variant="outline" onClick={() => load(0, false)}>
             retry
           </Button>
         </Alert>
@@ -556,20 +557,19 @@ export default function EventsView(props: EventsViewProps) {
         loading={loading}
         virtualizerRef={virtualizerRef}
         scrollRef={scrollRef}
-        getItemKey={(i, r) => (r.kind === 'group' ? `g${r.g.txnId}` : `e${r.e.pos}`)}
+        getItemKey={(i, r) => (r.kind === 'group' ? r.g.rowId : `e${r.e.pos}`)}
       />
       {!loading && !live && nextCursor > 0 && (
         <Button
-          className="load-more"
-          variant="subtle"
-          size="xs"
+          className="mx-auto my-3"
+          variant="ghost"
           onClick={() => load(nextCursor, true)}
           aria-label={`load more (${events.length} / ${total})`}
         >
           load more ({events.length} / {total})
         </Button>
       )}
-      <div className="statusbar">
+      <div className="flex shrink-0 flex-wrap gap-4 border-t p-3">
         <span>
           {live ? `${events.length} events (live)` : `${total} events`}
           {props.txnIds.length ? ` · ${props.txnIds.length} txn filter${props.txnIds.length > 1 ? 's' : ''}` : ''}

@@ -1,13 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
-import '../components/table-utils.module.css'
+import {
+  getCoreRowModel,
+  getSortedRowModel,
+  useReactTable,
+  type ColumnDef,
+  type SortingState,
+} from '@tanstack/react-table'
 import { api } from '../lib/api'
-import { clickable, clickableRow } from '../lib/a11y'
+import { clickableRow } from '../lib/a11y'
 import type { Severity, Txn } from '../lib/types'
 import { Warning } from '../components/icons'
-import { IconChevronRight } from '@tabler/icons-react'
-import { Alert, Badge, Button, Center, Stack, Table, Text, Tooltip } from '@mantine/core'
-
-type SortKey = 'start_pos' | 'event_count' | 'rows' | 'duration'
+import { IconChevronDown, IconChevronUp } from '@tabler/icons-react'
+import { Alert } from '@/components/ui/alert'
+import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
+import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 
 export default function TxnsView(props: {
   fileId: number
@@ -15,7 +24,7 @@ export default function TxnsView(props: {
   txnSeverity: Map<number, Severity>
 }) {
   const [txns, setTxns] = useState<Txn[]>([])
-  const [sort, setSort] = useState<SortKey>('start_pos')
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'start_pos', desc: false }])
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
 
@@ -44,26 +53,33 @@ export default function TxnsView(props: {
     }
   }, [props.fileId, fetchKey])
 
-  const sorted = useMemo(() => {
-    const s = [...txns]
-    const rows = (t: Txn) => t.rows_inserted + t.rows_updated + t.rows_deleted
-    const dur = (t: Txn) => (t.commit_ts && t.start_ts ? t.commit_ts - t.start_ts : 0)
-    s.sort((a, b) => {
-      switch (sort) {
-        case 'event_count':
-          return b.event_count - a.event_count
-        case 'rows':
-          return rows(b) - rows(a)
-        case 'duration':
-          return dur(b) - dur(a)
-        default:
-          return a.start_pos - b.start_pos
-      }
-    })
-    return s
-  }, [txns, sort])
+  const columns = useMemo<ColumnDef<Txn>[]>(
+    () => [
+      { accessorKey: 'start_pos', sortDescFirst: false },
+      { accessorKey: 'event_count', sortDescFirst: true },
+      { id: 'rows', sortDescFirst: true, accessorFn: (txn) => txn.rows_inserted + txn.rows_updated + txn.rows_deleted },
+      {
+        id: 'duration',
+        sortDescFirst: true,
+        accessorFn: (txn) => (txn.commit_ts && txn.start_ts ? txn.commit_ts - txn.start_ts : 0),
+      },
+    ],
+    [],
+  )
+  const table = useReactTable({
+    data: txns,
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getRowId: (txn) => String(txn.id),
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    enableSortingRemoval: false,
+    enableMultiSort: false,
+    sortDescFirst: false,
+  })
 
-  // Per-file transaction ordinal (1-based, by start-pos rank) — the SAME scheme
+  // Per-file transaction ordinal (1-based, by start-pos rank) - the SAME scheme
   // the grouped Events view uses for its "txn N" headers, so the two views agree
   // regardless of GTID/anonymous. Keyed by txn id so it's stable across re-sorts.
   const ordinalById = useMemo(() => {
@@ -72,124 +88,117 @@ export default function TxnsView(props: {
     return m
   }, [txns])
 
-  const sortIndicator = (key: SortKey) =>
-    sort === key ? (
-      <IconChevronRight
-        size={12}
-        className="sort-caret"
-        style={{ transform: 'rotate(90deg)', transition: 'transform 0.15s ease' }}
-      />
-    ) : null
-
-  const sortableProps = (key: SortKey) => ({
-    'data-sortable': true,
-    'aria-sort': sort === key ? ('descending' as const) : ('none' as const),
-    ...clickable(() => setSort(key)),
-  })
-
-  const sevColor = (s: Severity) =>
-    s === 'critical' || s === 'high'
-      ? 'var(--sev-critical-text)'
-      : s === 'medium'
-        ? 'var(--sev-medium-text)'
-        : 'var(--sev-low-text)'
+  const sortIndicator = (key: string) => {
+    const sorted = table.getColumn(key)?.getIsSorted()
+    return sorted === 'asc' ? <IconChevronUp size={12} /> : sorted === 'desc' ? <IconChevronDown size={12} /> : null
+  }
+  const ariaSort = (key: string) => {
+    const sorted = table.getColumn(key)?.getIsSorted()
+    return sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'
+  }
 
   return (
-    <Stack gap={0} style={{ height: '100%', overflow: 'hidden' }}>
+    <div className="flex flex-col gap-0 h-full min-h-0 overflow-hidden">
       {err && (
-        <Alert color="red" role="alert" radius={0} mb={0}>
-          {err}
-          <Button size="xs" variant="outline" color="blue" ml="xs" onClick={() => setFetchKey((k) => k + 1)}>
+        <Alert variant="error" role="alert" className="flex items-center justify-between mb-0">
+          <span>{err}</span>
+          <Button variant="outline" className="ml-2" onClick={() => setFetchKey((k) => k + 1)}>
             retry
           </Button>
         </Alert>
       )}
-      {loading && txns.length === 0 && (
-        <Text c="dimmed" p="md">
-          loading transactions…
-        </Text>
-      )}
+      {loading && txns.length === 0 && <p className="p-4">loading transactions...</p>}
       {!loading && txns.length === 0 && !err && (
-        <Center py="xl">
-          <Text c="dimmed" role="status">
-            No transactions in this file.
-          </Text>
-        </Center>
+        <Empty role="status">
+          <EmptyHeader>
+            <EmptyTitle>No transactions in this file.</EmptyTitle>
+          </EmptyHeader>
+        </Empty>
       )}
       {!loading && (
-        <div style={{ flex: 1, overflowY: 'auto' }}>
-          <Table stickyHeader fz="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th w="1.5rem"></Table.Th>
-                <Table.Th {...sortableProps('start_pos')} style={{ cursor: 'pointer' }}>
-                  txn / gtid{sortIndicator('start_pos')}
-                </Table.Th>
-                <Table.Th>start</Table.Th>
-                <Table.Th {...sortableProps('duration')} style={{ cursor: 'pointer' }}>
-                  duration{sortIndicator('duration')}
-                </Table.Th>
-                <Table.Th {...sortableProps('event_count')} style={{ cursor: 'pointer' }}>
-                  events{sortIndicator('event_count')}
-                </Table.Th>
-                <Table.Th {...sortableProps('rows')} style={{ cursor: 'pointer' }}>
-                  I / U / D{sortIndicator('rows')}
-                </Table.Th>
-                <Table.Th>status</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {sorted.map((t) => (
-                <Table.Tr key={t.id} {...clickableRow(() => props.onOpenTxn(t.id))} style={{ cursor: 'pointer' }}>
-                  <Table.Td ta="center" w="1.5rem">
+        <div className="min-h-0 flex-1 overflow-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-6"></TableHead>
+                <TableHead aria-sort={ariaSort('start_pos')}>
+                  <Button variant="ghost" onClick={table.getColumn('start_pos')?.getToggleSortingHandler()}>
+                    txn / gtid{sortIndicator('start_pos')}
+                  </Button>
+                </TableHead>
+                <TableHead>start</TableHead>
+                <TableHead aria-sort={ariaSort('duration')}>
+                  <Button variant="ghost" onClick={table.getColumn('duration')?.getToggleSortingHandler()}>
+                    duration{sortIndicator('duration')}
+                  </Button>
+                </TableHead>
+                <TableHead aria-sort={ariaSort('event_count')}>
+                  <Button variant="ghost" onClick={table.getColumn('event_count')?.getToggleSortingHandler()}>
+                    events{sortIndicator('event_count')}
+                  </Button>
+                </TableHead>
+                <TableHead aria-sort={ariaSort('rows')}>
+                  <Button variant="ghost" onClick={table.getColumn('rows')?.getToggleSortingHandler()}>
+                    I / U / D{sortIndicator('rows')}
+                  </Button>
+                </TableHead>
+                <TableHead>status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {table.getRowModel().rows.map(({ original: t }) => (
+                <TableRow key={t.id} {...clickableRow(() => props.onOpenTxn(t.id))} className="cursor-pointer">
+                  <TableCell className="text-center w-6">
                     {props.txnSeverity.has(t.id) && (
-                      <Tooltip label={`anomaly: ${props.txnSeverity.get(t.id)}`} openDelay={150} withinPortal>
-                        <span
-                          style={{ color: sevColor(props.txnSeverity.get(t.id)!) }}
-                          aria-label={`anomaly: ${props.txnSeverity.get(t.id)}`}
-                        >
-                          <Warning size={12} />
-                        </span>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <span
+                              className="inline-flex items-center justify-center"
+                              aria-label={`anomaly: ${props.txnSeverity.get(t.id)}`}
+                            >
+                              <Warning size={12} />
+                            </span>
+                          }
+                        />
+                        <TooltipPopup side="top" align="center">
+                          {`anomaly: ${props.txnSeverity.get(t.id)}`}
+                        </TooltipPopup>
                       </Tooltip>
                     )}
-                  </Table.Td>
-                  <Table.Td ff="monospace" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    <Text span fw={600}>
-                      txn {ordinalById.get(t.id)}
-                    </Text>
-                    <Text span c="dimmed" size="xs" ml={6}>
-                      {t.gtid && t.gtid !== 'ANONYMOUS' ? t.gtid : `@ ${t.start_pos}`}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td ff="monospace">
+                  </TableCell>
+                  <TableCell className="data-text">
+                    <span>txn {ordinalById.get(t.id)}</span>
+                    <span className="ml-1.5">{t.gtid && t.gtid !== 'ANONYMOUS' ? t.gtid : `@ ${t.start_pos}`}</span>
+                  </TableCell>
+                  <TableCell className="data-text">
                     {t.start_ts ? new Date(t.start_ts * 1000).toISOString().slice(0, 19).replace('T', ' ') : ''}
-                  </Table.Td>
-                  <Table.Td ff="monospace" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  </TableCell>
+                  <TableCell className="tabular-nums">
                     {t.commit_ts && t.start_ts ? `${t.commit_ts - t.start_ts}s` : ''}
-                  </Table.Td>
-                  <Table.Td ff="monospace" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {t.event_count}
-                  </Table.Td>
-                  <Table.Td ff="monospace" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  </TableCell>
+                  <TableCell className="tabular-nums">{t.event_count}</TableCell>
+                  <TableCell className="tabular-nums">
                     {t.rows_inserted} / {t.rows_updated} / {t.rows_deleted}
-                  </Table.Td>
-                  <Table.Td>
+                  </TableCell>
+                  <TableCell>
                     <Badge
-                      color={t.status === 'committed' ? 'green' : t.status === 'incomplete' ? 'red' : 'gray'}
-                      variant="light"
+                      variant={
+                        t.status === 'committed' ? 'secondary' : t.status === 'incomplete' ? 'destructive' : 'secondary'
+                      }
                       size="sm"
-                      ff="monospace"
-                      style={{ cursor: 'inherit' }}
+                      className="cursor-inherit"
+                      data-status={t.status}
                     >
                       {t.status}
                     </Badge>
-                  </Table.Td>
-                </Table.Tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </Table.Tbody>
+            </TableBody>
           </Table>
         </div>
       )}
-    </Stack>
+    </div>
   )
 }

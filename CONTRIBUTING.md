@@ -52,7 +52,7 @@ Inspect that diff carefully — a golden change means decoder output moved, whic
 is sometimes the fix and sometimes the bug.
 
 **Timezone.** Goldens must be timezone-independent. If a test passes only in your
-local zone, that's a bug — see gotcha #6 in `CLAUDE.md`.
+local zone, check that TIMESTAMP values render in UTC.
 
 ## Before you push
 
@@ -61,11 +61,10 @@ does it for you.
 
 ## Things worth knowing
 
-`CLAUDE.md` documents the binlog-format traps this project has already hit —
-the uint32 `end_log_pos` wrap on files over 4 GiB, MariaDB's `ANNOTATE_ROWS`
-handling, TIMESTAMP timezone rendering, and the committed-boundary invariant that
-resume depends on. **Read it before changing anything about positions, resume, or
-decoded values.** Every entry in that file cost somebody a debugging session.
+Use physical byte offsets for positions. The 32-bit `end_log_pos` field wraps
+on files over 4 GiB. Preserve MariaDB's `ANNOTATE_ROWS` handling and resume
+indexing only at a committed boundary. Check conformance fixtures when changing
+position tracking or decoded values.
 
 ## Commits
 
