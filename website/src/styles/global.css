@@ -1,5 +1,31 @@
 @import "tailwindcss";
 
+@theme inline {
+  --color-primary: var(--site-blue);
+  --color-primary-hover: var(--site-blue-hover);
+  --color-primary-foreground: var(--site-ink);
+  --color-foreground: var(--site-fg);
+  --color-muted-foreground: var(--site-muted);
+  --color-card: var(--site-surface);
+  --color-secondary: var(--site-panel);
+  --color-border: var(--site-line);
+  --color-input: var(--site-input);
+}
+
+@layer components {
+  .faq-trigger {
+    @apply flex w-full cursor-pointer list-none items-center justify-between gap-4 py-[17px] text-left text-[18px] font-bold leading-normal;
+  }
+  .faq-trigger::-webkit-details-marker { display: none; }
+  .faq-trigger span { @apply relative size-[18px] shrink-0; }
+  .faq-trigger span::before, .faq-trigger span::after {
+    @apply absolute top-2 left-0.5 h-0.5 w-3.5 bg-(--site-sub) content-[''];
+  }
+  .faq-trigger span::after { @apply rotate-90 motion-safe:transition-transform motion-safe:duration-200; }
+  details[open] .faq-trigger span::after, .faq-trigger[aria-expanded="true"] span::after { @apply rotate-0; }
+  .faq-answer { @apply pb-6 leading-[1.65] text-(--site-sub); }
+}
+
 @theme {
   --color-canvas: #0b0f14;
   --color-surface-dim: #10151d;
@@ -38,47 +64,78 @@ html {
   max-width: 100%;
 }
 
-.scrollbar-none::-webkit-scrollbar {
-  display: none;
-}
-.scrollbar-none {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-/* Background Architecture: Blueprint Grid & Material Texture */
-.bg-blueprint-grid {
-  background-image: 
-    linear-gradient(to right, rgba(45, 59, 79, 0.22) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(45, 59, 79, 0.22) 1px, transparent 1px);
-  background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse 80% 65% at 50% 20%, black 20%, transparent 80%);
-  -webkit-mask-image: radial-gradient(ellipse 80% 65% at 50% 20%, black 20%, transparent 80%);
-}
-
-.bg-ambient-radiance {
-  background: 
-    radial-gradient(ellipse 90% 50% at 50% -5%, rgba(0, 117, 222, 0.16), transparent 70%),
-    radial-gradient(ellipse 70% 35% at 50% 50%, rgba(56, 139, 253, 0.08), transparent 75%),
-    radial-gradient(circle 500px at 50% 98%, rgba(0, 117, 222, 0.10), transparent 70%);
-}
-
-.bg-docs-grid {
-  background-image: 
-    linear-gradient(to right, rgba(45, 59, 79, 0.18) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(45, 59, 79, 0.18) 1px, transparent 1px);
-  background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse 90% 40% at 50% 0%, black 10%, transparent 80%);
-  -webkit-mask-image: radial-gradient(ellipse 90% 40% at 50% 0%, black 10%, transparent 80%);
+.product-site {
+  --site-header-height: 76px;
+  --site-bg: #141516;
+  --site-surface: #1b1c1e;
+  --site-panel: #212224;
+  --site-line: #34363b;
+  --site-edge: #45484f;
+  --site-fg: #f4f7fc;
+  --site-sub: #c9d1de;
+  --site-muted: #aab5c5;
+  --site-blue: #85baff;
+  --site-blue-hover: #a7cdff;
+  --site-input: #535861;
+  --site-ink: #102039;
+  --site-green: #67d7b8;
+  --site-amber: #ffc173;
+  --site-purple: #c7abff;
+  --site-rose: #ff91a0;
+  --site-mono: Menlo, Consolas, "Liberation Mono", monospace;
+  background: var(--site-bg);
+  color: var(--site-fg);
+  font-family: Arial, Helvetica, sans-serif;
 }
 
-.bg-docs-radiance {
-  background: radial-gradient(ellipse 80% 40% at 50% -10%, rgba(0, 117, 222, 0.12), transparent 70%);
+@media (max-width: 960px) {
+  .product-site { --site-header-height: 64px; }
 }
 
-.bg-noise-grain {
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.035'/%3E%3C/svg%3E");
+.site-wrap {
+  width: min(1216px, 92%);
+  margin-inline: auto;
 }
 
+.product-site h2 {
+  font-size: clamp(1.8rem, 3.2vw, 2.3125rem);
+  font-weight: 700;
+  letter-spacing: -0.9px;
+  line-height: 1.2;
+  text-wrap: balance;
+}
 
+.product-site :is(code, kbd, pre) {
+  font-family: var(--site-mono);
+}
 
+.product-site :focus-visible {
+  outline: 2px solid var(--site-blue);
+  outline-offset: 4px;
+}
+
+.product-site button:not(:disabled),
+.product-site summary {
+  cursor: pointer;
+}
+
+.site-link {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  font-weight: 700;
+  color: var(--site-blue);
+  gap: 10px;
+  font-size: 15px;
+}
+
+.site-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .product-site :is(button, a) {
+    transition: color 120ms, background-color 120ms, border-color 120ms;
+  }
+}

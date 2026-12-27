@@ -21,15 +21,15 @@ const headings = [
 
   <h2 id="quick-run">Quick Run with Docker</h2>
   <p>
-    Mount your binlog directory as a read-only volume and expose port <code>8080</code>:
+    Use an absolute source directory, mount it read-only, and publish port <code>8080</code> on loopback. The state volume keeps the index and settings:
   </p>
   <CodeBlock
     code={`docker run -d \\
   --name binsight \\
-  -p 8080:8080 \\
-  -v /var/log/mysql:/binlogs:ro \\
+  -p 127.0.0.1:8080:8080 \\
+  -v /path/to/binlogs:/data:ro \\
   -v binsight-state:/var/lib/binsight \\
-  ghcr.io/adrijshikhar/binsight:latest /binlogs`}
+  ghcr.io/adrijshikhar/binsight:latest serve /data`}
     lang="bash"
     title="Terminal"
   />
@@ -47,17 +47,17 @@ services:
     container_name: binsight
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - BINSIGHT_BIND=0.0.0.0
       - BINSIGHT_PORT=8080
       - BINSIGHT_DATA_DIR=/var/lib/binsight
     volumes:
       # Mount binlogs strictly read-only (:ro)
-      - /data/mysql-binlogs:/binlogs:ro
+      - /path/to/binlogs:/data:ro
       # Persist SQLite index cache across container restarts
       - binsight-state:/var/lib/binsight
-    command: ["/binlogs"]
+    command: ["serve", "/data"]
 
 volumes:
   binsight-state:`}
@@ -71,13 +71,13 @@ volumes:
   </p>
   <ol>
     <li>
-      <strong>Disable Container Networking:</strong> If only reading local files on disk, pass <code>--network host</code> or attach only to an internal loopback network.
+      <strong>Disable Container Networking:</strong> Publishing the port on loopback limits access on the host. Enforce any required outbound restrictions with your container network or firewall.
     </li>
     <li>
       <strong>Read-Only Root Filesystem:</strong> Pass <code>--read-only</code> to Docker. Binsight only requires write access to the mounted state volume at <code>/var/lib/binsight</code>.
     </li>
     <li>
-      <strong>Drop All Capabilities:</strong> Pass <code>--cap-drop=ALL</code>. Binsight runs as an unprivileged user and requires no Linux kernel capabilities.
+      <strong>Drop All Capabilities:</strong> Pass <code>--cap-drop=ALL</code>. The application does not require additional Linux kernel capabilities.
     </li>
   </ol>
   <CodeBlock
@@ -85,9 +85,9 @@ volumes:
   --cap-drop=ALL \\
   --read-only \\
   -p 127.0.0.1:8080:8080 \\
-  -v /data/binlogs:/binlogs:ro \\
-  -v /tmp/binsight-state:/var/lib/binsight \\
-  ghcr.io/adrijshikhar/binsight:latest /binlogs`}
+  -v /path/to/binlogs:/data:ro \\
+  -v binsight-state:/var/lib/binsight \\
+  ghcr.io/adrijshikhar/binsight:latest serve /data`}
     lang="bash"
     title="Hardened Execution"
   />

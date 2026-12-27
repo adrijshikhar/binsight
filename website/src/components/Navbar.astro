@@ -1,79 +1,108 @@
 ---
-import { SITE_CONFIG, NAV_LINKS } from '../data/product';
-import GitHubBadge from './ui/GitHubBadge.astro';
+import Wordmark from './ui/Wordmark.astro';
+import { SITE_CONFIG } from '../data/product';
 ---
 
-<header class="sticky top-0 z-50 border-b border-[#212c3d] bg-[#0b0f14]/90 backdrop-blur-md px-4 sm:px-6 py-3 relative">
-  <div class="max-w-6xl mx-auto flex items-center justify-between">
-    <!-- Brand -->
-    <a href="#" class="flex items-center gap-2.5 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0075de] rounded shrink-0">
-      <div class="w-7 h-7 rounded-md bg-[#161f2c] border border-[#2d3b4f] flex items-center justify-center text-[#58a6ff] group-hover:border-[#0075de] transition-colors">
-        <svg class="w-3.5 h-3.5 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
-          <path d="M4 6h16M4 12h10M4 18h14" stroke-linecap="round"/>
-        </svg>
-      </div>
-      <span class="font-mono font-bold text-lg text-[#f0f6fc] tracking-tight group-hover:text-[#58a6ff] transition-colors">binsight</span>
-    </a>
-
-    <!-- Desktop Nav Links (Visible on lg: 1024px+) -->
-    <nav class="hidden lg:flex items-center gap-6 text-sm font-medium">
-      {NAV_LINKS.map((link) => (
-        <a
-          href={link.href}
-          class="text-[#8b949e] hover:text-[#f0f6fc] transition-colors focus:outline-none focus-visible:text-[#58a6ff] flex items-center gap-1.5"
-        >
-          {link.label}
-        </a>
-      ))}
-    </nav>
-
-    <!-- Actions / GitHub -->
-    <div class="flex items-center gap-2 sm:gap-3 shrink-0">
-      <GitHubBadge size="sm" />
-
-      <!-- Mobile Menu Toggle Button -->
-      <button
-        id="mobile-menu-btn"
-        class="lg:hidden p-1.5 rounded-md border border-[#2d3b4f] bg-[#161f2c] text-[#8b949e] hover:text-[#f0f6fc]"
-        aria-label="Toggle Navigation Menu"
-        aria-expanded="false"
-      >
-        <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
-          <path d="M4 6h16M4 12h16M4 18h16" stroke-linecap="round"/>
-        </svg>
-      </button>
+<header>
+  <nav aria-label="Main" class="site-wrap">
+    <Wordmark />
+    <a class="install mobile-install" href="#install">Install</a>
+    <button aria-expanded="false" aria-controls="site-links" aria-label="Navigation menu" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M3 6h18M3 12h18M3 18h18" />
+      </svg>
+    </button>
+    <div class="sections" id="site-links">
+      <a href="#features">Features</a>
+      <a href="#how-it-works">How it works</a>
+      <a href="#compatibility">Compatibility</a>
+      <a href="/docs/">Docs</a>
+      <a href="#faq">FAQ</a>
+      <a class="mobile-repo" href={SITE_CONFIG.repoUrl}>GitHub</a>
     </div>
-  </div>
-
-  <!-- Mobile / Tablet Dropdown -->
-  <div id="mobile-menu" class="hidden lg:hidden border-t border-[#212c3d] mt-3 pt-3 flex flex-col gap-2">
-    {NAV_LINKS.map((link) => (
-      <a
-        href={link.href}
-        class="px-3 py-2 rounded text-sm text-[#8b949e] hover:text-[#f0f6fc] hover:bg-[#161f2c] transition-colors"
-      >
-        {link.label}
+    <div class="actions">
+      <a href={SITE_CONFIG.repoUrl}>
+        GitHub
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M5 19 19 5M6 5h13v13" />
+        </svg>
       </a>
-    ))}
-  </div>
+      <a class="install" href="#install">Install</a>
+    </div>
+  </nav>
 </header>
 
 <script>
-  const btn = document.getElementById('mobile-menu-btn');
-  const menu = document.getElementById('mobile-menu');
-  if (btn && menu) {
-    btn.addEventListener('click', () => {
-      const isExpanded = btn.getAttribute('aria-expanded') === 'true';
-      btn.setAttribute('aria-expanded', String(!isExpanded));
-      menu.classList.toggle('hidden');
-    });
-
-    // Close on link click
-    menu.querySelectorAll('a').forEach((a) => {
-      a.addEventListener('click', () => {
-        btn.setAttribute('aria-expanded', 'false');
-        menu.classList.add('hidden');
-      });
-    });
-  }
+  const menu = document.querySelector<HTMLButtonElement>('button[aria-controls="site-links"]')!;
+  menu.hidden = false;
+  menu.addEventListener('click', () => {
+    menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'));
+  });
+  const dismiss = (event: Event) => {
+    if (menu.getAttribute('aria-expanded') === 'true' && !menu.contains(event.target as Node)) {
+      menu.setAttribute('aria-expanded', 'false');
+    }
+  };
+  document.addEventListener('click', dismiss);
+  document.addEventListener('focusin', (event) => {
+    if (!(event.target as Element).closest('#site-links')) dismiss(event);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+      menu.setAttribute('aria-expanded', 'false');
+      menu.focus();
+    }
+  });
 </script>
+
+<style>
+  header { border-bottom: 1px solid var(--site-line); }
+  nav, .sections, .actions, a {
+    display: flex;
+    align-items: center;
+    gap: clamp(16px, 3vw, 40px);
+  }
+  nav {
+    min-height: calc(var(--site-header-height) - 1px);
+    justify-content: space-between;
+    font-size: 15px;
+    color: var(--site-sub);
+  }
+  a { gap: 10px; padding-block: 8px; }
+  a:hover { color: var(--site-blue); }
+  .install {
+    justify-content: center;
+    min-width: 122px;
+    padding: 7px 18px;
+    color: var(--site-fg);
+    background: var(--site-panel);
+    border: 1px solid var(--site-edge);
+    border-radius: 7px;
+    font-weight: 700;
+  }
+  .install:hover { border-color: var(--site-muted); }
+  button, .mobile-install, .mobile-repo { display: none; }
+  @media (max-width: 960px) {
+    nav { position: relative; flex-wrap: wrap; row-gap: 6px; }
+    .actions { display: none; }
+    .mobile-install { display: flex; margin-left: auto; }
+    .mobile-repo, button:not([hidden]) { display: grid; }
+    button { place-items: center; width: 40px; height: 40px; margin-right: -6px; }
+    button[aria-expanded="false"]:not([hidden]) + .sections { display: none; }
+    button[aria-expanded="true"] + .sections {
+      position: absolute;
+      inset: 100% 0 auto;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      padding: 12px 18px;
+      border: 1px solid var(--site-edge);
+      border-radius: 8px;
+      background: var(--site-surface);
+      box-shadow: 0 0 0 100vmax rgb(0 0 0 / 56%);
+      clip-path: inset(0 -100vmax -100vmax);
+    }
+    .sections { order: 1; width: 100%; justify-content: space-between; flex-wrap: wrap; row-gap: 0; }
+    .install { min-width: 0; padding: 6px 14px; font-size: 14px; }
+  }
+</style>

@@ -1,52 +1,108 @@
 ---
+import LineWaves from './react-bits/LineWaves';
+import Wordmark from './ui/Wordmark.astro';
 import { SITE_CONFIG } from '../data/product';
+
+const repo = SITE_CONFIG.repoUrl;
+const groups = [
+  ['Guides', [
+    ['Quickstart', '/docs/quickstart/'],
+    ['Investigating a binlog', `${repo}/blob/main/docs/investigating.md`],
+    ['Reading raw bytes', '/docs/hex-inspector/'],
+  ]],
+  ['Configuration', [
+    ['Local files', '/docs/offline-mode/'],
+    ['Remote streaming', `${repo}/blob/main/docs/streaming.md`],
+    ['Decoder settings', `${repo}/blob/main/docs/configuration.md#while-investigating`],
+  ]],
+  ['Project', [
+    ['Releases', `${repo}/releases`],
+    ['Contributing', `${repo}/blob/main/CONTRIBUTING.md`],
+    ['Security', `${repo}/blob/main/SECURITY.md`],
+  ]],
+] as const;
 ---
 
-<footer class="relative border-t border-[#212c3d] bg-[#070a0f] px-4 sm:px-6 py-16 text-xs text-[#8b949e]">
-  <div class="max-w-6xl mx-auto space-y-8">
-    <!-- Top Bar -->
-    <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-6 border-b border-[#1e293b]/60">
-      <div class="flex items-center gap-3">
-        <div class="w-7 h-7 rounded bg-[#161f2c] border border-[#2d3b4f] flex items-center justify-center text-[#58a6ff] font-mono font-bold text-xs">
-          b
-        </div>
-        <div>
-          <span class="font-bold text-[#f0f6fc] font-mono tracking-tight">binsight</span>
-          <span class="text-[#4b5563] mx-2">/</span>
-          <span class="text-[#8b949e]">Built by <a href={SITE_CONFIG.authorUrl} target="_blank" rel="noopener noreferrer" class="text-[#c9d1d9] hover:text-[#58a6ff] transition-colors">{SITE_CONFIG.author}</a></span>
-        </div>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-6 font-mono text-xs">
-        <a href={SITE_CONFIG.authorUrl} target="_blank" rel="noopener noreferrer" class="hover:text-[#58a6ff] transition-colors">
-          adrijshikhar.dev
-        </a>
-        <a href={SITE_CONFIG.repoUrl} target="_blank" rel="noopener noreferrer" class="hover:text-[#58a6ff] transition-colors">
-          GitHub
-        </a>
-        <a href={`${SITE_CONFIG.repoUrl}/releases`} target="_blank" rel="noopener noreferrer" class="hover:text-[#58a6ff] transition-colors">
-          Releases (v{SITE_CONFIG.version})
-        </a>
-        <a href={`${SITE_CONFIG.repoUrl}/issues`} target="_blank" rel="noopener noreferrer" class="hover:text-[#58a6ff] transition-colors">
-          Issues
-        </a>
-        <a href={`${SITE_CONFIG.repoUrl}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer" class="hover:text-[#58a6ff] transition-colors">
-          MIT License
-        </a>
-      </div>
+<footer id="resources">
+  <div class="waves" aria-hidden="true">
+    <LineWaves
+      client:visible={{rootMargin: '240px'}}
+      color1="#85baff"
+      color2="#67d7b8"
+      color3="#85baff"
+      lineCount={38}
+      lineWidth={1}
+      rotation={-10}
+      speed={0.3}
+      glow={0.3}
+      highlight={0.82}
+      maxDevicePixelRatio={1.5}
+      enableMouseInteraction={false}
+      clickRipple={false}
+      intro={false}
+    />
+  </div>
+  <div class="site-wrap columns">
+    <div>
+      <Wordmark />
+      <p>Open source under the MIT license.</p>
+      <a class="site-link" href={repo}>View on GitHub <span aria-hidden="true">→</span></a>
     </div>
-
-    <!-- Legal & Trademark Disclaimers (inspired by uupm.cc) -->
-    <div class="space-y-3 font-mono text-[11px] text-[#6b7280] leading-relaxed">
-      <p>
-        Binsight is an independent open-source project released under the <a href={`${SITE_CONFIG.repoUrl}/blob/main/LICENSE`} class="text-[#8b949e] hover:text-[#58a6ff] underline underline-offset-2">MIT License</a>.
-        MySQL is a registered trademark of Oracle Corporation. MariaDB is a registered trademark of the MariaDB Foundation.
-        Binsight is not affiliated with, endorsed by, or sponsored by Oracle Corporation or the MariaDB Foundation.
-      </p>
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 text-[10px] text-[#4b5563] border-t border-[#161f2c]">
-        <span>100% Local Execution • Zero Telemetry • No External Network Calls</span>
-        <span>© {new Date().getFullYear()} Adrij Shikhar. All rights reserved.</span>
+    {groups.map(([name, links]) => (
+      <div>
+        <h3>{name}</h3>
+        <ul>
+          {links.map(([label, url]) => <li><a href={url}>{label}</a></li>)}
+        </ul>
       </div>
-    </div>
+    ))}
+  </div>
+  <div class="site-wrap baseline">
+    MySQL and MariaDB binary log inspector
+    <a href="#top">Back to top <span aria-hidden="true">⌃</span></a>
   </div>
 </footer>
+
+<style>
+  footer {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding-bottom: 108px;
+    color: var(--site-sub);
+    font-size: 15px;
+  }
+  .waves {
+    position: absolute;
+    z-index: -1;
+    inset: auto 0 -64px;
+    height: 300px;
+    pointer-events: none;
+    mask-image: linear-gradient(transparent, rgb(0 0 0 / 15%) 43%, rgb(0 0 0 / 75%) 72%);
+  }
+  .columns {
+    padding-block: 66px 48px;
+    display: grid;
+    grid-template-columns: 1.9fr 1.1fr 1.1fr 1fr;
+    gap: 32px;
+  }
+  h3 { color: var(--site-fg); font-size: 16px; font-weight: 700; line-height: 32px; }
+  p { margin: 21px 0 28px; font-size: 16px; }
+  ul { margin-top: 13px; }
+  li a { display: inline-block; padding-block: 8px; }
+  a:hover { color: var(--site-blue); text-decoration: underline; text-underline-offset: 4px; }
+  .baseline {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    border-top: 1px solid var(--site-line);
+    color: var(--site-muted);
+    padding-block: 18px;
+    font-size: 14px;
+  }
+  .baseline a { white-space: nowrap; }
+  .baseline span { margin-left: 12px; }
+  @media (max-width: 820px) {
+    .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>

@@ -1,132 +1,90 @@
 ---
 import DocsLayout from '../../layouts/DocsLayout.astro';
-import CodeBlock from '../../components/ui/CodeBlock.astro';
 
+const flags = [
+  ['--bind', '127.0.0.1', 'Listen address. Keep the viewer on loopback because it has no login.'],
+  ['--port', '8080', 'HTTP port for the viewer and API.'],
+  ['--data-dir', '~/.binsight', 'Directory for the SQLite index, saved settings and replication files.'],
+  ['--ui-dir', 'Embedded UI', 'Serve a trusted local frontend build from this directory.'],
+  ['--api-only', 'false', 'Serve the API and event stream without the UI.'],
+];
+
+const variables = [
+  ['BINSIGHT_BIND', '127.0.0.1', 'Listen address, also set by --bind.'],
+  ['BINSIGHT_PORT', '8080', 'HTTP port, also set by --port.'],
+  ['BINSIGHT_DATA_DIR', '~/.binsight', 'Local state directory, also set by --data-dir.'],
+  ['BINSIGHT_WATCH_DIR', '.', 'Directory to scan when you omit the path.'],
+  ['BINSIGHT_WATCH', 'false', 'Watch local files for changes.'],
+  ['BINSIGHT_MYSQLBINLOG_PATH', 'mysqlbinlog', 'Executable for the optional decoder.'],
+  ['BINSIGHT_EXEC_ADAPTERS', 'Unset', 'JSON array of trusted decoder commands and capabilities.'],
+  ['BINSIGHT_DEV_CORS_ORIGINS', 'Unset', 'Comma-separated frontend origins for development.'],
+  ['BINSIGHT_STREAM_ENABLED', 'false', 'Start the replication client.'],
+  ['BINSIGHT_STREAM_HOST', 'Unset', 'Source hostname or IP address.'],
+  ['BINSIGHT_STREAM_PORT', '3306', 'Source port.'],
+  ['BINSIGHT_STREAM_USER', 'Unset', 'Replication account.'],
+  ['BINSIGHT_STREAM_PASSWORD', 'Unset', 'Replication password. Saving settings can store it in plaintext.'],
+  ['BINSIGHT_STREAM_FLAVOR', 'mysql', 'Source dialect, mysql or mariadb.'],
+  ['BINSIGHT_STREAM_SERVER_ID', '51789', 'Replica ID. Choose a unique ID on the source.'],
+  ['BINSIGHT_STREAM_MAX_SPOOL_BYTES', '2147483648', 'Retention target in bytes. The newest file can exceed it.'],
+];
+
+const sections = [
+  { slug: 'cli-flags', text: 'Command line flags', label: 'Flag', rows: flags },
+  { slug: 'environment-variables', text: 'Environment variables', label: 'Variable', rows: variables },
+];
 const headings = [
-  { depth: 2, slug: 'cli-flags', text: 'Command Line Flags' },
-  { depth: 2, slug: 'environment-variables', text: 'Environment Variables (BINSIGHT_*)' },
-  { depth: 2, slug: 'precedence', text: 'Configuration Precedence' },
+  ...sections.map(({ slug, text }) => ({ depth: 2, slug, text })),
+  { depth: 2, slug: 'precedence', text: 'Configuration precedence' },
 ];
 ---
 
 <DocsLayout
   title="CLI & Environment Variables"
-  description="Complete configuration reference for Binsight command line flags and environment variables."
+  description="Choose the files to scan, where to store the index and how to connect to a replication source."
   currentSlug="configuration"
   headings={headings}
 >
   <p>
-    Binsight follows 12-factor application design principles. Every configuration option can be passed via command line flags or defined as environment variables prefixed with <code>BINSIGHT_</code>.
+    Use <code>binsight serve [options] [directory-or-file]</code>. Put options before the path.
+    These defaults apply to the current source build. Run <code>binsight serve --help</code> to check the flags in your installed version.
+    Configure <a href="/docs/streaming-mode/#configuration">remote streaming</a> in Settings or through environment variables.
   </p>
 
-  <h2 id="cli-flags">Command Line Flags</h2>
-  <div class="overflow-x-auto my-4 not-prose">
-    <table class="w-full text-xs font-mono border border-[#2d3b4f] rounded-xl overflow-hidden bg-[#11161d]">
-      <thead class="bg-[#161f2c] border-b border-[#2d3b4f] text-[#8b949e]">
-        <tr>
-          <th class="py-2.5 px-4 text-left">Flag</th>
-          <th class="py-2.5 px-4 text-left">Default</th>
-          <th class="py-2.5 px-4 text-left">Description</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-[#212c3d] text-[#c9d1d9]">
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--bind</td>
-          <td class="py-2 px-4">127.0.0.1</td>
-          <td class="py-2 px-4">Network interface to listen on. Use 0.0.0.0 inside containers.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--port</td>
-          <td class="py-2 px-4">8080</td>
-          <td class="py-2 px-4">HTTP server port for the visual console.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--data-dir</td>
-          <td class="py-2 px-4">~/.binsight</td>
-          <td class="py-2 px-4">Directory where the local SQLite index cache is stored.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--clean-index</td>
-          <td class="py-2 px-4">false</td>
-          <td class="py-2 px-4">Wipes the SQLite index on startup and forces a re-index.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.enabled</td>
-          <td class="py-2 px-4">false</td>
-          <td class="py-2 px-4">Enables live MySQL replication streaming over port 3306.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.host</td>
-          <td class="py-2 px-4">127.0.0.1</td>
-          <td class="py-2 px-4">Remote MySQL primary / replica hostname or IP.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.port</td>
-          <td class="py-2 px-4">3306</td>
-          <td class="py-2 px-4">Remote MySQL server port.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.user</td>
-          <td class="py-2 px-4">root</td>
-          <td class="py-2 px-4">Replication user account name.</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">--stream.flavor</td>
-          <td class="py-2 px-4">mysql</td>
-          <td class="py-2 px-4">Protocol dialect: <code>mysql</code> or <code>mariadb</code>.</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
+  {sections.map(({ slug, text, label, rows }) => (
+    <>
+      <h2 id={slug}>{text}</h2>
+      <div class="overflow-x-auto my-4 not-prose" role="region" aria-labelledby={slug} tabindex="0">
+        <table class="w-full text-sm border border-(--sl-color-hairline) rounded-xl overflow-hidden bg-(--sl-color-bg-nav)">
+          <thead class="bg-(--sl-color-gray-6) border-b border-(--sl-color-hairline)">
+            <tr>
+              <th class="py-2.5 px-4 text-left">{label}</th>
+              <th class="py-2.5 px-4 text-left">Default</th>
+              <th class="py-2.5 px-4 text-left">Description</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-(--sl-color-hairline) text-(--sl-color-text)">
+            {rows.map(([name, value, description]) => (
+              <tr>
+                <td class="py-2 px-4 text-(--sl-color-text-accent)"><span class="font-mono">{name}</span></td>
+                <td class="py-2 px-4"><span class="font-mono">{value}</span></td>
+                <td class="py-2 px-4 min-w-48">{description}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  ))}
 
-  <h2 id="environment-variables">Environment Variables (BINSIGHT_*)</h2>
+  <h2 id="precedence">Configuration precedence</h2>
   <p>
-    For Docker and systemd deployments, configure options via environment variables:
-  </p>
-  <div class="overflow-x-auto my-4 not-prose">
-    <table class="w-full text-xs font-mono border border-[#2d3b4f] rounded-xl overflow-hidden bg-[#11161d]">
-      <thead class="bg-[#161f2c] border-b border-[#2d3b4f] text-[#8b949e]">
-        <tr>
-          <th class="py-2.5 px-4 text-left">Environment Variable</th>
-          <th class="py-2.5 px-4 text-left">Equivalent Flag</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-[#212c3d] text-[#c9d1d9]">
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_BIND</td>
-          <td class="py-2 px-4">--bind</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_PORT</td>
-          <td class="py-2 px-4">--port</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_DATA_DIR</td>
-          <td class="py-2 px-4">--data-dir</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_STREAM_ENABLED</td>
-          <td class="py-2 px-4">--stream.enabled</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_STREAM_HOST</td>
-          <td class="py-2 px-4">--stream.host</td>
-        </tr>
-        <tr>
-          <td class="py-2 px-4 text-[#58a6ff] font-bold">BINSIGHT_STREAM_PASSWORD</td>
-          <td class="py-2 px-4">--stream.password</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 id="precedence">Configuration Precedence</h2>
-  <p>
-    When options are defined in multiple locations, Binsight evaluates them in the following order:
+    Binsight first selects the data directory to find your settings in <code>index.db</code>.
+    For each option, the first available value wins.
   </p>
   <ol>
-    <li>Command line flags (highest precedence)</li>
-    <li>Environment variables (<code>BINSIGHT_*</code>)</li>
-    <li>Built-in application defaults (lowest precedence)</li>
+    <li>Explicit command line flag or path</li>
+    <li>Environment variable</li>
+    <li>Saved setting in the selected database</li>
+    <li>Built-in default</li>
   </ol>
 </DocsLayout>

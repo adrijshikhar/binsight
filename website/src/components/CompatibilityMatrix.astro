@@ -1,39 +1,86 @@
 ---
-import { COMPATIBILITY } from '../data/product';
+const rows = [
+  ["MySQL", "5.5, 5.6, 5.7, 8.0 and 8.4"],
+  ["MariaDB", "10.6 and 11.4"],
+  ["Release binaries", "macOS and Linux on arm64 and amd64"],
+  ["Container", "Docker with a read-only source mount"],
+];
 ---
 
-<section id="matrix" class="relative py-28 md:py-36 px-4 sm:px-6 border-t border-[#212c3d]">
-  <div class="max-w-5xl mx-auto">
-    <!-- Header -->
-    <div data-anime="reveal" class="text-center max-w-2xl mx-auto mb-20">
-      <h3 class="text-3xl sm:text-5xl font-serif tracking-tight text-[#f0f6fc] mb-4">
-        <span class="italic">Battle-tested</span>
-        <span class="font-sans font-bold text-[#f0f6fc] px-1">conformance.</span>
-      </h3>
-      <p class="text-base sm:text-lg text-[#8b949e] font-sans leading-relaxed">
-        Binsight is continuously validated against authentic multi-version Docker fixture corpuses in CI.
-      </p>
-    </div>
-
-    <!-- Matrix Table -->
-    <div data-anime="reveal" class="rounded-xl border border-[#212c3d] bg-[#10151d] overflow-hidden shadow-xl">
-      <div class="divide-y divide-[#212c3d]">
-        {COMPATIBILITY.map((item) => (
-          <div class="p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div class="flex items-center gap-3">
-              <span class="w-2 h-2 rounded-full bg-[#3fb950]"></span>
-              <span class="font-bold text-[#f0f6fc] text-sm font-mono">{item.name}</span>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              {item.versions.map((v) => (
-                <span class="px-2.5 py-1 rounded bg-[#161f2c] border border-[#2d3b4f] text-xs font-mono text-[#c9d1d9]">
-                  {v}
-                </span>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+<section id="compatibility" class="compatibility site-wrap">
+  <span id="matrix" class="anchor"></span>
+  <div>
+    <h2>Compatibility</h2>
+    <p>The decoder tests use binlog samples from these database versions.</p>
+    <a
+      class="site-link"
+      href="https://github.com/adrijshikhar/binsight/tree/main/internal/testdata/corpus"
+    >
+      View the test files <span aria-hidden="true">→</span>
+    </a>
   </div>
+  <dl>
+    {rows.map(([name, value]) => (
+      <div>
+        <dt>{name}</dt>
+        <dd>{value}</dd>
+      </div>
+    ))}
+  </dl>
 </section>
+<style>
+  .compatibility {
+    position: relative;
+    display: grid;
+    grid-template-columns: 5fr 7fr;
+    gap: 5%;
+    padding-block: 57px;
+  }
+  .anchor {
+    position: absolute;
+    top: 0;
+  }
+  h2 {
+    margin: 10px 0 0;
+  }
+  p {
+    color: var(--site-sub);
+    line-height: 1.6;
+    max-width: 30rem;
+    margin: 20px 0 38px;
+  }
+  .site-link {
+    font-weight: 600;
+  }
+  dl {
+    margin: 0;
+  }
+  dl div {
+    display: grid;
+    grid-template-columns: 30% 1fr;
+    gap: 1rem;
+    padding: 17px 0;
+    border-bottom: 1px solid var(--site-line);
+  }
+  dt {
+    font-weight: 700;
+  }
+  dd {
+    margin: 0;
+    color: var(--site-sub);
+  }
+  @media (max-width: 700px) {
+    .compatibility {
+      grid-template-columns: 1fr;
+      gap: 28px;
+      padding-block: 55px;
+    }
+    p {
+      margin-bottom: 20px;
+    }
+    dl div {
+      grid-template-columns: 1fr;
+      gap: 5px;
+    }
+  }
+</style>

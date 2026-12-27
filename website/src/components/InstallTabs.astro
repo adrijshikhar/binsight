@@ -1,117 +1,215 @@
 ---
-import { INSTALL_OPTIONS, SITE_CONFIG } from '../data/product';
 import CopyButton from './ui/CopyButton.astro';
+
+const options = [
+  {
+    id: "go",
+    label: "Go",
+    title: "Install Binsight",
+    intro:
+      "Start the viewer from your terminal with a file or directory of binary logs.",
+    command: "go install github.com/adrijshikhar/binsight/cmd/binsight@main",
+    note: "Build the current source with Go. Published releases may differ.",
+    serve: true,
+  },
+  {
+    id: "homebrew",
+    label: "Homebrew",
+    title: "Install Binsight",
+    intro:
+      "Start the viewer from your terminal with a file or directory of binary logs.",
+    command: "brew install --cask adrijshikhar/tap/binsight",
+    note: "Install the published macOS release.",
+    serve: true,
+  },
+  {
+    id: "docker",
+    label: "Docker",
+    title: "Run with Docker",
+    intro:
+      "Mount your source directory read-only. Keep the published port on loopback.",
+    command:
+      "docker run --rm -p 127.0.0.1:8080:8080 \\\n  -v /path/to/binlogs:/data:ro \\\n  -v binsight-state:/var/lib/binsight \\\n  ghcr.io/adrijshikhar/binsight:latest serve /data",
+    note: "Use an absolute source path. The named volume keeps your index.",
+    serve: false,
+  },
+  {
+    id: "sample",
+    label: "Sample logs",
+    title: "Try the samples",
+    intro:
+      "Use the included MySQL fixtures to explore the workbench without a database.",
+    command: "go run ./cmd/binsight serve samples",
+    note: "Run from the repository root with Go installed and open the URL printed in your terminal.",
+    serve: false,
+  },
+];
 ---
 
-<section id="install" class="relative py-28 md:py-36 px-4 sm:px-6 border-t border-[#212c3d] bg-[#0b0f14]/80">
-  <div class="max-w-4xl mx-auto">
-    <!-- Header -->
-    <div data-anime="reveal" class="text-center mb-20">
-      <h3 class="text-3xl sm:text-5xl font-serif tracking-tight text-[#f0f6fc] mb-4">
-        <span class="italic">Up and running</span>
-        <span class="font-sans font-bold text-[#58a6ff] px-1">in seconds.</span>
-      </h3>
-      <p class="text-base sm:text-lg text-[#8b949e] font-sans leading-relaxed">
-        Binsight ships as a single static binary with zero external runtime dependencies.
-      </p>
+<section id="install" class="install">
+  <div class="site-wrap install-inner">
+    <div class="install-intro">
+      <h2>{options[0].title}</h2>
+      <p>{options[0].intro}</p>
+      <code>binsight serve /path/to/binlogs</code>
+      <a class="site-link" href="/docs/installation/">
+        Installation guide <span aria-hidden="true">→</span>
+      </a>
     </div>
-
-    <!-- Step 1: Install -->
-    <div data-anime="reveal" class="rounded-xl border border-[#212c3d] bg-[#10151d] p-4 sm:p-6 shadow-xl mb-6 overflow-hidden">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-4 border-b border-[#212c3d]">
-        <div class="flex items-center gap-2 text-sm font-bold text-[#f0f6fc]">
-          <span class="w-6 h-6 rounded-full bg-[#161f2c] border border-[#2d3b4f] flex items-center justify-center text-xs text-[#58a6ff] font-mono shrink-0">1</span>
-          <span>Install Binsight</span>
-        </div>
-        <!-- Tabs Header -->
-        <div class="grid grid-cols-2 sm:flex sm:items-center gap-1.5 p-1 bg-[#161f2c] rounded-lg border border-[#212c3d] text-xs font-mono w-full sm:w-auto">
-          {INSTALL_OPTIONS.map((opt, i) => (
-            <button
-              type="button"
-              class={`install-tab-btn px-2.5 py-1.5 sm:py-1 rounded text-center transition-colors w-full sm:w-auto ${i === 0 ? 'bg-[#212c3d] text-[#f0f6fc] font-semibold' : 'text-[#8b949e] hover:text-[#f0f6fc]'}`}
-              data-tab={opt.id}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+    <div class="install-methods">
+      <div class="install-tabs" hidden role="tablist" aria-label="Installation method">
+        {options.map((opt, i) => (
+          <button
+            type="button"
+            role="tab"
+            id={`install-tab-${opt.id}`}
+            aria-controls={`install-panel-${opt.id}`}
+            aria-selected={i === 0}
+            tabindex={i === 0 ? 0 : -1}
+          >
+            {opt.label}
+          </button>
+        ))}
       </div>
-
-      <!-- Tab Panels -->
-      {INSTALL_OPTIONS.map((opt, i) => (
-        <div id={`tab-panel-${opt.id}`} class={`install-panel ${i === 0 ? '' : 'hidden'}`}>
-          <div class="text-xs text-[#8b949e] mb-3">{opt.description}</div>
-          <div class="flex items-center justify-between gap-2 rounded-lg border border-[#2d3b4f] bg-[#0b0f14] p-3 font-mono text-sm">
-            <div class="flex items-center gap-2 overflow-x-auto text-left min-w-0 flex-1">
-              <span class="text-[#8b949e] select-none">$</span>
-              <span class="text-[#f0f6fc] select-all truncate sm:overflow-visible">{opt.command}</span>
-            </div>
-            <div class="shrink-0">
-              <CopyButton text={opt.command} />
-            </div>
+      {options.map((opt) => (
+        <div
+          class="install-panel"
+          id={`install-panel-${opt.id}`}
+          data-title={opt.title}
+          data-intro={opt.intro}
+          data-serve={String(opt.serve)}
+          role="tabpanel"
+          aria-labelledby={`install-tab-${opt.id}`}
+        >
+          <noscript>
+            <h3>{opt.label}</h3>
+          </noscript>
+          <div class="terminal">
+            <pre><code>{opt.command}</code></pre>
+            <CopyButton text={opt.command} label={`Copy ${opt.label} command`} />
           </div>
+          <p>{opt.note}</p>
+          <div class="copy-status" role="status" aria-live="polite"></div>
+
         </div>
       ))}
     </div>
-
-    <!-- Step 2: Run -->
-    <div class="rounded-xl border border-[#212c3d] bg-[#10151d] p-4 sm:p-6 shadow-xl overflow-hidden">
-      <div class="flex items-center gap-2 text-sm font-bold text-[#f0f6fc] mb-4">
-        <span class="w-6 h-6 rounded-full bg-[#161f2c] border border-[#2d3b4f] flex items-center justify-center text-xs text-[#58a6ff] font-mono shrink-0">2</span>
-        <span>Point it at your binlog directory</span>
-      </div>
-      <div class="flex items-center justify-between gap-2 rounded-lg border border-[#2d3b4f] bg-[#0b0f14] p-3 font-mono text-sm mb-4">
-        <div class="flex items-center gap-2 overflow-x-auto text-left min-w-0 flex-1">
-          <span class="text-[#8b949e] select-none">$</span>
-          <span class="text-[#f0f6fc] select-all truncate sm:overflow-visible">{SITE_CONFIG.startCommand}</span>
-        </div>
-        <div class="shrink-0">
-          <CopyButton text={SITE_CONFIG.startCommand} />
-        </div>
-      </div>
-
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-lg bg-[#161f2c]/70 border border-[#212c3d] text-xs font-mono">
-        <span class="text-[#8b949e]">Console URL:</span>
-        <a
-          href={`http://localhost:${SITE_CONFIG.defaultPort}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="text-[#58a6ff] hover:underline font-bold"
-        >
-          http://localhost:{SITE_CONFIG.defaultPort} →
-        </a>
-      </div>
-    </div>
   </div>
 </section>
-
-<script>
-  function setupInstallTabs() {
-    const tabs = document.querySelectorAll('.install-tab-btn');
-    const panels = document.querySelectorAll('.install-panel');
-
-    tabs.forEach((tab) => {
-      tab.addEventListener('click', () => {
-        const target = tab.getAttribute('data-tab');
-
-        tabs.forEach((t) => {
-          t.classList.remove('bg-[#212c3d]', 'text-[#f0f6fc]', 'font-semibold');
-          t.classList.add('text-[#8b949e]');
-        });
-        tab.classList.add('bg-[#212c3d]', 'text-[#f0f6fc]', 'font-semibold');
-        tab.classList.remove('text-[#8b949e]');
-
-        panels.forEach((panel) => {
-          if (panel.id === `tab-panel-${target}`) {
-            panel.classList.remove('hidden');
-          } else {
-            panel.classList.add('hidden');
-          }
-        });
-      });
-    });
+<style>
+  .install:has(.install-tabs[hidden]) :global(.copy-btn) { display: none; }
+  .install {
+    background: var(--site-surface);
+  }
+  .install-inner {
+    display: grid;
+    grid-template-columns: 5fr 7fr;
+    gap: 5%;
+    padding-block: 68px;
+  }
+  h2 {
+    margin: 0;
+  }
+  .install-intro p {
+    color: var(--site-sub);
+    max-width: 28rem;
+    font-size: 17px;
+    line-height: 1.6;
+    margin: 20px 0 16px;
+  }
+  .install-intro code {
+    color: var(--site-blue);
+    font: 14px var(--site-mono);
+    display: block;
+    margin: 0 0 42px;
+    overflow-wrap: anywhere;
+  }
+  .site-link {
+    font-weight: 600;
+  }
+  .install-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: clamp(16px, 2.4vw, 36px);
+    border-bottom: 1px solid var(--site-line);
+  }
+  .install-tabs button {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--site-sub);
+    font: inherit;
+    padding: 0 0 12px;
+    cursor: pointer;
+  }
+  .install-tabs button[aria-selected="true"] {
+    color: var(--site-blue);
+    border-color: var(--site-blue);
+    font-weight: 700;
+  }
+  button:focus-visible {
+    outline: 2px solid var(--site-blue);
+    outline-offset: 3px;
+  }
+  .terminal {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    background: var(--site-bg);
+    border-radius: 8px;
+    margin-top: 20px;
+    padding: 18px;
+  }
+  pre {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: clamp(12px, 1.05vw, 14px)/1.8 var(--site-mono);
+  }
+  .install-panel p { margin-top: 15px; }
+  .install-tabs button:hover { color: var(--site-blue); }
+  .install-panel p,
+  .copy-status {
+    color: var(--site-muted);
+    font-size: 15px;
+    line-height: 1.5;
   }
 
-  setupInstallTabs();
-  document.addEventListener('astro:page-load', setupInstallTabs);
+  [hidden] {
+    display: none !important;
+  }
+  @media (max-width: 1100px) {
+    .install-inner { grid-template-columns: 36% minmax(0, 1fr); gap: 3%; }
+    .terminal { padding-inline: 12px; }
+  }
+  @media (max-width: 800px) {
+    .install-inner {
+      grid-template-columns: 1fr;
+      gap: 32px;
+      padding-block: 55px;
+    }
+    .install-intro code {
+      margin-bottom: 22px;
+    }
+    .install-tabs {
+      gap: 18px;
+    }
+  }
+</style>
+<script>
+  import { setupTabs } from '../scripts/tabs';
+
+  const tabs = document.querySelector<HTMLElement>('.install-tabs');
+  const heading = document.querySelector<HTMLElement>('.install-intro h2');
+  const intro = document.querySelector<HTMLElement>('.install-intro p');
+  const serve = document.querySelector<HTMLElement>('.install-intro code');
+  if (tabs && heading && intro && serve) {
+    setupTabs(tabs, panel => {
+      heading.textContent = panel.dataset.title || '';
+      intro.textContent = panel.dataset.intro || '';
+      serve.hidden = panel.dataset.serve !== 'true';
+    });
+  }
 </script>
