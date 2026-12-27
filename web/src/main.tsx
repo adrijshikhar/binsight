@@ -5,6 +5,7 @@ import App from './App'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ColorSchemeProvider, applyInitialScheme } from './lib/colorScheme'
 import { ToastProvider } from './components/ui/toast'
+import { TooltipProvider } from './components/ui/tooltip'
 
 // Apply initial scheme before mounting to avoid wrong-theme flash
 applyInitialScheme()
@@ -18,7 +19,9 @@ function RootApp() {
   return (
     <ToastProvider>
       <ErrorBoundary>
-        <App />
+        <TooltipProvider delay={300}>
+          <App />
+        </TooltipProvider>
       </ErrorBoundary>
     </ToastProvider>
   )

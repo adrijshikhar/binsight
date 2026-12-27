@@ -38,14 +38,18 @@ export function clampDrawerWidth(n: number): number {
 }
 
 export function loadDrawerWidth(): number {
-  if (typeof localStorage === 'undefined') return DRAWER_DEFAULT_WIDTH
-  const raw = localStorage.getItem(KEY_DRAWER_WIDTH)
-  return raw === null ? DRAWER_DEFAULT_WIDTH : clampDrawerWidth(Number(raw))
+  try {
+    const raw = localStorage.getItem(KEY_DRAWER_WIDTH)
+    return raw === null ? DRAWER_DEFAULT_WIDTH : clampDrawerWidth(Number(raw))
+  } catch {
+    return DRAWER_DEFAULT_WIDTH
+  }
 }
 
 export function saveDrawerWidth(width: number): void {
-  if (typeof localStorage === 'undefined') return
-  localStorage.setItem(KEY_DRAWER_WIDTH, String(clampDrawerWidth(width)))
+  try {
+    localStorage.setItem(KEY_DRAWER_WIDTH, String(clampDrawerWidth(width)))
+  } catch {}
 }
 
 // Build prefs from raw localStorage strings (or null when unset/unavailable).
@@ -58,14 +62,16 @@ export function parsePrefs(rawCollapsed: string | null, rawWidth: string | null)
 }
 
 export function loadPrefs(): SidebarPrefs {
-  if (typeof localStorage === 'undefined') {
-    return { collapsed: false, width: SIDEBAR_DEFAULT_WIDTH }
+  try {
+    return parsePrefs(localStorage.getItem(KEY_COLLAPSED), localStorage.getItem(KEY_WIDTH))
+  } catch {
+    return parsePrefs(null, null)
   }
-  return parsePrefs(localStorage.getItem(KEY_COLLAPSED), localStorage.getItem(KEY_WIDTH))
 }
 
 export function savePrefs(prefs: SidebarPrefs): void {
-  if (typeof localStorage === 'undefined') return
-  localStorage.setItem(KEY_COLLAPSED, String(prefs.collapsed))
-  localStorage.setItem(KEY_WIDTH, String(clampWidth(prefs.width)))
+  try {
+    localStorage.setItem(KEY_COLLAPSED, String(prefs.collapsed))
+    localStorage.setItem(KEY_WIDTH, String(clampWidth(prefs.width)))
+  } catch {}
 }
