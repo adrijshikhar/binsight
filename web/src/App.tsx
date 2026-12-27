@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { PointerEvent, ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogPopup, DialogTitle, DialogHeader, DialogPanel } from '@/components/ui/dialog'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyContent } from '@/components/ui/empty'
 import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip'
 import { CircleHelp, Clock3, FileText, Moon, Sun, TriangleAlert } from 'lucide-react'
@@ -10,7 +10,7 @@ import { animatePanelEnter, animatePanelExit, cancelPanelMotion } from './lib/mo
 import { api } from './lib/api'
 import { useFindings } from './lib/useFindings'
 import { readEventViewState, type EventViewState } from './lib/investigation'
-import type { Anomaly, BinlogFile, EventRow, Settings, Severity, StreamStatus, Txn } from './lib/types'
+import type { BinlogFile, EventRow, Settings, Severity, StreamStatus, Txn } from './lib/types'
 import Sidebar, { type WorkspaceView } from './components/Sidebar'
 import { emptyFilters, type Filters } from './components/FilterBar'
 import { buildUrlState, readUrlState, writeUrlState, pushUrlState, type UrlState } from './lib/url'
@@ -194,8 +194,13 @@ export default function App() {
   const txnIdsRef = useRef(txnIds)
   txnIdsRef.current = txnIds
   const [removedTxnFilters, setRemovedTxnFilters] = useState(0)
-  const [selected, setSelected] = useState<EventRow | null>(null)
   const [eventPos, setEventPos] = useState(initialUrl.event)
+  const [rebuiltRevision, setRebuiltRevision] = useState(0)
+  const [selection, setSelection] = useState<{ event: EventRow; revision: number } | null>(null)
+  const selected =
+    selection?.revision === rebuiltRevision && selection.event.file_id === fileId && selection.event.pos === eventPos
+      ? selection.event
+      : null
   const [eventLinkError, setEventLinkError] = useState<{ pos: number; message: string } | null>(null)
   const [eventLinkAttempt, setEventLinkAttempt] = useState(0)
   const [orderedEvents, setOrderedEvents] = useState<EventRow[]>([])
@@ -288,8 +293,6 @@ export default function App() {
   const knownTransactions = useRef(new Map<number, Map<number, Txn>>())
   const rebuiltTransactions = useRef(new Map<number, Map<number, number | null>>())
   const pendingTxnRebuild = useRef<number | null>(null)
-  const [rebuiltRevision, setRebuiltRevision] = useState(0)
-  const eventLookupRevision = useRef(0)
   const [eventsRevision, setEventsRevision] = useState(0)
   const [overviewRevisions, setOverviewRevisions] = useState<Record<number, number>>({})
   const shortcuts = useShortcutBindings()
@@ -325,7 +328,7 @@ export default function App() {
     chartEntry.current = null
     setChartRestore(undefined)
     setFileId(id)
-    setSelected(null)
+    setSelection(null)
     setEventPos(undefined)
     setLive(false)
     setOrderedEvents([])
@@ -495,19 +498,16 @@ export default function App() {
   }, [fileId, indexRevision, rebuiltRevision, tab])
 
   useEffect(() => {
-    const rebuilt = eventLookupRevision.current !== rebuiltRevision
-    eventLookupRevision.current = rebuiltRevision
-    if (eventPos === undefined || !fileId || (!rebuilt && selected?.pos === eventPos)) return
+    if (eventPos === undefined || !fileId || selected) return
     setEventLinkError(null)
     const sequence = ++request.current
     api
       .events({ file: fileId, from_pos: eventPos, to_pos: eventPos, limit: 1 })
       .then((page) => {
         if (request.current !== sequence) return
-        const event = page.events.find((item) => item.pos === eventPos)
-        if (event) setSelected(event)
+        const event = page.events.find((item) => item.file_id === fileId && item.pos === eventPos)
+        if (event) setSelection({ event, revision: rebuiltRevision })
         else {
-          setSelected(null)
           setEventLinkError({ pos: eventPos, message: 'No indexed event at position ' + eventPos + '.' })
         }
       })
@@ -518,7 +518,7 @@ export default function App() {
     return () => {
       if (request.current === sequence) request.current += 1
     }
-  }, [fileId, eventPos, selected?.pos, eventLinkAttempt, rebuiltRevision])
+  }, [fileId, eventPos, selected, eventLinkAttempt, rebuiltRevision])
 
   const urlState: UrlState = {
     file: fileId || undefined,
@@ -592,7 +592,9 @@ export default function App() {
         historyAction.current = 'replace'
       setTxnIds(mapped)
       if (removed) setRemovedTxnFilters(removed)
-      setSelected((event) => (id === fileIdRef.current && event?.pos === snapshot.event ? event : null))
+      setSelection((current) =>
+        current?.event.file_id === id && current.event.pos === snapshot.event ? current : null,
+      )
       setEventPos(snapshot.event)
       setHistoryRevision((value) => value + 1)
     }
@@ -643,7 +645,7 @@ export default function App() {
 
   const closeDrawer = useCallback(() => {
     request.current += 1
-    setSelected(null)
+    setSelection(null)
     setEventPos(undefined)
     const origin = eventOrigin.current
     eventOrigin.current = null
@@ -658,21 +660,24 @@ export default function App() {
     })
   }, [])
 
-  const selectEvent = useCallback((event: EventRow) => {
-    request.current += 1
-    if (eventViewRef.current?.file === event.file_id && eventViewRef.current.inspector) {
-      eventViewRef.current = {
-        ...eventViewRef.current,
-        inspector: { pos: event.pos, tab: eventViewRef.current.inspector.tab },
+  const selectEvent = useCallback(
+    (event: EventRow) => {
+      request.current += 1
+      if (eventViewRef.current?.file === event.file_id && eventViewRef.current.inspector) {
+        eventViewRef.current = {
+          ...eventViewRef.current,
+          inspector: { pos: event.pos, tab: eventViewRef.current.inspector.tab },
+        }
       }
-    }
-    setEventPos(event.pos)
-    setSelected(event)
-  }, [])
+      setEventPos(event.pos)
+      setSelection({ event, revision: rebuiltRevision })
+    },
+    [rebuiltRevision],
+  )
   const clearEventForFilter = () => {
     if (eventPos === undefined) return
     request.current += 1
-    setSelected(null)
+    setSelection(null)
     setEventPos(undefined)
     eventOrigin.current = null
   }
@@ -689,7 +694,7 @@ export default function App() {
     focusInspector.current = keyboard
     setFilters(emptyFilters)
     setTxnIds([])
-    setSelected((event) => (event?.pos === pos ? event : null))
+    setSelection((current) => (current?.event.file_id === fileId && current.event.pos === pos ? current : null))
     setEventPos(pos)
     setTab('events')
   }
@@ -724,7 +729,7 @@ export default function App() {
   const chooseTab = (view: WorkspaceView) => {
     if (tab === 'events' && view !== 'events') {
       request.current += 1
-      setSelected(null)
+      setSelection(null)
       setEventPos(undefined)
     }
     setTab(view)
@@ -851,7 +856,7 @@ export default function App() {
     eventViewRef.current = next
     window.history.replaceState({ ...window.history.state, binsightEvents: next }, '')
   }
-  const inspector = selected && (
+  const inspector = selected && !replacedIndex && (
     <div className="workspace-inspector" style={{ width: displayedDrawerWidth }}>
       <Drawer
         key={rebuiltRevision}
@@ -1020,26 +1025,28 @@ export default function App() {
           {filesErr && (
             <Alert variant="error">
               <TriangleAlert />
-              <AlertDescription>
-                File list unavailable: {filesErr}{' '}
+              <AlertDescription className="self-center wrap-anywhere">
+                File list unavailable: {filesErr}
+              </AlertDescription>
+              <AlertAction>
                 <Button variant="outline" onClick={refreshFiles}>
                   Retry
                 </Button>
-              </AlertDescription>
+              </AlertAction>
             </Alert>
           )}
           {eventLinkError && eventLinkError.pos === eventPos && !selected && (
             <Alert variant="error">
               <TriangleAlert />
-              <AlertDescription>
-                {eventLinkError.message}{' '}
+              <AlertDescription className="self-center">{eventLinkError.message}</AlertDescription>
+              <AlertAction className="flex-wrap">
                 <Button variant="outline" onClick={() => setEventLinkAttempt((value) => value + 1)}>
                   Retry event
-                </Button>{' '}
+                </Button>
                 <Button variant="ghost" onClick={closeDrawer}>
                   Clear event selection
                 </Button>
-              </AlertDescription>
+              </AlertAction>
             </Alert>
           )}
           {removedTxnFilters > 0 && (
@@ -1105,7 +1112,7 @@ export default function App() {
               pageSize={workspaceSettings?.page_size}
               rebuiltRevision={eventsRevision}
               selectedPos={eventPos ?? -1}
-              selectedTimestamp={selected?.ts}
+              selectedTimestamp={replacedIndex ? undefined : selected?.ts}
               onSelect={(event) => {
                 if (!selected) {
                   eventOrigin.current = document.querySelector<HTMLElement>('[data-event-position="' + event.pos + '"]')

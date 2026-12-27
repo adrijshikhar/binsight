@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import App from './App'
 import { ColorSchemeProvider } from './lib/colorScheme'
 import { api } from './lib/api'
-import type { BinlogFile, Txn } from './lib/types'
+import type { BinlogFile, EventRow, Txn } from './lib/types'
 
 // jsdom doesn't implement matchMedia - Mantine's color-scheme hook needs it.
 Object.defineProperty(window, 'matchMedia', {
@@ -290,6 +290,123 @@ describe('App - AppShell + tab routing', () => {
     }
   })
 
+  it.each(['complete', 'clear'])(
+    'hides an obsolete inspector after a failed rebuild lookup and can %s its retry',
+    async (action) => {
+      const original = {
+        id: 1,
+        path: '/data/mysql-bin.000001',
+        state: 'ready',
+        size: 500,
+        last_indexed_offset: 500,
+        indexed_at: 'before',
+      } as BinlogFile
+      const originalEvent = {
+        id: 1,
+        file_id: 1,
+        pos: 126,
+        end_pos: 150,
+        size: 24,
+        ts: 0,
+        type_name: 'QUERY',
+      } as EventRow
+      const replacement = { ...originalEvent, id: 2, type_name: 'TABLE_MAP' }
+      const query = { file: 1, from_pos: 126, to_pos: 126, limit: 1 }
+      const response = (event: EventRow) => ({ events: [event], next_cursor: 0, total: 1 })
+      const events = vi.mocked(api.events)
+      const exactLookups = () => events.mock.calls.filter(([params]) => params.to_pos === 126)
+      let rebuildFailed = false
+      vi.mocked(api.files).mockResolvedValue([original])
+      events.mockImplementation(async (params) => {
+        if (params.to_pos === 126 && rebuildFailed) throw new Error('event lookup unavailable')
+        return response(originalEvent)
+      })
+      window.history.replaceState(null, '', '/?file=1&tab=events&event=126')
+      try {
+        await renderApp()
+        const inspector = await screen.findByRole('complementary', { name: 'Event inspector' })
+        fireEvent.click(within(inspector).getByRole('tab', { name: 'Raw JSON' }))
+        expect(exactLookups()).toHaveLength(1)
+        rebuildFailed = true
+        vi.mocked(api.files).mockResolvedValue([{ ...original, indexed_at: 'after' }])
+        act(() =>
+          MockEventSource.active.onmessage?.(
+            new MessageEvent('message', {
+              data: '{"type":"index_done","file_id":1}',
+            }),
+          ),
+        )
+        const retry = await screen.findByRole('button', { name: 'Retry event' }, { timeout: 2000 })
+        expect(screen.queryByRole('complementary', { name: 'Event inspector' })).toBeNull()
+        expect(new URLSearchParams(location.search).get('event')).toBe('126')
+        expect(exactLookups()).toHaveLength(2)
+        let finishRetry!: (value: ReturnType<typeof response>) => void
+        const retryResult = new Promise<ReturnType<typeof response>>((resolve) => {
+          finishRetry = resolve
+        })
+        events.mockImplementation(async (params) => (params.to_pos === 126 ? retryResult : response(originalEvent)))
+        fireEvent.click(retry)
+        expect(exactLookups()).toEqual([[query], [query], [query]])
+        if (action === 'clear') fireEvent.keyDown(window, { key: 'Escape' })
+        await act(async () => finishRetry(response(replacement)))
+        if (action === 'clear') {
+          expect(screen.queryByRole('complementary', { name: 'Event inspector' })).toBeNull()
+          expect(new URLSearchParams(location.search).has('event')).toBe(false)
+        } else {
+          const current = await screen.findByRole('complementary', { name: 'Event inspector' })
+          expect(within(current).getByText('TABLE_MAP')).toBeTruthy()
+          expect(within(current).getByRole('tab', { name: 'Raw JSON', selected: true })).toBeTruthy()
+        }
+      } finally {
+        events.mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
+      }
+    },
+  )
+
+  it.each([
+    ['Filters', false],
+    ['Filters', true],
+    ['Jump to position', false],
+  ])('dismisses %s before Escape can close the inspector (nested popup: %s)', async (name, nested) => {
+    const row = { id: 1, file_id: 1, pos: 126, end_pos: 150, size: 24, ts: 0, type_name: 'QUERY' } as EventRow
+    vi.mocked(api.events).mockResolvedValue({ events: [row], next_cursor: 0, total: 1 })
+    window.history.replaceState(null, '', '/?file=1&tab=events&event=126&type=QUERY')
+    try {
+      await renderApp()
+      await screen.findByRole('complementary', { name: 'Event inspector' })
+      const trigger = screen.getByRole('button', { name })
+      trigger.focus()
+      await userEvent.keyboard('{Enter}')
+      if (nested) {
+        await userEvent.click(screen.getByRole('button', { name: 'Show Type options' }))
+        expect(await screen.findByRole('listbox')).toBeTruthy()
+        const type = screen.getByRole('combobox', { name: 'Type' })
+        type.focus()
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+        expect(trigger.getAttribute('aria-expanded')).toBe('true')
+        expect(screen.getByRole('complementary', { name: 'Event inspector' })).toBeTruthy()
+        type.focus()
+      } else if (name === 'Jump to position') {
+        const input = screen.getByRole('textbox', { name: 'Jump to byte position' })
+        await waitFor(() => expect(document.activeElement).toBe(input))
+        fireEvent.change(input, { target: { value: '126' } })
+        screen.getByRole('button', { name: 'Go to position' }).focus()
+      }
+      await userEvent.keyboard('{Escape}')
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(trigger)
+      expect(screen.getByRole('complementary', { name: 'Event inspector' })).toBeTruthy()
+      expect(new URLSearchParams(location.search).get('event')).toBe('126')
+      expect(new URLSearchParams(location.search).get('type')).toBe('QUERY')
+      expect(screen.getByRole('button', { name: 'Remove QUERY filter' })).toBeTruthy()
+      await userEvent.keyboard('{Escape}')
+      expect(screen.queryByRole('complementary', { name: 'Event inspector' })).toBeNull()
+    } finally {
+      vi.mocked(api.events).mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
+    }
+  })
+
   it('overview tab is selected by default', async () => {
     await renderApp()
     expect(screen.getByRole('link', { name: 'Overview' }).getAttribute('aria-current')).toBe('page')
@@ -511,6 +628,7 @@ describe('App - AppShell + tab routing', () => {
   })
 
   it('opens Settings and the separate Architecture dialog', async () => {
+    const user = userEvent.setup()
     await renderApp()
 
     // Switch to Events tab first
@@ -525,16 +643,24 @@ describe('App - AppShell + tab routing', () => {
 
     // Modal dialog is displayed
     const modal = await screen.findByRole('dialog', { name: 'Settings' })
-    expect(modal).toBeTruthy()
+    await user.click(within(modal).getByRole('tab', { name: 'Display' }))
+    const size = within(modal).getByRole('textbox', { name: 'Page size' })
+    await user.clear(size)
+    await user.type(size, '250')
 
-    fireEvent.click(await within(modal).findByRole('button', { name: /architecture/i }))
-    expect(await screen.findByRole('dialog', { name: 'Architecture' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Close architecture' }))
+    await user.click(within(modal).getByRole('button', { name: 'Architecture' }))
+    const architecture = await screen.findByRole('dialog', { name: 'Architecture' })
+    expect(within(architecture).getAllByRole('heading', { name: 'Architecture' })).toHaveLength(1)
+    expect(within(architecture).getAllByRole('button', { name: /close architecture/i })).toHaveLength(1)
+    await user.keyboard('{Escape}')
 
-    await waitFor(() => {
-      expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    const settings = await screen.findByRole('dialog', { name: 'Settings' })
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(settings).getByRole('button', { name: 'Architecture' })),
+    )
+    expect((within(settings).getByRole('textbox', { name: 'Page size' }) as HTMLInputElement).value).toBe('250')
+    await user.click(within(settings).getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
     expect(screen.getByRole('link', { name: 'Events' }).getAttribute('aria-current')).toBe('page')
   })
 })

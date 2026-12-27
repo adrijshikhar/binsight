@@ -45,13 +45,32 @@ function makeProps(overrides: Partial<Parameters<typeof FilterBar>[0]> = {}) {
   }
 }
 
+const openFilters = () => fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+const openJump = () => fireEvent.click(screen.getByRole('button', { name: 'Jump to position' }))
+
 describe('FilterBar', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
+  it('closes the Type popup before dismissing the Filters disclosure', async () => {
+    const user = userEvent.setup()
+    wrap(<FilterBar {...makeProps()} />)
+    const filters = screen.getByRole('button', { name: 'Filters' })
+    await user.click(filters)
+    await user.click(screen.getByRole('button', { name: 'Show Type options' }))
+    expect(await screen.findByRole('listbox')).toBeTruthy()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    expect(filters.getAttribute('aria-expanded')).toBe('true')
+    await user.keyboard('{Escape}')
+    expect(filters.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(filters)
+  })
+
   it('renders type, db, and table MultiSelects', () => {
     wrap(<FilterBar {...makeProps()} />)
+    openFilters()
     expect(screen.getByPlaceholderText('Type')).toBeTruthy()
     expect(screen.getByPlaceholderText('Database')).toBeTruthy()
     expect(screen.getByPlaceholderText('Table')).toBeTruthy()
@@ -64,6 +83,7 @@ describe('FilterBar', () => {
 
   it('renders jump to position input', () => {
     wrap(<FilterBar {...makeProps()} />)
+    openJump()
     expect(screen.getByRole('textbox', { name: /jump to byte position/i })).toBeTruthy()
   })
 
@@ -85,10 +105,11 @@ describe('FilterBar', () => {
     const user = userEvent.setup()
     const onChange = vi.fn()
     wrap(<FilterBar {...makeProps({ onChange })} />)
+    openFilters()
     const dbInput = screen.getByRole('combobox', { name: /database|db/i })
     await user.click(dbInput)
     const opt = await screen.findByRole('option', { name: /mydb/i })
-    await user.click(opt)
+    fireEvent.click(opt)
     await waitFor(() => {
       expect(onChange).toHaveBeenCalled()
       const callArg: Filters = onChange.mock.calls[onChange.mock.calls.length - 1][0]
@@ -98,6 +119,7 @@ describe('FilterBar', () => {
 
   it('jump input: invalid input shows error message', () => {
     wrap(<FilterBar {...makeProps()} />)
+    openJump()
     const jumpInput = screen.getByRole('textbox', { name: /jump to byte position/i })
     fireEvent.change(jumpInput, { target: { value: 'not-a-number' } })
     const goBtn = screen.getByRole('button', { name: /go to position/i })
@@ -108,6 +130,7 @@ describe('FilterBar', () => {
 
   it('jump input: negative number shows error message', () => {
     wrap(<FilterBar {...makeProps()} />)
+    openJump()
     const jumpInput = screen.getByRole('textbox', { name: /jump to byte position/i })
     fireEvent.change(jumpInput, { target: { value: '-5' } })
     const goBtn = screen.getByRole('button', { name: /go to position/i })
@@ -118,6 +141,7 @@ describe('FilterBar', () => {
   it('rejects partial numbers without losing the draft', () => {
     const onJump = vi.fn()
     wrap(<FilterBar {...makeProps({ onJump })} />)
+    openJump()
     const jumpInput = screen.getByRole<HTMLInputElement>('textbox', { name: /jump to byte position/i })
     fireEvent.change(jumpInput, { target: { value: '1024oops' } })
     fireEvent.keyDown(jumpInput, { key: 'Enter' })
@@ -129,6 +153,7 @@ describe('FilterBar', () => {
   it('jump input: valid number calls onJump', () => {
     const onJump = vi.fn()
     wrap(<FilterBar {...makeProps({ onJump })} />)
+    openJump()
     const jumpInput = screen.getByRole('textbox', { name: /jump to byte position/i })
     fireEvent.change(jumpInput, { target: { value: '1024' } })
     const goBtn = screen.getByRole('button', { name: /go to position/i })
@@ -140,6 +165,7 @@ describe('FilterBar', () => {
   it('jump input: pressing Enter with valid number calls onJump', () => {
     const onJump = vi.fn()
     wrap(<FilterBar {...makeProps({ onJump })} />)
+    openJump()
     const jumpInput = screen.getByRole('textbox', { name: /jump to byte position/i })
     fireEvent.change(jumpInput, { target: { value: '2048' } })
     fireEvent.keyDown(jumpInput, { key: 'Enter' })
@@ -148,6 +174,7 @@ describe('FilterBar', () => {
 
   it('Go button is disabled when jump input is empty', () => {
     wrap(<FilterBar {...makeProps()} />)
+    openJump()
     const goBtn = screen.getByRole('button', { name: /go to position/i }) as HTMLButtonElement
     expect(goBtn.disabled).toBe(true)
   })

@@ -2,9 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardPanel } from '@/components/ui/card'
-import { Close } from '../components/icons'
 import { ArrowDown as IconArrowDown } from 'lucide-react'
-import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { Braces, Database, Folder, Monitor, Settings2 } from 'lucide-react'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
@@ -22,7 +20,6 @@ const DECODER_CAPABILITIES = [
 ]
 
 interface ArchitectureProps {
-  onClose?: () => void
   onOpenSettings?: () => void
 }
 
@@ -186,7 +183,7 @@ function CapBadges({ caps }: { caps: string[] }) {
   )
 }
 
-export function ArchitectureContent({ onClose, onOpenSettings }: ArchitectureProps = {}) {
+export default function ArchitectureView({ onOpenSettings }: ArchitectureProps = {}) {
   const [section, setSection] = useState('overview')
   const contentRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -218,33 +215,6 @@ export function ArchitectureContent({ onClose, onOpenSettings }: ArchitecturePro
   }, [])
   return (
     <div className="architecture-content" ref={contentRef}>
-      {/* Header */}
-      {onClose && (
-        <div className="architecture-header">
-          <div>
-            <div className="architecture-title">
-              <code>binsight</code>
-              <h3>- Pluggable Decoder Architecture</h3>
-            </div>
-            <p className="architecture-subtitle">
-              Go core · no privileged library · adapters behind one interface · roles assigned by config
-            </p>
-          </div>
-          {onClose && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close architecture view">
-                    <Close aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <TooltipPopup>Close architecture view</TooltipPopup>
-            </Tooltip>
-          )}
-        </div>
-      )}
-
       <div className="architecture-browser">
         <nav className="architecture-section-links" aria-label="Architecture sections">
           {[
@@ -487,8 +457,4 @@ roles:
       </div>
     </div>
   )
-}
-
-export default function ArchitectureView(props: ArchitectureProps = {}) {
-  return <ArchitectureContent {...props} />
 }

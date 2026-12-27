@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import React, { useState } from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import FilterMultiSelect from './FilterMultiSelect'
 

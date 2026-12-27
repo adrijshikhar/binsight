@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strconv"
@@ -18,6 +19,11 @@ func (srv *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	if files == nil {
 		files = []*store.File{}
 	}
+	requests, err := srv.store.ReindexRequests()
+	if err != nil {
+		respondInternal(w, "reindex requests", err)
+		return
+	}
 	summary, err := srv.store.AnomalyFileSummary()
 	if err != nil {
 		respondInternal(w, "anomaly file summary", err)
@@ -30,6 +36,13 @@ func (srv *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, f := range files {
+		if message, queued := requests[f.ID]; queued && f.State != store.FileStateStale && f.MagicOK {
+			if message == "" {
+				f.State, f.Error = store.FileStateIndexing, ""
+			} else {
+				f.State, f.Error = store.FileStateError, message
+			}
+		}
 		f.Remote = srv.isSpoolPath(f.Path)
 	}
 	respondJSON(w, http.StatusOK, files)
@@ -41,19 +54,12 @@ func (srv *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid file id")
 		return
 	}
-	// A scan could otherwise overwrite the pending request with its older file state.
-	srv.scanMu.Lock()
-	defer srv.scanMu.Unlock()
 	if r.Context().Err() != nil {
 		return
 	}
 	f, err := srv.store.GetFile(id)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "file not found")
-		return
-	}
-	if f.State == store.FileStateIndexing && f.LastIndexedOffset == 0 {
-		respondJSON(w, http.StatusAccepted, map[string]string{"status": "reindex scheduled"})
 		return
 	}
 	if f.State == store.FileStateStale || !f.MagicOK {
@@ -64,13 +70,14 @@ func (srv *Server) handleReindex(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusConflict, "file is unavailable for re-indexing")
 		return
 	}
-	f.State = store.FileStateIndexing
-	f.LastIndexedOffset = 0
-	f.IndexedByAdapter = ""
-	if err := srv.store.UpsertFile(f); err != nil {
-		respondInternal(w, "upsert file", err)
+	if err := srv.store.EnqueueReindex(r.Context(), id); err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		respondInternal(w, "queue reindex", err)
 		return
 	}
+	srv.broadcast(fmt.Sprintf(`{"type":"index_queued","file_id":%d}`, id))
 	srv.triggerScan()
 	respondJSON(w, http.StatusAccepted, map[string]string{"status": "reindex scheduled"})
 }

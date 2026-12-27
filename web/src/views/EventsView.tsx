@@ -740,7 +740,6 @@ export default function EventsView(props: EventsViewProps) {
           tableDatabases={tableDatabases}
           transactionOrdinals={props.transactionOrdinals}
           onChangeTxns={props.onChangeTxns}
-          disclosures={!!props.contextFile}
           searchShortcut={shortcuts.search ? formatShortcut(shortcuts.search) : undefined}
           onChange={props.onFiltersChange}
           onRemoveTxn={(id) => props.onChangeTxns(props.txnIds.filter((txnId) => txnId !== id))}
@@ -805,7 +804,7 @@ export default function EventsView(props: EventsViewProps) {
             loading={loading}
             virtualizerRef={virtualizerRef}
             scrollRef={scrollRef}
-            getItemKey={(i, r) => (r.kind === 'group' ? r.g.rowId : `e${r.e.pos}`)}
+            getItemKey={(_index, r) => (r.kind === 'group' ? r.g.rowId : `e${r.e.pos}`)}
           />
         </div>
         <footer className="events-status">

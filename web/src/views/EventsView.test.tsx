@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { useState, useEffect } from 'react'
 import EventsView from './EventsView'
 import { emptyFilters } from '../components/FilterBar'
@@ -56,6 +56,7 @@ const noopChange = () => {}
 function baseProps(fileId = ACTIVE_FILE) {
   return {
     fileId,
+    contextFile: <span>Active file</span>,
     txnIds: STABLE_TXN_IDS,
     filters: emptyFilters,
     onFiltersChange: noopChange,

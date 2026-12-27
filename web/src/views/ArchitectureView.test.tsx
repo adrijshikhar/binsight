@@ -9,16 +9,6 @@ function wrap(ui: React.ReactElement) {
 }
 
 describe('ArchitectureView', () => {
-  it('renders the architecture title', () => {
-    wrap(<ArchitectureView onClose={() => {}} />)
-    expect(screen.getByText(/- Pluggable Decoder Architecture/)).toBeTruthy()
-  })
-
-  it('renders the subtitle', () => {
-    wrap(<ArchitectureView onClose={() => {}} />)
-    expect(screen.getByText(/Go core · no privileged library · adapters behind one interface/)).toBeTruthy()
-  })
-
   it('shows the decoder path and returns from the overview to adapter settings', async () => {
     const onOpenSettings = vi.fn()
     wrap(<ArchitectureView onOpenSettings={onOpenSettings} />)
@@ -28,16 +18,8 @@ describe('ArchitectureView', () => {
     expect(onOpenSettings).toHaveBeenCalledOnce()
   })
 
-  it('fires onClose when the close button is clicked', async () => {
-    const onClose = vi.fn()
-    wrap(<ArchitectureView onClose={onClose} />)
-    const btn = screen.getByRole('button', { name: /close architecture view/i })
-    await userEvent.click(btn)
-    expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
   it('renders all layer headings', () => {
-    wrap(<ArchitectureView onClose={() => {}} />)
+    wrap(<ArchitectureView />)
     expect(screen.getByText('Event Sources')).toBeTruthy()
     expect(screen.getByText('The Only Contract Core Knows')).toBeTruthy()
     expect(screen.getByText('Adapters (2 shipped · 1 planned)')).toBeTruthy()
@@ -82,14 +64,14 @@ describe('ArchitectureView', () => {
   })
 
   it('renders adapter names', () => {
-    wrap(<ArchitectureView onClose={() => {}} />)
+    wrap(<ArchitectureView />)
     expect(screen.getByRole('row', { name: /go-mysql built in/i })).toBeTruthy()
     expect(screen.getByRole('row', { name: /mysqlbinlog external/i })).toBeTruthy()
     expect(screen.getByRole('row', { name: /connector-java planned/i })).toBeTruthy()
   })
 
   it('uses scoped layout hooks for layers and code blocks', () => {
-    const { container } = wrap(<ArchitectureView onClose={() => {}} />)
+    const { container } = wrap(<ArchitectureView />)
     expect(container.querySelector('.architecture-content')).toBeTruthy()
     expect(container.querySelectorAll('.architecture-layer')).toHaveLength(5)
     expect(container.querySelectorAll('.architecture-pre').length).toBeGreaterThan(0)

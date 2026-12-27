@@ -49,7 +49,6 @@ export interface FilterBarProps {
   tableDatabases?: Map<string, string[]>
   transactionOrdinals?: ReadonlyMap<number, number>
   onChangeTxns?: (txnIds: number[]) => void
-  disclosures?: boolean
   searchShortcut?: string
   onChange: (f: Filters) => void
   onRemoveTxn: (id: number) => void
@@ -84,10 +83,8 @@ export default function FilterBar(props: FilterBarProps) {
     }
     setJumpInvalid(false)
     props.onJump(p)
-    if (props.disclosures) {
-      setPanel(null)
-      jumpTrigger.current?.focus()
-    }
+    setPanel(null)
+    jumpTrigger.current?.focus()
   }
 
   const hasActiveFilters =
@@ -112,7 +109,7 @@ export default function FilterBar(props: FilterBarProps) {
   }
 
   const jumpControls = (
-    <div id={jumpId} className="events-jump-panel" hidden={props.disclosures && panel !== 'jump'}>
+    <div id={jumpId} className="events-jump-panel" hidden={panel !== 'jump'}>
       <div className="events-jump-control flex items-center gap-2">
         <Input
           ref={jumpRef}
@@ -128,11 +125,6 @@ export default function FilterBar(props: FilterBarProps) {
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') handleJump()
-            if (e.key === 'Escape' && props.disclosures) {
-              e.preventDefault()
-              setPanel(null)
-              jumpTrigger.current?.focus()
-            }
           }}
         />
         <Button
@@ -154,7 +146,21 @@ export default function FilterBar(props: FilterBarProps) {
   )
 
   return (
-    <div className="events-toolbar" ref={toolsRef}>
+    <div
+      className="events-toolbar"
+      ref={toolsRef}
+      onKeyDownCapture={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || !panel) return
+        event.preventDefault()
+        // Leave the first Escape to the open combobox. Once closed, intercept
+        // Escape before the input can clear active filters.
+        if (panel === 'filters' && event.currentTarget.querySelector('[role="combobox"][aria-expanded="true"]')) return
+        event.stopPropagation()
+        setPanel(null)
+        const trigger = panel === 'filters' ? filtersTrigger : jumpTrigger
+        trigger.current?.focus()
+      }}
+    >
       <div className="events-toolbar-primary">
         <div className="events-search-field">
           <Search size={14} aria-hidden="true" />
@@ -171,32 +177,28 @@ export default function FilterBar(props: FilterBarProps) {
             </kbd>
           )}
         </div>
-        {props.disclosures && (
-          <>
-            <Button
-              ref={filtersTrigger}
-              variant="outline"
-              aria-expanded={panel === 'filters'}
-              aria-controls={filtersId}
-              onClick={() => setPanel(panel === 'filters' ? null : 'filters')}
-            >
-              <ListFilter /> Filters
-            </Button>
-            <Button
-              ref={jumpTrigger}
-              variant="outline"
-              aria-expanded={panel === 'jump'}
-              aria-controls={jumpId}
-              aria-label="Jump to position"
-              onClick={() => {
-                setPanel(panel === 'jump' ? null : 'jump')
-                if (panel !== 'jump') window.requestAnimationFrame(() => jumpRef.current?.focus())
-              }}
-            >
-              <CornerDownRight /> <span className="jump-label">Jump to position</span>
-            </Button>
-          </>
-        )}
+        <Button
+          ref={filtersTrigger}
+          variant="outline"
+          aria-expanded={panel === 'filters'}
+          aria-controls={filtersId}
+          onClick={() => setPanel(panel === 'filters' ? null : 'filters')}
+        >
+          <ListFilter /> Filters
+        </Button>
+        <Button
+          ref={jumpTrigger}
+          variant="outline"
+          aria-expanded={panel === 'jump'}
+          aria-controls={jumpId}
+          aria-label="Jump to position"
+          onClick={() => {
+            setPanel(panel === 'jump' ? null : 'jump')
+            if (panel !== 'jump') window.requestAnimationFrame(() => jumpRef.current?.focus())
+          }}
+        >
+          <CornerDownRight /> <span className="jump-label">Jump to position</span>
+        </Button>
         {props.onToggleLive && (
           <Tooltip>
             <TooltipTrigger render={<label className="events-live-control" />}>
@@ -237,18 +239,7 @@ export default function FilterBar(props: FilterBarProps) {
       </div>
       <div className="events-toolbar-details">
         {jumpControls}
-        <div
-          id={filtersId}
-          className="events-filter-options"
-          hidden={props.disclosures && panel !== 'filters'}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && props.disclosures && !e.defaultPrevented) {
-              e.preventDefault()
-              setPanel(null)
-              filtersTrigger.current?.focus()
-            }
-          }}
-        >
+        <div id={filtersId} className="events-filter-options" hidden={panel !== 'filters'}>
           <FilterMultiSelect
             label="Type"
             summaryNoun="types"

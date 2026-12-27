@@ -1,5 +1,4 @@
 import { describe, it, expect, vi } from 'vitest'
-import React from 'react'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import MetricsCharts, { colorFor, ChartTooltip } from './MetricsCharts'
 import type { Bucket, TypeBytes } from '../lib/types'

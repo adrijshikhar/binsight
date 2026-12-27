@@ -17,7 +17,6 @@ function inlineIcon(Inner: ComponentType<LucideProps>): FC<LucideProps> {
     })
 }
 
-export const Close = inlineIcon(X)
 export const Warning = inlineIcon(TriangleAlert)
 // uint32 end_log_pos rolled over past 4 GiB - a circular "wrapped around"
 // glyph, not a back/undo arrow.
@@ -36,11 +35,4 @@ export function kindToBadgeVariant(typeName: string): EventBadgeVariant {
   if (typeName === 'DROP') return 'error'
   if (typeName === 'TRUNCATE') return 'warning'
   return 'outline'
-}
-
-/** Anomaly severity → standard Mantine color name. */
-export function severityColor(sev: string): string {
-  if (sev === 'critical' || sev === 'high') return 'red'
-  if (sev === 'medium') return 'orange'
-  return 'gray'
 }

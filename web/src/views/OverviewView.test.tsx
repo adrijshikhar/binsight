@@ -80,6 +80,14 @@ describe('OverviewView', () => {
     expect(screen.getByRole('button', { name: /re-index/i })).toBeTruthy()
   })
 
+  it('shows a persisted re-index error and offers recovery on initial load', async () => {
+    const error = 'Could not read binlog.index'
+    wrap(<OverviewView {...makeProps({ file: { ...MOCK_FILE, state: 'error', error } })} />)
+    expect(await screen.findByText(error)).toBeTruthy()
+    const retry = screen.getByRole<HTMLButtonElement>('button', { name: 'Retry re-index' })
+    expect(retry.disabled).toBe(false)
+  })
+
   it('holds a pending re-index until the current file revision changes and refreshes chart and metrics', async () => {
     const user = userEvent.setup()
     const rebuild = vi.spyOn(apiModule.api, 'reindex').mockResolvedValue(undefined)
@@ -109,6 +117,29 @@ describe('OverviewView', () => {
     await waitFor(() => expect(apiModule.api.metrics).toHaveBeenCalledTimes(2))
     expect(events).toHaveBeenCalledTimes(2)
     expect((screen.getByRole('button', { name: 'Re-index' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('can retry a scheduled re-index that fails without changing the index timestamp', async () => {
+    const user = userEvent.setup()
+    const rebuild = vi.spyOn(apiModule.api, 'reindex').mockResolvedValue(undefined)
+    const props = makeProps()
+    const view = wrap(<OverviewView {...props} indexRevision={1} />)
+    await user.click(screen.getByRole('button', { name: 'Re-index' }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Re-index' }))
+    expect(((await screen.findByRole('button', { name: 'Re-index scheduled' })) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+
+    const failed = { ...props.file, state: 'error' as const, error: 'Could not read binlog.index' }
+    view.rerender(<OverviewView {...props} file={failed} indexRevision={1} />)
+    expect(await screen.findByText(failed.error)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Retry re-index' }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Re-index' }))
+    expect(await screen.findByRole('button', { name: 'Re-index scheduled' })).toBeTruthy()
+    expect(screen.queryByText(failed.error)).toBeNull()
+    view.rerender(<OverviewView {...props} file={failed} indexRevision={2} />)
+    expect(screen.getByRole('button', { name: 'Retry re-index' })).toBeTruthy()
+    expect(rebuild).toHaveBeenCalledTimes(2)
   })
 
   it('summarizes indexed counts, file size, and the event timestamp under Overview', async () => {

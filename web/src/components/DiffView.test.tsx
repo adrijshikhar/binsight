@@ -37,6 +37,31 @@ function makeDiff(overrides: Partial<DiffResult> = {}): DiffResult {
 }
 
 describe('DiffView', () => {
+  it.each(['', 'Missing', '  SELECT 1\n  '])('copies only supplied SQL from a partial agreement (%j)', async (sql) => {
+    const user = userEvent.setup()
+    const write = vi.spyOn(navigator.clipboard, 'writeText')
+    wrap(
+      <DiffView
+        diff={makeDiff({
+          fields: [
+            {
+              name: 'decoded.sql',
+              agree: true,
+              partial: true,
+              severity: 'decoded',
+              values: { gomysql: sql },
+            },
+          ],
+        })}
+      />,
+    )
+    expect(screen.getByText('Partial')).toBeTruthy()
+    expect(within(screen.getByText('decoded.sql').closest('tr')!).getAllByRole('button')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Copy mysqlbinlog SQL' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Copy gomysql SQL' }))
+    expect(write).toHaveBeenCalledWith(sql)
+    write.mockRestore()
+  })
   it('labels decoder confidence as advisory and reserves conflict markers for counted disagreements', () => {
     const { container } = wrap(
       <DiffView

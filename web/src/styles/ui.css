@@ -583,78 +583,15 @@ body,
   white-space: normal;
 }
 
-.events-toolbar-primary {
-  align-items: center;
-}
-
-.events-toolbar-primary > .min-w-40 {
-  order: 2;
-}
-
-.events-toolbar-secondary {
-  order: 3;
-}
-
-.architecture-header {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.architecture-title {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  gap: 0.5rem;
-  font-size: 1.25rem;
-  font-weight: 600;
-}
-
-.architecture-title code,
 .architecture-box-title,
 .architecture-roles > div:first-child {
   font-family: var(--font-mono);
   font-weight: 600;
 }
 
-.architecture-title code {
-  color: var(--brand-foreground);
-  font-size: inherit;
-}
-
-.architecture-subtitle,
-.architecture-box-copy,
 .architecture-glossary-row,
 .architecture-roles {
   color: var(--foreground-secondary);
-}
-
-.architecture-subtitle {
-  margin-top: 0.25rem;
-}
-
-.architecture-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.625rem;
-}
-
-.architecture-nav a {
-  padding: 0.25rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--brand-foreground);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  text-decoration: none;
-}
-
-.architecture-nav a:hover,
-.architecture-nav a:focus-visible {
-  background: var(--surface-2);
 }
 
 .architecture-layer {
@@ -763,10 +700,6 @@ body,
   font-size: 0.6875rem;
 }
 
-.architecture-box-copy {
-  overflow-wrap: anywhere;
-}
-
 .architecture-badges {
   display: flex;
   flex-wrap: wrap;
@@ -802,8 +735,7 @@ body,
   background: var(--surface-1);
 }
 
-.architecture-interface .architecture-layer-label,
-.architecture-schema .architecture-roles-title {
+.architecture-interface .architecture-layer-label {
   color: var(--brand-foreground);
 }
 

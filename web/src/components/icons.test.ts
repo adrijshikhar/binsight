@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { Close, Warning, kindToBadgeVariant } from './icons'
+import { Cross, Warning, kindToBadgeVariant } from './icons'
 
 describe('icons module', () => {
   it('exports semantic icons', () => {
-    expect(typeof Close).toBe('function') // inline-wrapped icon component
+    expect(typeof Cross).toBe('function') // inline-wrapped CRC failure icon
     expect(typeof Warning).toBe('function') // inline-wrapped icon component
   })
 

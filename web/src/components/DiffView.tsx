@@ -569,17 +569,21 @@ function DiffRow({ field, adapters }: { field: DiffResult['fields'][0]; adapters
           </TableCell>
         ) : (
           adapters.map((a) => {
-            const raw = field.values[a] ?? 'Missing'
+            const raw = field.values[a]
             const isChanged = status === 'disagreement' && oracleVal !== undefined && a !== ORACLE && raw !== oracleVal
             const value = isSQL ? (
               <>
-                <CopyValue value={raw} label={`${a} SQL`} />
+                {raw !== undefined && <CopyValue value={raw} label={`${a} SQL`} />}
                 <pre className="whitespace-pre-wrap">
-                  {isChanged && oracleVal !== undefined ? sqlDelta(oracleVal, raw) : raw}
+                  {raw === undefined
+                    ? 'Missing'
+                    : isChanged && oracleVal !== undefined
+                      ? sqlDelta(oracleVal, raw)
+                      : raw}
                 </pre>
               </>
             ) : (
-              <span className="inspector-value">{raw}</span>
+              <span className="inspector-value">{raw ?? 'Missing'}</span>
             )
             return (
               <TableCell key={a} data-change={isChanged ? 'modified' : undefined}>

@@ -38,7 +38,7 @@ type File struct {
 }
 
 func (s *Store) UpsertFile(f *File) error {
-	f.IndexedAt = time.Now().UTC().Format(time.RFC3339)
+	f.IndexedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.DB.Exec(`
 		INSERT INTO files (path,size,magic_ok,format_version,server_version,checksum_algo,
 			indexed_by_adapter,adapter_version,last_indexed_offset,indexed_at,state,error)
@@ -145,7 +145,6 @@ func (s *Store) DedupeFiles() (int, error) {
 		abs bool
 	}
 	seen := map[string]keep{}
-	var toDelete []int64
 	for _, f := range files {
 		abs := f.Path
 		if a, err := filepath.Abs(f.Path); err == nil {
@@ -159,10 +158,18 @@ func (s *Store) DedupeFiles() (int, error) {
 		}
 		// duplicate: keep whichever row stores the absolute path
 		if isAbs && !k.abs {
-			toDelete = append(toDelete, k.id)
 			seen[abs] = keep{f.ID, isAbs}
-		} else {
-			toDelete = append(toDelete, f.ID)
+		}
+	}
+	type duplicate struct{ id, keepID int64 }
+	var toDelete []duplicate
+	for _, f := range files {
+		abs := f.Path
+		if a, err := filepath.Abs(f.Path); err == nil {
+			abs = a
+		}
+		if target := seen[abs].id; target != f.ID {
+			toDelete = append(toDelete, duplicate{f.ID, target})
 		}
 	}
 	if len(toDelete) == 0 {
@@ -177,8 +184,16 @@ func (s *Store) DedupeFiles() (int, error) {
 			_ = tx.Rollback()
 		}
 	}()
-	for _, id := range toDelete {
-		if _, err = tx.Exec(`DELETE FROM files WHERE id=?`, id); err != nil {
+	for _, duplicate := range toDelete {
+		// Keep accepted re-index intent when deleting a legacy duplicate row.
+		if _, err = tx.Exec(`INSERT INTO reindex_requests(file_id,error)
+			SELECT ?,error FROM reindex_requests WHERE file_id=?
+			ON CONFLICT(file_id) DO UPDATE SET error=CASE
+				WHEN reindex_requests.error='' OR excluded.error='' THEN '' ELSE reindex_requests.error END`,
+			duplicate.keepID, duplicate.id); err != nil {
+			return 0, err
+		}
+		if _, err = tx.Exec(`DELETE FROM files WHERE id=?`, duplicate.id); err != nil {
 			return 0, err
 		}
 	}
@@ -253,7 +268,7 @@ func (s *Store) FinalizeAppend(f *File, deltas []*TableStat) error {
 			return err
 		}
 	}
-	f.IndexedAt = time.Now().UTC().Format(time.RFC3339) // same format as UpsertFile
+	f.IndexedAt = time.Now().UTC().Format(time.RFC3339Nano) // same format as UpsertFile
 	if _, err = tx.Exec(`UPDATE files SET size=?, last_indexed_offset=?, state=?,
 		error='', indexed_at=? WHERE id=?`,
 		f.Size, f.LastIndexedOffset, f.State, f.IndexedAt, f.ID); err != nil {

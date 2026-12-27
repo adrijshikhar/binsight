@@ -56,6 +56,8 @@ type ReindexJob = {
   phase: 'requesting' | 'scheduled' | 'failed'
   revision: number
   indexedAt: string
+  fileState: BinlogFile['state']
+  fileError: BinlogFile['error']
   error?: string
 }
 
@@ -94,13 +96,17 @@ export default function OverviewView({
   }
 
   const job = reindexJobs[file.id]
-  const completed = job && (job.revision !== indexRevision || job.indexedAt !== file.indexed_at)
+  const completed =
+    job &&
+    (job.revision !== indexRevision ||
+      job.indexedAt !== file.indexed_at ||
+      (file.state === 'error' && (job.fileState !== file.state || job.fileError !== file.error)))
   const scheduled = job?.phase === 'scheduled' && !completed
   const reindexing = file.state === 'indexing' || job?.phase === 'requesting' || scheduled
   const reindexErr =
     job?.phase === 'failed'
       ? job.error
-      : job?.phase === 'scheduled' && completed && file.state === 'error'
+      : !reindexing && file.state === 'error' && file.magic_ok
         ? file.error || 'The file could not be re-indexed.'
         : ''
   const doReindex = async () => {
@@ -110,7 +116,14 @@ export default function OverviewView({
     const updateJob = (phase: ReindexJob['phase'], error?: string) => {
       setReindexJobs((jobs) => ({
         ...jobs,
-        [file.id]: { phase, revision: indexRevision, indexedAt: file.indexed_at, error },
+        [file.id]: {
+          phase,
+          revision: indexRevision,
+          indexedAt: file.indexed_at,
+          fileState: file.state,
+          fileError: file.error,
+          error,
+        },
       }))
     }
     updateJob('requesting')
