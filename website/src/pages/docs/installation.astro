@@ -49,28 +49,30 @@ const headings = [
 
   <h2 id="curl-install">Shell Installer</h2>
   <p>
-    Review the installer before running it.
+    Download the script to a fresh temporary file. Stop if the download fails.
   </p>
   <CodeBlock
-    code={`curl -fsSLo install-binsight.sh https://raw.githubusercontent.com/adrijshikhar/binsight/main/install.sh
-sh install-binsight.sh`}
+    code={`installer=$(mktemp) && curl -fsSL -o "$installer" https://raw.githubusercontent.com/adrijshikhar/binsight/main/install.sh || unset installer`}
     lang="bash"
-    title="Terminal"
+    title="Download"
   />
-  <p class="text-sm text-(--doc-muted) mt-2">
-    The script verifies the release checksum and installs to <code>~/.local/bin</code> by default.
+  <p>Review the script in the same terminal. Press <kbd>q</kbd> to leave the viewer.</p>
+  <CodeBlock code={'less "$installer"'} lang="bash" title="Review" />
+  <p>
+    The script checks SHA-256 when it can read the archive's entry in <code>checksums.txt</code> and find
+    <code>sha256sum</code> or <code>shasum</code>. A mismatch stops installation. If the file, entry or tool
+    is missing, the script warns and continues without verification.
   </p>
+  <p>Only run the script if you trust it. The default install directory is <code>~/.local/bin</code>.</p>
+  <CodeBlock code={'sh "$installer"'} lang="bash" title="Install" />
 
   <h2 id="tarballs">Pre-built Tarball Archives</h2>
   <p>
-    Standalone tarballs with SHA-256 checksums are available on the <a href="https://github.com/adrijshikhar/binsight/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> page for:
+    Choose an archive from <a href="https://github.com/adrijshikhar/binsight/releases">GitHub Releases</a>.
+    Match <code>darwin</code> (macOS) or <code>linux</code> with <code>amd64</code> (x86-64) or <code>arm64</code> (including Apple Silicon).
+    For example, the Linux x86-64 archive for v0.2.1 is <code>binsight_0.2.1_linux_amd64.tar.gz</code>.
+    Compare its SHA-256 digest with the matching line in that release's <code>checksums.txt</code> before extracting it.
   </p>
-  <ul>
-    <li><code>binsight_Linux_x86_64.tar.gz</code></li>
-    <li><code>binsight_Linux_arm64.tar.gz</code></li>
-    <li><code>binsight_Darwin_x86_64.tar.gz</code> (macOS Intel)</li>
-    <li><code>binsight_Darwin_arm64.tar.gz</code> (macOS Apple Silicon M-series)</li>
-  </ul>
 
   <h2 id="go-install">Compile from Source (Go 1.26.7+)</h2>
   <p>

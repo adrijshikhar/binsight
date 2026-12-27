@@ -1,6 +1,5 @@
 ---
 import DocsLayout from '../../layouts/DocsLayout.astro';
-import CodeBlock from '../../components/ui/CodeBlock.astro';
 
 const headings = [
   { depth: 2, slug: 'why-hex-matters', text: 'Why Hex Forensics?' },
@@ -38,7 +37,7 @@ const headings = [
   <p>
     MySQL v4 binlog events start with a standard 19-byte header:
   </p>
-  <div class="overflow-x-auto my-4 not-prose">
+  <div class="overflow-x-auto my-4 not-prose" role="region" aria-labelledby="event-headers" tabindex="0">
     <table class="w-full text-sm font-mono border border-(--sl-color-hairline) rounded-xl overflow-hidden bg-(--sl-color-bg-nav)">
       <thead class="bg-(--sl-color-gray-6) border-b border-(--sl-color-hairline) text-(--doc-muted)">
         <tr>

@@ -3,71 +3,67 @@ import DocsLayout from '../../layouts/DocsLayout.astro';
 import CodeBlock from '../../components/ui/CodeBlock.astro';
 
 const headings = [
-  { depth: 2, slug: 'how-streaming-works', text: 'How Streaming Mode Works' },
-  { depth: 2, slug: 'configuration', text: 'Enabling Live Replication' },
-  { depth: 2, slug: 'user-privileges', text: 'Required MySQL User Privileges' },
-  { depth: 2, slug: 'memory-management', text: 'In-Memory Ring Buffer & Spooling' },
+  { depth: 2, slug: 'how-streaming-works', text: 'How streaming works' },
+  { depth: 2, slug: 'user-privileges', text: 'Source account and storage' },
+  { depth: 2, slug: 'configuration', text: 'Connect to a source' },
+  { depth: 2, slug: 'memory-management', text: 'Disk usage and retention' },
 ];
 ---
 
 <DocsLayout
   title="Live Replication Streaming"
-  description="Connect Binsight as a read-only replication client to stream binlog events over MySQL protocol."
+  description="Follow one MySQL or MariaDB source and inspect local copies of its binary logs."
   currentSlug="streaming-mode"
   headings={headings}
 >
+  <h2 id="how-streaming-works">How streaming works</h2>
   <p>
-    In addition to reading static files on disk, Binsight can connect directly to an active MySQL 5.7, MySQL 8.0/8.4, or MariaDB 10.6+ cluster and tail changes in real-time as a read-only replica.
+    Binsight connects as a replication client and writes binlog files to <code>spool/</code> inside the data directory.
+    The first connection starts at the beginning of the source's current binlog. On reconnect, Binsight uses GTID information
+    when available or resumes at a transaction boundary using the file position.
+  </p>
+  <p>
+    Check the source connection in <strong>Settings &gt; Remote streaming</strong>.
+    The sidebar's <strong>Index updates connected</strong> status refers to the browser connection to Binsight.
+    In Events, <strong>Live</strong> follows newly indexed events.
   </p>
 
-  <h2 id="how-streaming-works">How Streaming Mode Works</h2>
-  <p>
-    Binsight connects to the MySQL network socket (port 3306), completes the replica handshake, and issues the standard <code>COM_BINLOG_DUMP</code> (or <code>COM_BINLOG_DUMP_GTID</code>) command. As the database primary writes transactions, it pushes binary log packets directly to Binsight:
-  </p>
+  <h2 id="user-privileges">Source account and storage</h2>
   <ul>
-    <li>Binsight decodes replication packets in memory without writing files to production storage.</li>
-    <li>Events are pushed into the web UI over an HTTP Server-Sent Events (SSE) channel.</li>
-    <li>The web interface displays a pulsing green <code>LIVE</code> indicator with real-time TPS and mutation rates.</li>
+    <li>Use a dedicated account with replication privileges and permission to read binary log status. Restrict access to the host running Binsight.</li>
+    <li>Choose a unique replica server ID. Use a trusted network or protected tunnel and keep the viewer on loopback.</li>
+    <li>Use a separate private data directory for each source. Local binlog copies contain row data.</li>
   </ul>
-
-  <h2 id="configuration">Enabling Live Replication</h2>
   <p>
-    Configure streaming mode using CLI flags or environment variables:
+    <strong>Saving settings can store the replication password in plaintext</strong> in the local SQLite database,
+    even when you supplied it through an environment variable.
+  </p>
+
+  <h2 id="configuration">Connect to a source</h2>
+  <p>
+    Open <strong>Settings &gt; Remote streaming</strong>, enter the connection details, enable streaming and save.
+    Alternatively, supply <code>BINSIGHT_STREAM_PASSWORD</code> through your environment before starting Binsight.
+    Replace the host, user, replica ID and paths below with your own values.
   </p>
   <CodeBlock
-    code={`binsight serve \\
-  --stream.enabled=true \\
-  --stream.host=10.0.1.25 \\
-  --stream.port=3306 \\
-  --stream.user=binsight_reader \\
-  --stream.password=SecretPass123 \\
-  --stream.flavor=mysql`}
+    code={`BINSIGHT_STREAM_ENABLED=true \\
+BINSIGHT_STREAM_HOST=mysql.internal \\
+BINSIGHT_STREAM_USER=binsight_reader \\
+BINSIGHT_STREAM_SERVER_ID=51789 \\
+binsight serve --data-dir /path/to/private-state /path/to/binlogs`}
     lang="bash"
     title="Terminal"
   />
-
-  <h2 id="user-privileges">Required MySQL User Privileges</h2>
   <p>
-    To connect as a replication client, the database user requires only read-only replication privileges. <strong>No table read or write privileges are needed:</strong>
+    The last path is the local directory to scan alongside the spool. For MariaDB, set <code>BINSIGHT_STREAM_FLAVOR=mariadb</code>.
+    See the <a href="/docs/configuration/#environment-variables">environment variables</a> for port and retention settings.
   </p>
-  <CodeBlock
-    code={`CREATE USER 'binsight_reader'@'%' IDENTIFIED BY 'SecretPass123';
-GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'binsight_reader'@'%';
-FLUSH PRIVILEGES;`}
-    lang="sql"
-    title="MySQL Shell"
-  />
 
-  <h2 id="memory-management">In-Memory Ring Buffer & Spooling</h2>
+  <h2 id="memory-management">Disk usage and retention</h2>
   <p>
-    To protect the host machine from running out of RAM during sudden high-throughput database bursts, Binsight implements a bounded in-memory spooler governed by:
-  </p>
-  <CodeBlock
-    code="--stream.max-spool-bytes=536870912  # Defaults to 512 MB"
-    lang="bash"
-    title="Terminal"
-  />
-  <p class="text-sm text-(--doc-muted) mt-2">
-    When the buffer reaches capacity, oldest read events are flushed to temporary local scratch files and automatically pruned when the session ends.
+    Spool files persist after shutdown. The default retention target is 2 GiB
+    (<code>BINSIGHT_STREAM_MAX_SPOOL_BYTES=2147483648</code>). When the spool exceeds the target,
+    Binsight removes the oldest files and their index entries first. It always keeps the newest file,
+    even if that file alone exceeds the target. Allow extra space for that file and the SQLite index.
   </p>
 </DocsLayout>
