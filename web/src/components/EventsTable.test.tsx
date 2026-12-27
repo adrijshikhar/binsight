@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import EventsTable from './EventsTable'
 
 // jsdom doesn't implement matchMedia
@@ -41,6 +41,15 @@ describe('EventsTable', () => {
     const estimateFn = capturedOptions?.estimateSize as () => number
     expect(estimateFn()).toBe(32)
     expect(capturedOptions?.useAnimationFrameWithResizeObserver).toBe(true)
+  })
+
+  it('announces loading once and renders table-shaped placeholders', () => {
+    const { container } = render(<EventsTable visualRows={[]} loading renderEventRow={() => null} renderGroupRow={() => null} />)
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+    expect(screen.getByRole('status').textContent).toBe('Loading events…')
+    expect(container.querySelectorAll('.events-skeleton-row')).toHaveLength(8)
+    expect(container.querySelectorAll('.events-skeleton-row:first-child td')).toHaveLength(9)
+    expect(container.querySelector('.events-skeleton-row:first-child td:first-child .events-skeleton')).toBeNull()
   })
 
   it('honors explicit estimateSize override', () => {

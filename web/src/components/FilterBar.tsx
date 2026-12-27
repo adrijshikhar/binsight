@@ -86,9 +86,8 @@ export default function FilterBar(props: FilterBarProps) {
   }
 
   return (
-    <div className="flex flex-col">
-      {/* Tier 1: View mode, universal search, live toggle, jump to position */}
-      <div className="events-toolbar-primary flex flex-wrap items-center gap-3 border-b p-3">
+    <div className="events-toolbar-controls flex flex-wrap items-center gap-2 border-b p-3">
+      <div className="events-toolbar-primary">
         <RadioGroupPrimitive
           aria-label="View mode"
           className={segmentedControlRootClassName}
@@ -114,79 +113,19 @@ export default function FilterBar(props: FilterBarProps) {
           </RadioPrimitive.Root>
         </RadioGroupPrimitive>
 
-        <div className="min-w-40 flex-1 basis-64">
+        <div className="events-toolbar-search min-w-40">
           <Input
             ref={qRef as React.Ref<HTMLInputElement>}
             aria-label="Search event summary"
-          placeholder="Search summary…"
+            placeholder="Search summary…"
             value={filters.q}
             onChange={(e) => props.onChange({ ...filters, q: e.target.value })}
             className="w-full"
           />
         </div>
-
-          <div className="events-toolbar-secondary flex flex-wrap items-center gap-3">
-          {props.onToggleLive && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <label htmlFor={liveId} className="flex items-center gap-1.5 cursor-pointer">
-                    <Switch
-                      id={liveId}
-                      checked={props.live ?? false}
-                      onCheckedChange={(checked) => props.onToggleLive?.(checked)}
-                      aria-label="Follow new events as they are indexed"
-                    />
-                    <span>Live</span>
-                  </label>
-                }
-              />
-              <TooltipPopup>Tail new events incrementally as they arrive</TooltipPopup>
-            </Tooltip>
-          )}
-
-          <div className="events-jump-control flex items-center gap-1 flex-nowrap">
-            <Input
-              aria-label="Jump to byte position"
-              aria-invalid={jumpInvalid}
-              aria-describedby={jumpInvalid ? 'jump-err' : undefined}
-          placeholder="Jump to position…"
-              value={jump}
-              onChange={(e) => {
-                setJump(e.target.value)
-                if (jumpInvalid) setJumpInvalid(false)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleJump()
-              }}
-              className="w-40"
-            />
-            <Button
-              type="button"
-              onClick={handleJump}
-              disabled={jump.trim() === ''}
-              aria-label="Go to position"
-              variant="outline"
-            >
-              Go
-            </Button>
-          </div>
-        </div>
       </div>
 
-      {jumpInvalid && (
-        <div
-          id="jump-err"
-          role="alert"
-          aria-live="polite"
-          className="px-4 py-0.5 text-destructive text-destructive-foreground"
-        >
-          enter a valid byte offset
-        </div>
-      )}
-
-      {/* Tier 2: Filters row with Type, Database, Table multi-selects and active filter chips */}
-      <div className="flex flex-wrap items-center gap-2 border-b p-3">
+      <div className="events-toolbar-filters">
         <FilterMultiSelect
           label="Type"
           summaryNoun="types"
@@ -211,6 +150,65 @@ export default function FilterBar(props: FilterBarProps) {
           value={filters.tables}
           onChange={(tables) => props.onChange({ ...filters, tables })}
         />
+
+        <div className="events-toolbar-secondary flex flex-wrap items-center gap-3">
+          {props.onToggleLive && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <label htmlFor={liveId} className="flex items-center gap-1.5 cursor-pointer">
+                    <Switch
+                      id={liveId}
+                      checked={props.live ?? false}
+                      onCheckedChange={(checked) => props.onToggleLive?.(checked)}
+                      aria-label="Follow new events as they are indexed"
+                    />
+                    <span>Live</span>
+                  </label>
+                }
+              />
+              <TooltipPopup>Tail new events incrementally as they arrive</TooltipPopup>
+            </Tooltip>
+          )}
+
+          <div className="events-jump-control flex items-center gap-1 flex-nowrap">
+            <Input
+              aria-label="Jump to byte position"
+              aria-invalid={jumpInvalid}
+              aria-describedby={jumpInvalid ? 'jump-err' : undefined}
+              placeholder="Jump to position…"
+              value={jump}
+              onChange={(e) => {
+                setJump(e.target.value)
+                if (jumpInvalid) setJumpInvalid(false)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleJump()
+              }}
+              className="w-40"
+            />
+            <Button
+              type="button"
+              onClick={handleJump}
+              disabled={jump.trim() === ''}
+              aria-label="Go to position"
+              variant="outline"
+            >
+              Go
+            </Button>
+          </div>
+        </div>
+
+        {jumpInvalid && (
+          <div
+            id="jump-err"
+            role="alert"
+            aria-live="polite"
+            className="basis-full text-destructive-foreground"
+          >
+            Enter a valid byte offset.
+          </div>
+        )}
 
         {/* Active filter pills */}
         {(filters.types.length > 0 || filters.dbs.length > 0 || filters.tables.length > 0 || txnIds.length > 0) && (

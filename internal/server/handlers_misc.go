@@ -261,6 +261,7 @@ func (srv *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		delete(srv.sseSubs, ch)
 		srv.sseMu.Unlock()
 	}()
+	fmt.Fprint(w, ":\n\n")
 	flusher.Flush()
 	for {
 		select {
