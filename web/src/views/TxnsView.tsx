@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   getCoreRowModel,
   getSortedRowModel,
@@ -9,6 +9,7 @@ import {
 import { api } from '../lib/api'
 import { fmtDuration, fmtInt, fmtTimestamp } from '../lib/format'
 import { useDisplayPreferences } from '../lib/displayPreferences'
+import { useIndexEvents } from '../lib/sse'
 import { clickableRow } from '../lib/a11y'
 import type { Severity, Txn } from '../lib/types'
 import { Warning } from '../components/icons'
@@ -32,12 +33,17 @@ export default function TxnsView(props: {
   const [loading, setLoading] = useState(true)
 
   const [fetchKey, setFetchKey] = useState(0)
+  const loadedFile = useRef(props.fileId)
+  useIndexEvents(props.fileId, (event) => {
+    if (event.type === 'index_done' || event.type === 'reconcile') setFetchKey((key) => key + 1)
+  })
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setErr('')
-    setTxns([])
+    if (loadedFile.current !== props.fileId) setTxns([])
+    loadedFile.current = props.fileId
     api
       .txns(props.fileId)
       .then((t) => {
@@ -118,7 +124,7 @@ export default function TxnsView(props: {
           </EmptyHeader>
         </Empty>
       )}
-      {!loading && (
+      {(!loading || txns.length > 0) && (
         <div className="min-h-0 flex-1 overflow-auto">
           <Table>
             <TableHeader>

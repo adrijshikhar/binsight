@@ -149,3 +149,12 @@ describe('exact event detail', () => {
     expect(String((detail.native as { signed: unknown }).signed)).toBe('-9223372036854775808')
   })
 })
+
+it('forwards an event request AbortSignal to fetch', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ events: [] }) })
+  vi.stubGlobal('fetch', fetchMock)
+  const controller = new AbortController()
+  await api.events({ file: 1 }, controller.signal)
+  expect(fetchMock).toHaveBeenCalledWith('/api/events?file=1', { signal: controller.signal })
+  vi.unstubAllGlobals()
+})

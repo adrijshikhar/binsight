@@ -1,10 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import OverviewView from './OverviewView'
 import * as apiModule from '../lib/api'
+import { createIndexEventBus, IndexEventBusContext } from '../lib/sse'
 import type { BinlogFile, FileMetrics, TypeCount } from '../lib/types'
+
+const chartRender = vi.hoisted(() => vi.fn())
+vi.mock('../components/MetricsCharts', async () => {
+  const { memo } = await import('react')
+  return { default: memo((props: unknown) => { chartRender(props); return <div data-testid="charts" /> }) }
+})
 
 function wrap(ui: React.ReactElement) {
   return render(ui)
@@ -65,11 +72,45 @@ function makeProps(overrides = {}) {
 }
 
 beforeEach(() => {
+  chartRender.mockClear()
   vi.spyOn(apiModule.api, 'typeCounts').mockResolvedValue(MOCK_COUNTS)
   vi.spyOn(apiModule.api, 'metrics').mockResolvedValue(MOCK_METRICS)
 })
 
 describe('OverviewView', () => {
+  it('refreshes on selected index completion without clearing existing metrics', async () => {
+    const bus = createIndexEventBus()
+    let resolveRefresh!: (value: FileMetrics) => void
+    vi.mocked(apiModule.api.metrics).mockResolvedValueOnce(MOCK_METRICS).mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve }))
+    wrap(<IndexEventBusContext.Provider value={bus}><OverviewView {...makeProps()} /></IndexEventBusContext.Provider>)
+    await screen.findByText('Largest transactions by event count')
+    act(() => bus.publish({ type: 'index_done', file_id: 2 }))
+    expect(apiModule.api.metrics).toHaveBeenCalledTimes(1)
+    act(() => bus.publish({ type: 'anomalies_done', file_id: 1 }))
+    expect(apiModule.api.metrics).toHaveBeenCalledTimes(1)
+    act(() => bus.publish({ type: 'index_done', file_id: 1 }))
+    await waitFor(() => expect(apiModule.api.metrics).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('Largest transactions by event count')).toBeTruthy()
+    await act(async () => resolveRefresh({ ...MOCK_METRICS, events: 8 }))
+    expect(screen.getByText('8')).toBeTruthy()
+    act(() => bus.reconcile())
+    await waitFor(() => expect(apiModule.api.metrics).toHaveBeenCalledTimes(3))
+  })
+
+  it('keeps chart props stable when refresh data is unchanged', async () => {
+    const bus = createIndexEventBus()
+    const { rerender } = wrap(<IndexEventBusContext.Provider value={bus}><OverviewView {...makeProps()} /></IndexEventBusContext.Provider>)
+    await screen.findByTestId('charts')
+    const renderCount = chartRender.mock.calls.length
+    vi.mocked(apiModule.api.metrics).mockResolvedValueOnce(JSON.parse(JSON.stringify(MOCK_METRICS)))
+    vi.mocked(apiModule.api.typeCounts).mockResolvedValueOnce(JSON.parse(JSON.stringify(MOCK_COUNTS)))
+    act(() => bus.publish({ type: 'index_done', file_id: 1 }))
+    await waitFor(() => expect(apiModule.api.metrics).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    rerender(<IndexEventBusContext.Provider value={bus}><OverviewView {...makeProps()} /></IndexEventBusContext.Provider>)
+    expect(chartRender).toHaveBeenCalledTimes(renderCount)
+  })
+
   it('renders the filename as title', async () => {
     wrap(<OverviewView {...makeProps()} />)
     expect(screen.getByText('mysql-bin.000001')).toBeTruthy()

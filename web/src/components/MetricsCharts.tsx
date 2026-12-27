@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react'
+import { memo, useState, type ReactElement } from 'react'
 import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, Legend, Label } from 'recharts'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -137,7 +137,7 @@ export interface MetricsChartsProps {
 // MetricsCharts renders the Overview activity charts: a 3-up row (event count,
 // byte throughput, bytes-by-type) plus a full-width chart stacking every event
 // type over time. All data is pre-aggregated server-side.
-export default function MetricsCharts({ series, byType, onOpenType, loading, error, onRetry }: MetricsChartsProps) {
+function MetricsCharts({ series, byType, onOpenType, loading, error, onRetry }: MetricsChartsProps) {
   const { timezone } = useDisplayPreferences()
   const fmtTime = (t: number) => fmtTimestamp(t, timezone)
   const [hidden, setHidden] = useState<Record<string, boolean>>({})
@@ -236,7 +236,7 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
             </XAxis>
             <YAxis width="auto" padding={{ top: 12 }} {...AXIS} />
             <Tooltip content={<ChartTooltip time timezone={timezone} />} />
-            <Bar dataKey="count" fill="var(--primary)" />
+            <Bar isAnimationActive={false} dataKey="count" fill="var(--primary)" />
           </BarChart>
         </Panel>
 
@@ -248,7 +248,7 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
             </XAxis>
             <YAxis tickFormatter={(v) => fmtBytes(Number(v))} width="auto" padding={{ top: 12 }} {...AXIS} />
             <Tooltip content={<ChartTooltip time bytes timezone={timezone} />} />
-            <Bar dataKey="bytes" fill="var(--primary)" />
+            <Bar isAnimationActive={false} dataKey="bytes" fill="var(--primary)" />
           </BarChart>
         </Panel>
 
@@ -268,6 +268,7 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
             />
             <Tooltip content={<ChartTooltip bytes />} />
             <Bar
+              isAnimationActive={false}
               dataKey="bytes"
               cursor="pointer"
               onClick={(_, index) => {
@@ -306,7 +307,7 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
               return rank(a) - rank(b)
             })
             .map((ty) => (
-              <Bar key={ty} dataKey={ty} name={ty} stackId="a" fill={colorFor(ty)} stroke="var(--background)" hide={hidden[ty]} />
+              <Bar isAnimationActive={false} key={ty} dataKey={ty} name={ty} stackId="a" fill={colorFor(ty)} stroke="var(--background)" hide={hidden[ty]} />
             ))}
         </BarChart>
       </Panel>
@@ -314,3 +315,5 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
     </div>
   )
 }
+
+export default memo(MetricsCharts)

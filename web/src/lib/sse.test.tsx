@@ -1,25 +1,26 @@
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { SSEContext, useIndexEvent, type IndexEvent } from './sse'
+import { describe, it, expect, vi } from 'vitest'
+import { render } from '@testing-library/react'
+import { createIndexEventBus, IndexEventBusContext, useIndexEvents } from './sse'
 
-function Probe() {
-  const ev = useIndexEvent()
-  return <div data-testid="probe">{ev ? `${ev.type}:${ev.file_id}:${ev.seq}` : 'null'}</div>
-}
-
-describe('SSEContext + useIndexEvent', () => {
-  it('reads the provided event inside a provider', () => {
-    const ev: IndexEvent = { type: 'index_done', file_id: 7, seq: 3 }
-    render(
-      <SSEContext.Provider value={ev}>
-        <Probe />
-      </SSEContext.Provider>,
-    )
-    expect(screen.getByTestId('probe').textContent).toBe('index_done:7:3')
-  })
-
-  it('returns null outside any provider', () => {
-    render(<Probe />)
-    expect(screen.getByTestId('probe').textContent).toBe('null')
+describe('scoped index subscriptions', () => {
+  it('routes repeated completion and reconciliation only to the matching file, and unsubscribes', () => {
+    const bus = createIndexEventBus()
+    const one = vi.fn()
+    const two = vi.fn()
+    function Probe({ file, callback }: { file: number; callback: typeof one }) {
+      useIndexEvents(file, callback)
+      return null
+    }
+    const view = render(<IndexEventBusContext.Provider value={bus}><Probe file={1} callback={one} /><Probe file={2} callback={two} /></IndexEventBusContext.Provider>)
+    bus.publish({ type: 'index_progress', file_id: 1 })
+    bus.publish({ type: 'index_done', file_id: 2 })
+    bus.publish({ type: 'index_done', file_id: 1 })
+    bus.publish({ type: 'index_done', file_id: 1 })
+    bus.reconcile()
+    expect(one.mock.calls.map(([event]) => event.type)).toEqual(['index_done', 'index_done', 'reconcile'])
+    expect(two.mock.calls.map(([event]) => event.type)).toEqual(['index_done', 'reconcile'])
+    view.unmount()
+    bus.reconcile()
+    expect(one).toHaveBeenCalledTimes(3)
   })
 })

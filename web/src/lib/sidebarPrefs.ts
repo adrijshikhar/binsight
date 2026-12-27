@@ -18,6 +18,18 @@ export const DRAWER_MIN_WIDTH = 360
 export const DRAWER_MAX_WIDTH = 1000
 export const DRAWER_DEFAULT_WIDTH = 520
 
+export function resolvePaneWidths(container: number, prefs: SidebarPrefs, preferredDrawer: number, drawerOpen: boolean) {
+  const center = 520
+  const collapsed = prefs.collapsed || container < center + SIDEBAR_MIN_WIDTH + (drawerOpen ? DRAWER_MIN_WIDTH : 0)
+  const minimumSidebar = collapsed ? SIDEBAR_RAIL_WIDTH : SIDEBAR_MIN_WIDTH
+  const desiredSidebar = collapsed ? SIDEBAR_RAIL_WIDTH : clampWidth(prefs.width)
+  const drawer = drawerOpen
+    ? Math.max(DRAWER_MIN_WIDTH, Math.min(clampDrawerWidth(preferredDrawer), container - center - desiredSidebar))
+    : 0
+  const sidebar = collapsed ? SIDEBAR_RAIL_WIDTH : Math.max(minimumSidebar, Math.min(desiredSidebar, container - center - drawer))
+  return { sidebar, drawer, collapsed }
+}
+
 const KEY_COLLAPSED = 'sidebar.collapsed'
 const KEY_WIDTH = 'sidebar.width'
 const KEY_DRAWER_WIDTH = 'drawer.width'

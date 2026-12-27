@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import React from 'react'
 import TruncCell from './TruncCell'
+import { TooltipProvider } from './ui/tooltip'
+import userEvent from '@testing-library/user-event'
 
 // jsdom doesn't implement matchMedia
 Object.defineProperty(window, 'matchMedia', {
@@ -27,7 +29,7 @@ vi.mock('../lib/api', () => ({
 import { api } from '../lib/api'
 
 function wrap(ui: React.ReactNode) {
-  return render(<div data-theme="dark">{ui}</div>)
+  return render(<TooltipProvider delay={0}><div data-theme="dark">{ui}</div></TooltipProvider>)
 }
 
 function renderInTable(ui: React.ReactNode) {
@@ -104,15 +106,40 @@ describe('TruncCell', () => {
     })
   })
 
-  it('does not fetch api.detail when not truncated', () => {
+  it('fetches the full statement when the server preview fits', async () => {
     const mockDetail = vi.mocked(api.detail)
+    mockDetail.mockResolvedValue({ decoded: { sql: 'SELECT complete statement' } } as Awaited<ReturnType<typeof api.detail>>)
 
     renderInTable(<TruncCell label="short" className="tbl" fileId={1} pos={100} />)
     const td = screen.getByText('short')
     // scrollWidth <= clientWidth (jsdom default)
-    fireEvent.mouseEnter(td)
+    await userEvent.hover(td)
+    expect(await screen.findByText('SELECT complete statement')).toBeTruthy()
+    expect(mockDetail).toHaveBeenCalledWith(1, 100)
+    const viewport = document.querySelector('[data-slot="tooltip-viewport"]') as HTMLElement
+    Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 500 })
+    Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 100 })
+    fireEvent.keyDown(td, { key: 'ArrowDown' })
+    expect(viewport.scrollTop).toBe(40)
+  })
 
-    expect(mockDetail).not.toHaveBeenCalled()
+  it('ignores a stale response after reuse and retries an error on focus', async () => {
+    const user = userEvent.setup()
+    let resolveA!: (value: Awaited<ReturnType<typeof api.detail>>) => void
+    vi.mocked(api.detail)
+      .mockImplementationOnce(() => new Promise(resolve => { resolveA = resolve }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ decoded: { sql: 'statement B complete' } } as Awaited<ReturnType<typeof api.detail>>)
+    const result = renderInTable(<TruncCell label="A…" className="tbl" fileId={1} pos={1} />)
+    await user.hover(screen.getByText('A…'))
+    result.rerender(<TooltipProvider delay={0}><div data-theme="dark"><table><tbody><tr><TruncCell label="B…" className="tbl" fileId={1} pos={2} /></tr></tbody></table></div></TooltipProvider>)
+    await user.hover(screen.getByRole('cell', { name: 'B…' }))
+    resolveA({ decoded: { sql: 'statement A stale' } } as Awaited<ReturnType<typeof api.detail>>)
+    expect(await screen.findByText(/unable to load/i)).toBeTruthy()
+    expect(screen.queryByText('statement A stale')).toBeNull()
+    await user.unhover(screen.getByRole('cell', { name: 'B…' }))
+    screen.getByRole('cell', { name: 'B…' }).focus()
+    expect(await screen.findByText('statement B complete')).toBeTruthy()
   })
 
   it('does not fetch api.detail when fileId or pos is missing', () => {

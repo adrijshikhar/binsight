@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { fmtTimestamp } from '../lib/format'
 import { useDisplayPreferences } from '../lib/displayPreferences'
+import { useIndexEvents } from '../lib/sse'
 import { clickableRow } from '../lib/a11y'
 import type { EventRow } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
@@ -46,10 +47,17 @@ export default function SchemaView({ fileId, onOpenEvent }: SchemaViewProps) {
   const [events, setEvents] = useState<EventRow[]>([])
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
+  const [fetchKey, setFetchKey] = useState(0)
+  const loadedFile = useRef(fileId)
+  useIndexEvents(fileId, (event) => {
+    if (event.type === 'index_done' || event.type === 'reconcile') setFetchKey((key) => key + 1)
+  })
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
+    if (loadedFile.current !== fileId) setEvents([])
+    loadedFile.current = fileId
     // QUERY events only; DDL filtering happens client-side.
     api
       .events({ file: fileId, type: 'QUERY', limit: 1000 })
@@ -67,7 +75,7 @@ export default function SchemaView({ fileId, onOpenEvent }: SchemaViewProps) {
     return () => {
       cancelled = true
     }
-  }, [fileId])
+  }, [fileId, fetchKey])
 
   return (
     <div className="flex flex-col gap-0 h-full overflow-hidden">

@@ -1,63 +1,70 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { TableCell } from '@/components/ui/table'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { api } from '../lib/api'
 
 interface TruncCellProps {
-  /** Preview text rendered in the cell (may be a server-truncated summary). */
   label: string
   className: string
-  /**
-   * When both are set, the tooltip lazily fetches the event detail on first
-   * hover and shows the COMPLETE decoded statement (decoded.sql) instead of the
-   * truncated preview - used for QUERY/DDL summary columns whose cell text ends
-   * in `…`. Omit for columns whose text is already complete (e.g. db.table).
-   */
   fileId?: number
   pos?: number
-  /** Render the cell text in the monospace font (for SQL / code columns). */
   mono?: boolean
 }
 
-/**
- * A truncating table cell with a STATIC (anchored, not cursor-following) tooltip
- * shown ONLY when the text is actually clipped (scrollWidth > clientWidth),
- * measured on hover so it stays correct as the column resizes. Shared by every
- * truncating column so tooltip behavior is consistent app-wide; width/wrap come
- * from the global Tooltip theme config. With fileId+pos it upgrades the tooltip
- * to the full decoded statement (see above).
- */
 export default function TruncCell({ label, className, fileId, pos, mono }: TruncCellProps) {
   const ref = useRef<HTMLTableCellElement>(null)
-  const [truncated, setTruncated] = useState(false)
-  const [full, setFull] = useState<string | null>(null)
+  const popupRef = useRef<HTMLDivElement>(null)
+  const identity = `${fileId}:${pos}:${label}`
+  const current = useRef(identity)
+  const generation = useRef(0)
+  if (current.current !== identity) generation.current++
+  current.current = identity
+  const [result, setResult] = useState<{ identity: string, text: string, failed?: boolean } | null>(null)
+  const [open, setOpen] = useState(false)
+  const [container, setContainer] = useState<HTMLElement | null>(null)
+  const inFlight = useRef<number | null>(null)
+  const detail = fileId != null && pos != null
 
-  const onEnter = () => {
+  const reveal = () => {
     const el = ref.current
-    const isTrunc = el ? el.scrollWidth > el.clientWidth + 1 : false
-    setTruncated(isTrunc)
-    // Only fetch the full statement for a clipped cell that opted in (fileId+pos).
-    if (isTrunc && fileId != null && pos != null && full === null) {
-      setFull('') // mark in-flight so we don't refetch on every re-hover
-      api
-        .detail(fileId, pos)
-        .then((d) => setFull(d.decoded?.sql || label))
-        .catch(() => setFull(label))
-    }
+    if (!label || (!detail && (!el || el.scrollWidth <= el.clientWidth + 1))) return
+    setContainer(el?.closest('main') ?? null)
+    setOpen(true)
+    if (!detail || (result?.identity === identity && !result.failed) || inFlight.current === generation.current) return
+    const request = generation.current
+    inFlight.current = request
+    setResult({ identity, text: 'Loading...' })
+    api.detail(fileId, pos).then(d => {
+      if (generation.current === request) setResult({ identity, text: d.decoded?.sql || label })
+    }).catch(() => {
+      if (generation.current === request) setResult({ identity, text: 'Unable to load full text. Leave and return to retry.', failed: true })
+    }).finally(() => {
+      if (inFlight.current === request) inFlight.current = null
+    })
   }
 
-  const tip = full ? full : label
+  useEffect(() => {
+    if (open) reveal()
+  }, [identity])
+
   return (
-    <Tooltip disabled={!label || !truncated}>
-      <TooltipTrigger
-        render={
-          <TableCell ref={ref} className={className} aria-label={label || undefined} onMouseEnter={onEnter}>
-            {mono ? <code>{label}</code> : label}
-          </TableCell>
-        }
-      />
-      <TooltipPopup align="start" side="top">
-        {tip}
+    <Tooltip open={open} onOpenChange={next => { if (!next) setOpen(false) }}>
+      <TooltipTrigger render={
+        <TableCell ref={ref} className={className} tabIndex={0} aria-label={label || undefined}
+          onMouseEnter={reveal} onFocus={reveal} onKeyDown={event => {
+            const viewport = popupRef.current?.querySelector<HTMLElement>('[data-slot="tooltip-viewport"]')
+            if (!viewport || viewport.scrollHeight <= viewport.clientHeight) return
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              viewport.scrollTop += event.key === 'ArrowDown' ? 40 : -40
+            }
+          }}>
+          {mono ? <code>{label}</code> : label}
+        </TableCell>
+      } />
+      <TooltipPopup ref={popupRef} align="center" side="bottom" className="trunc-popup" portalProps={container ? { container } : undefined}
+        style={container ? { width: Math.min(512, container.clientWidth - 16) } : undefined}>
+        {result?.identity === identity ? result.text : label}
       </TooltipPopup>
     </Tooltip>
   )

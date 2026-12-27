@@ -49,11 +49,13 @@ export interface SidebarProps {
   files: BinlogFile[]
   activeId: number
   collapsed: boolean
+  constrained?: boolean
   onToggle: () => void
   onSelect: (id: number) => void
   onSettings?: () => void
   onArchitecture?: () => void
   streamStatus?: StreamStatus
+  transportStatus?: 'connecting' | 'connected' | 'disconnected'
 }
 
 // ---------------------------------------------------------------------------
@@ -64,12 +66,26 @@ export default function Sidebar({
   files,
   activeId,
   collapsed,
+  constrained = false,
   onToggle,
   onSelect,
   onSettings,
   onArchitecture,
   streamStatus,
+  transportStatus,
 }: SidebarProps) {
+  const transport = transportStatus && (
+    <Tooltip>
+      <TooltipTrigger render={
+        <span className={collapsed ? 'inline-flex mb-1.5' : 'inline-flex mx-3.5 mb-1.5'}>
+          <Badge variant={transportStatus === 'disconnected' ? 'warning' : 'secondary'} role="status" aria-label={`Browser connection: ${transportStatus}`}>
+            {collapsed ? (transportStatus === 'disconnected' ? '!' : '•') : `Browser: ${transportStatus}`}
+          </Badge>
+        </span>
+      } />
+      <TooltipPopup side="right">Browser connection: {transportStatus}</TooltipPopup>
+    </Tooltip>
+  )
   // -------------------------------------------------------------------------
   // Collapsed icon rail
   // -------------------------------------------------------------------------
@@ -82,20 +98,22 @@ export default function Sidebar({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                onClick={onToggle}
-                aria-label="Expand sidebar"
+                onClick={constrained ? undefined : onToggle}
+                aria-label={constrained ? 'Cannot expand sidebar: not enough space' : 'Expand sidebar'}
+                aria-disabled={constrained || undefined}
                 aria-expanded={false}
               >
                 <IconLayoutSidebarRight size={16} />
               </Button>
             }
           />
-          <TooltipPopup side="right">Expand sidebar</TooltipPopup>
+          <TooltipPopup side="right">{constrained ? 'Not enough space to expand sidebar' : 'Expand sidebar'}</TooltipPopup>
         </Tooltip>
 
+        {transport}
         {streamStatus && <StreamChip status={streamStatus} />}
 
-        <div className="flex flex-col items-center flex-1 w-full gap-0.5">
+        <div className="flex min-h-0 flex-col items-center flex-1 w-full gap-0.5 overflow-y-auto">
           {files.map((f) => {
             const fileName = f.path.split('/').pop() ?? f.path
             const tipText = `${fileName} - ${f.state}${f.anomaly_count ? ` · ${f.anomaly_count} anomalies` : ''}${f.remote ? ' · remote' : ''}`
@@ -150,6 +168,7 @@ export default function Sidebar({
         </Tooltip>
       </div>
 
+      {transport}
       {streamStatus && <StreamChip status={streamStatus} />}
 
       {/* File list */}

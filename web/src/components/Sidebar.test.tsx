@@ -48,6 +48,12 @@ function defaultProps() {
 }
 
 describe('Sidebar - expanded', () => {
+  it('announces browser transport separately from the MySQL stream', () => {
+    wrap(<Sidebar {...defaultProps()} transportStatus="disconnected" />)
+    expect(screen.getByRole('status', { name: 'Browser connection: disconnected' })).toBeTruthy()
+    expect(screen.queryByRole('status', { name: /Stream:/ })).toBeNull()
+  })
+
   it('renders a file entry and fires onSelect on click', async () => {
     const props = defaultProps()
     await act(async () => {
@@ -131,6 +137,15 @@ describe('Sidebar - expanded', () => {
 })
 
 describe('Sidebar - collapsed', () => {
+  it('explains when the sidebar cannot expand because space is constrained', async () => {
+    const props = { ...defaultProps(), collapsed: true, constrained: true }
+    wrap(<Sidebar {...props} />)
+    const button = screen.getByRole('button', { name: /cannot expand.*space/i })
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    await userEvent.setup().click(button)
+    expect(props.onToggle).not.toHaveBeenCalled()
+  })
+
   it('renders the expand button', async () => {
     await act(async () => {
       wrap(<Sidebar {...defaultProps()} collapsed={true} />)

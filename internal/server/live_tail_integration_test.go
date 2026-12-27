@@ -67,12 +67,7 @@ func newLiveTailServer(t *testing.T) (*Server, string) {
 // goroutine, scans the streamed `data:` lines for an `index_done` message.
 // Every parsed file_id is pushed onto the returned channel.
 //
-// The HTTP request is issued INSIDE the goroutine on purpose: the SSE handler
-// only flushes response headers on its first write (the first broadcast), so
-// http.Client.Do blocks until then. Issuing it on the test's main goroutine
-// would deadlock (the fixture that triggers the first broadcast is written
-// only after this returns). The goroutine is bounded by ctx so it can't hang
-// the test; the caller cancels ctx via t.Cleanup.
+// The goroutine is bounded by ctx so it cannot outlive the test.
 //
 // Callers must waitForSSESub before triggering a scan so the subscriber is
 // registered in srv.sseSubs before index_done is broadcast — otherwise the

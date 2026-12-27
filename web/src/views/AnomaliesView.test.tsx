@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AnomaliesView from './AnomaliesView'
 import * as apiModule from '../lib/api'
+import { createIndexEventBus, IndexEventBusContext } from '../lib/sse'
 import type { Anomaly } from '../lib/types'
 
 function wrap(ui: React.ReactElement) {
@@ -49,6 +50,22 @@ beforeEach(() => {
 })
 
 describe('AnomaliesView', () => {
+  it('refreshes only for this file after anomaly completion and keeps rows during refresh', async () => {
+    let resolveRefresh!: (value: Anomaly[]) => void
+    const request = vi.spyOn(apiModule.api, 'anomalies').mockResolvedValueOnce(MOCK_ANOMALIES).mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve }))
+    const bus = createIndexEventBus()
+    render(<IndexEventBusContext.Provider value={bus}><AnomaliesView {...makeProps()} /></IndexEventBusContext.Provider>)
+    await screen.findByText('huge_txn_rows')
+    act(() => { bus.publish({ type: 'index_done', file_id: 1 }); bus.publish({ type: 'anomalies_done', file_id: 2 }) })
+    expect(request).toHaveBeenCalledTimes(1)
+    act(() => bus.publish({ type: 'anomalies_done', file_id: 1 }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('huge_txn_rows')).toBeTruthy()
+    await act(async () => resolveRefresh([{ ...MOCK_ANOMALIES[0], message: 'Updated finding' }]))
+    expect(await screen.findByText('Updated finding')).toBeTruthy()
+    act(() => bus.reconcile())
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+  })
   it('shows loading text initially', () => {
     wrap(<AnomaliesView {...makeProps()} />)
     expect(screen.getByText(/loading anomalies/i)).toBeTruthy()

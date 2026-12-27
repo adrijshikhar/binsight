@@ -13,7 +13,17 @@ import {
   savePrefs,
   loadDrawerWidth,
   saveDrawerWidth,
+  resolvePaneWidths,
 } from './sidebarPrefs'
+
+it('constrains panes to the container and restores preferred widths on growth', () => {
+  const prefs = { collapsed: false, width: 300 }
+  expect(resolvePaneWidths(1024, prefs, 700, true)).toEqual({ sidebar: 48, drawer: 456, collapsed: true })
+  expect(resolvePaneWidths(1280, prefs, 700, true)).toEqual({ sidebar: 300, drawer: 460, collapsed: false })
+  expect(resolvePaneWidths(1920, prefs, 700, true)).toEqual({ sidebar: 300, drawer: 700, collapsed: false })
+  expect(resolvePaneWidths(1024, { ...prefs, collapsed: true }, 700, true)).toEqual({ sidebar: 48, drawer: 456, collapsed: true })
+  expect(resolvePaneWidths(700, prefs, 700, false)).toEqual({ sidebar: 180, drawer: 0, collapsed: false })
+})
 
 it('uses defaults and ignores writes when storage is blocked', () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
