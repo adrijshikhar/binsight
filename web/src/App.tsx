@@ -227,7 +227,7 @@ export default function App() {
   const rebuiltRevision = fileRebuilds[fileId] ?? 0
   const txnFilterRevision = useRef(0)
   const [txnAttempt, setTxnAttempt] = useState(0)
-  const [txnFetchError, setTxnFetchError] = useState<{ file: number; revision: number } | null>(null)
+  const retryTransactions = () => setTxnAttempt((value) => value + 1)
   const [selection, setSelection] = useState<{ event: EventRow; revision: number } | null>(null)
   const selected =
     selection?.revision === rebuiltRevision && selection.event.file_id === fileId && selection.event.pos === eventPos
@@ -241,11 +241,19 @@ export default function App() {
   const [completedIndex, setCompletedIndex] = useState<IndexEvent | null>(null)
   const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null)
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'reconnecting'>('connecting')
-  const [txnSnapshot, setTxnSnapshot] = useState<{ file: number; revision: number; values: Txn[] }>()
-  const transactions = useMemo(
-    () => (txnSnapshot?.file === fileId && txnSnapshot.revision === rebuiltRevision ? txnSnapshot.values : []),
-    [txnSnapshot, fileId, rebuiltRevision],
-  )
+  const [txnSnapshot, setTxnSnapshot] = useState<{
+    file: number
+    revision: number
+    values: Txn[]
+    loading: boolean
+    error: string
+  }>()
+  const file = files.find((item) => item.id === fileId)
+  const [indexingFile, setIndexingFile] = useState<number | null>(null)
+  const rebuilding = file?.state === 'indexing' || indexingFile === fileId
+  const currentTxns =
+    !rebuilding && txnSnapshot?.file === fileId && txnSnapshot.revision === rebuiltRevision ? txnSnapshot : undefined
+  const transactions = useMemo(() => currentTxns?.values ?? [], [currentTxns?.values])
   const [workspaceSettings, setWorkspaceSettings] = useState<Settings | null>(null)
   const [live, setLive] = useState(false)
   const [sidebar, setSidebar] = useState(loadPrefs)
@@ -331,6 +339,7 @@ export default function App() {
   const rebuiltTransactions = useRef(new Map<number, TransactionAliases[]>())
   const historicalTxnFilters = useRef(new Map<number, Set<number>>())
   const pendingIndexEvent = useRef<IndexEvent | null>(null)
+  const indexSequence = useRef(0)
   const [overviewRevisions, setOverviewRevisions] = useState<Record<number, number>>({})
   const shortcuts = useShortcutBindings()
   const overlayOpen = settingsOpen || architectureOpen || helpOpen
@@ -386,11 +395,24 @@ export default function App() {
       .files()
       .then((next) => {
         if (requestId !== fileListRequest.current) return
+        const fid = fileIdRef.current
+        const previousFile = availableFiles.current?.find((item) => item.id === fid)
         const rebuilt: number[] = []
         for (const item of next) {
           if (item.state !== 'ready') continue
           const previous = readyFiles.current.get(item.id)
           if (previous && isRebuild(previous, item)) rebuilt.push(item.id)
+          // An append can finish before the stream opens or while a notification is dropped.
+          if (
+            item.id === fid &&
+            previousFile &&
+            pendingIndexEvent.current?.file_id !== fid &&
+            (previousFile.state === 'indexing' || item.last_indexed_offset > previousFile.last_indexed_offset)
+          ) {
+            const seq = ++indexSequence.current
+            pendingIndexEvent.current = { type: 'index_done', file_id: fid, seq }
+            setOverviewRevisions((revisions) => ({ ...revisions, [fid]: seq }))
+          }
           readyFiles.current.set(item.id, item)
         }
         if (rebuilt.length) {
@@ -405,6 +427,7 @@ export default function App() {
           }
         }
         availableFiles.current = next
+        setIndexingFile(null)
         setFiles(next)
         if (pendingIndexEvent.current) {
           setLastIndexEvent(pendingIndexEvent.current)
@@ -413,7 +436,6 @@ export default function App() {
         }
         setFilesLoaded(true)
         setFilesErr('')
-        const fid = fileIdRef.current
         if (!next.length && !fid && readUrlState().event !== undefined) {
           historyAction.current = 'replace'
           changeFile(0, true)
@@ -433,19 +455,16 @@ export default function App() {
   useEffect(() => {
     refreshFiles()
     const source = new EventSource(apiUrl('/api/stream'))
-    let sequence = 0
-    let previouslyConnected = false
     let reconnecting = false
     let timer: ReturnType<typeof setTimeout> | undefined
     source.onopen = () => {
-      if (previouslyConnected && reconnecting) {
+      if (reconnecting) {
         clearTimeout(timer)
         if (fileIdRef.current)
-          pendingIndexEvent.current = { type: 'reconnected', file_id: fileIdRef.current, seq: ++sequence }
+          pendingIndexEvent.current = { type: 'reconnected', file_id: fileIdRef.current, seq: ++indexSequence.current }
         refreshFiles()
         pollStream()
       }
-      previouslyConnected = true
       reconnecting = false
       setConnection('connected')
     }
@@ -463,8 +482,13 @@ export default function App() {
           setStreamStatus(message.status as StreamStatus)
         } else if (typeof message?.file_id === 'number' && typeof message.type === 'string') {
           const fileId = message.file_id
-          const revision = ++sequence
+          const revision = ++indexSequence.current
           const indexEvent = { type: message.type, file_id: fileId, seq: revision }
+          // Block old transaction IDs immediately, even if a pre-index poll is still in flight.
+          if (message.type === 'index_start' && fileId === fileIdRef.current) {
+            fileListRequest.current++
+            setIndexingFile(fileId)
+          }
           // Read file revisions before letting Events or transaction lookups refresh.
           if (message.type === 'index_done') {
             if (fileId === fileIdRef.current) pendingIndexEvent.current = indexEvent
@@ -508,8 +532,6 @@ export default function App() {
     if (lastIndexDone) setIndexRevision(lastIndexDone)
   }, [lastIndexDone])
   const indexDataRevision = completedIndex?.file_id === fileId ? completedIndex.seq : 0
-  const file = files.find((item) => item.id === fileId)
-  const rebuilding = file?.state === 'indexing'
   const txnFiltersBlocked = txnIds.length > 0 && txnFilterRevision.current < rebuiltRevision
   const {
     findings: anomalies,
@@ -517,9 +539,19 @@ export default function App() {
     retry: retryFindings,
   } = useFindings(fileId, indexRevision, rebuiltRevision * 2 + (rebuilding ? 1 : 0), !rebuilding)
   useEffect(() => {
-    if (!fileId || rebuilding || !['events', 'txns', 'anomalies'].includes(tab)) return
+    if (rebuilding) {
+      setTxnSnapshot(undefined)
+      return
+    }
+    if (!fileId || !['events', 'txns', 'anomalies'].includes(tab)) return
     let active = true
-    setTxnFetchError(null)
+    const identity = { file: fileId, revision: rebuiltRevision }
+    setTxnSnapshot((previous) => ({
+      ...identity,
+      values: previous?.file === fileId && previous.revision === rebuiltRevision ? previous.values : [],
+      loading: true,
+      error: '',
+    }))
     api
       .txns(fileId)
       .then((values) => {
@@ -558,10 +590,14 @@ export default function App() {
         const byId = known?.revision === rebuiltRevision ? known.byId : new Map<number, Txn>()
         for (const txn of current) if (!byId.has(txn.id)) byId.set(txn.id, txn)
         knownTransactions.current.set(fileId, { revision: rebuiltRevision, byId })
-        setTxnSnapshot({ file: fileId, revision: rebuiltRevision, values: current })
+        setTxnSnapshot({ ...identity, values: current, loading: false, error: '' })
       })
-      .catch(() => {
-        if (active) setTxnFetchError({ file: fileId, revision: rebuiltRevision })
+      .catch((error: unknown) => {
+        if (!active || fileIdRef.current !== fileId) return
+        const message = error instanceof Error ? error.message : String(error)
+        setTxnSnapshot(
+          (previous) => previous && { ...previous, loading: false, error: message || 'Transactions unavailable.' },
+        )
       })
     return () => {
       active = false
@@ -1183,14 +1219,8 @@ export default function App() {
               timezone={timezone}
               pageSize={workspaceSettings?.page_size}
               rebuiltRevision={rebuiltRevision}
-              txnFilterRecovery={
-                txnFiltersBlocked
-                  ? txnFetchError?.file === fileId && txnFetchError.revision === rebuiltRevision
-                    ? 'error'
-                    : 'loading'
-                  : undefined
-              }
-              onRetryTxnFilters={() => setTxnAttempt((value) => value + 1)}
+              txnFilterRecovery={txnFiltersBlocked ? (currentTxns?.error ? 'error' : 'loading') : undefined}
+              onRetryTxnFilters={retryTransactions}
               selectedPos={eventPos ?? -1}
               selectedTimestamp={selected?.ts}
               onSelect={(event) => {
@@ -1243,7 +1273,10 @@ export default function App() {
                   <TxnsView
                     key={rebuiltRevision}
                     fileId={fileId}
-                    indexRevision={indexDataRevision}
+                    transactions={transactions}
+                    loading={!currentTxns || currentTxns.loading}
+                    error={currentTxns?.error ?? ''}
+                    retry={retryTransactions}
                     timezone={timezone}
                     onOpenTxn={openTxn}
                     txnSeverity={txnSeverity}

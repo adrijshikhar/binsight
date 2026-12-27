@@ -1,5 +1,3 @@
-//go:build !embed_ui
-
 package server
 
 import (
@@ -9,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestHealthEndpointDefaultAPIOnly(t *testing.T) {
+func TestHealthAPIOnlyHandler(t *testing.T) {
 	_, ts := newTestServer(t)
 	resp, err := ts.Client().Get(ts.URL + "/api/health")
 	if err != nil {

@@ -18,5 +18,10 @@ jobs:
         working-directory: web
       - run: bun run test
         working-directory: web
-      - run: bun run build
-        working-directory: web
+      - name: Verify the packaged UI uses the local API
+        run: |
+          VITE_API_BASE=https://standalone.invalid make ui
+          if grep -rFq 'https://standalone.invalid' internal/server/dist/assets; then
+            echo 'Unexpected standalone API origin in embedded UI'
+            exit 1
+          fi

@@ -1,8 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import TxnsView from './TxnsView'
-import * as apiModule from '../lib/api'
 import type { Txn } from '../lib/types'
 
 function wrap(ui: React.ReactElement) {
@@ -43,19 +42,19 @@ const MOCK_TXNS: Txn[] = [
 function makeProps(overrides = {}) {
   return {
     fileId: 1,
+    transactions: MOCK_TXNS,
+    loading: false,
+    error: '',
+    retry: vi.fn(),
     onOpenTxn: vi.fn(),
     txnSeverity: new Map<number, 'critical' | 'high' | 'medium' | 'low'>(),
     ...overrides,
   }
 }
 
-beforeEach(() => {
-  vi.spyOn(apiModule.api, 'txns').mockResolvedValue(MOCK_TXNS)
-})
-
 describe('TxnsView', () => {
   it('shows loading text initially', () => {
-    wrap(<TxnsView {...makeProps()} />)
+    wrap(<TxnsView {...makeProps({ loading: true, transactions: [] })} />)
     expect(screen.getByText(/loading transactions/i)).toBeTruthy()
   })
 
@@ -68,38 +67,6 @@ describe('TxnsView', () => {
       // GTID txn shows the gtid as the secondary detail
       expect(screen.getByText('Txn 2')).toBeTruthy()
     })
-  })
-
-  it('retains same-file rows while refreshing and ignores late responses after a newer refresh', async () => {
-    const props = makeProps()
-    const txns = vi.mocked(apiModule.api.txns)
-    const { rerender } = wrap(<TxnsView {...props} />)
-    await screen.findByText('600')
-
-    let finishOld!: (rows: Txn[]) => void
-    txns.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishOld = resolve
-        }),
-    )
-    rerender(<TxnsView {...props} indexRevision={1} />)
-    expect(screen.getByText('600')).toBeTruthy()
-
-    txns.mockResolvedValueOnce([{ ...MOCK_TXNS[1], start_pos: 601 }])
-    rerender(<TxnsView {...props} indexRevision={2} />)
-    await screen.findByText('601')
-    await act(async () => finishOld([{ ...MOCK_TXNS[1], start_pos: 602 }]))
-    expect(screen.queryByText('602')).toBeNull()
-
-    txns.mockRejectedValueOnce(new Error('Read failed'))
-    rerender(<TxnsView {...props} indexRevision={3} />)
-    expect(await screen.findByText(/Transaction data may be out of date/)).toBeTruthy()
-    expect(screen.getByText('601')).toBeTruthy()
-
-    txns.mockResolvedValueOnce([])
-    rerender(<TxnsView {...props} fileId={2} indexRevision={0} />)
-    expect(screen.queryByText('601')).toBeNull()
   })
 
   it('skips the transaction table and places focus on the precision note', async () => {
@@ -122,11 +89,11 @@ describe('TxnsView', () => {
   })
 
   it('shows the start date and distinguishes observed zero duration from absent timing', async () => {
-    vi.spyOn(apiModule.api, 'txns').mockResolvedValue([
+    const transactions = [
       { ...MOCK_TXNS[0], commit_ts: MOCK_TXNS[0].start_ts },
       { ...MOCK_TXNS[1], start_ts: 0 },
-    ])
-    wrap(<TxnsView {...makeProps()} />)
+    ]
+    wrap(<TxnsView {...makeProps({ transactions })} />)
     expect(await screen.findByText(/14 Nov 2023 UTC/)).toBeTruthy()
     expect(screen.getAllByText('0 s')).toHaveLength(1)
     expect(screen.queryByText('00:00:00')).toBeNull()
@@ -201,25 +168,22 @@ describe('TxnsView', () => {
   })
 
   it('shows error alert on API failure', async () => {
-    vi.spyOn(apiModule.api, 'txns').mockRejectedValue(new Error('fail'))
-    wrap(<TxnsView {...makeProps()} />)
+    wrap(<TxnsView {...makeProps({ transactions: [], error: 'fail' })} />)
     await waitFor(() => {
       expect(screen.getByRole('alert')).toBeTruthy()
     })
   })
 
   it('shows empty state when no transactions', async () => {
-    vi.spyOn(apiModule.api, 'txns').mockResolvedValue([])
-    wrap(<TxnsView {...makeProps()} />)
+    wrap(<TxnsView {...makeProps({ transactions: [] })} />)
     await waitFor(() => {
       expect(screen.getByText(/No transactions in this file/i)).toBeTruthy()
     })
   })
 
   it('offers events for an empty file without showing a table', async () => {
-    vi.spyOn(apiModule.api, 'txns').mockResolvedValue([])
     const onViewEvents = vi.fn()
-    wrap(<TxnsView {...makeProps({ onViewEvents })} />)
+    wrap(<TxnsView {...makeProps({ onViewEvents, transactions: [] })} />)
     fireEvent.click(await screen.findByRole('button', { name: 'View events' }))
     expect(onViewEvents).toHaveBeenCalledOnce()
     expect(screen.queryByRole('table')).toBeNull()

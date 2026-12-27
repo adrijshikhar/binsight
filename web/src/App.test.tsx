@@ -149,10 +149,156 @@ describe('App - AppShell + tab routing', () => {
       MockEventSource.active.onerror?.(new Event('error'))
       MockEventSource.active.onopen?.()
     })
-    await waitFor(() => expect(endpoint).toHaveBeenCalledTimes(tab === 'txns' ? 2 : 1))
+    expect(endpoint).toHaveBeenCalledOnce()
     expect(vi.mocked(endpoint).mock.calls[0][0]).toEqual(
       tab === 'schema' ? expect.objectContaining({ file: 1, type: 'QUERY' }) : 1,
     )
+  })
+
+  it.each([
+    ['txns', api.txns],
+    ['tables', api.tables],
+    ['schema', api.events],
+  ] as const)('refreshes %s once when polling discovers an append missed by the stream', async (tab, endpoint) => {
+    const file = {
+      id: 1,
+      path: '/data/sample',
+      state: 'ready',
+      size: 80,
+      last_indexed_offset: 80,
+      index_revision: 1,
+    } as BinlogFile
+    vi.mocked(api.files).mockResolvedValue([file])
+    window.history.replaceState(null, '', '/?file=1&tab=' + tab)
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      await renderApp()
+      vi.mocked(endpoint).mockClear()
+      vi.mocked(api.files).mockResolvedValue([{ ...file, size: 120, last_indexed_offset: 120 }])
+      await act(async () => MockEventSource.active.onopen?.())
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000)
+      })
+      expect(endpoint).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('catches up when the first connection attempt failed', async () => {
+    window.history.replaceState(null, '', '/?file=1&tab=tables')
+    await renderApp()
+    vi.mocked(api.tables).mockClear()
+    await act(async () => {
+      MockEventSource.active.onerror?.(new Event('error'))
+      MockEventSource.active.onopen?.()
+    })
+    expect(api.tables).toHaveBeenCalledOnce()
+  })
+
+  const sampleTxn: Txn = {
+    id: 1,
+    file_id: 1,
+    gtid: 'ANONYMOUS',
+    start_pos: 600,
+    end_pos: 700,
+    start_ts: 1,
+    commit_ts: 2,
+    event_count: 3,
+    rows_inserted: 1,
+    rows_updated: 0,
+    rows_deleted: 0,
+    status: 'committed',
+  }
+
+  it('clears the previous file’s rows before the next transaction request completes', async () => {
+    vi.mocked(api.files).mockResolvedValueOnce(
+      [1, 2].map((id) => ({ id, path: '/data/file-' + id, state: 'ready', size: 80, magic_ok: true }) as BinlogFile),
+    )
+    let finish!: (rows: Txn[]) => void
+    vi.mocked(api.txns)
+      .mockResolvedValueOnce([sampleTxn])
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+      )
+    window.history.replaceState(null, '', '/?file=1&tab=txns')
+    await renderApp()
+    expect(screen.getByText('600')).toBeTruthy()
+    window.history.replaceState(null, '', '/?file=2&tab=txns')
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(api.txns).toHaveBeenLastCalledWith(2)
+    expect(screen.queryByText('600')).toBeNull()
+    expect(screen.getByText(/loading transactions/i)).toBeTruthy()
+    await act(async () => finish([]))
+    expect(screen.getByText(/No transactions in this file/)).toBeTruthy()
+  })
+
+  it('hides cached transactions during indexing and only enables the replacement rows', async () => {
+    const file = { id: 1, path: '/data/sample', state: 'ready', size: 80, index_revision: 1 } as BinlogFile
+    vi.mocked(api.files).mockResolvedValue([file])
+    vi.mocked(api.txns).mockResolvedValueOnce([sampleTxn])
+    window.history.replaceState(null, '', '/?file=1&tab=events')
+    await renderApp()
+    const reconnect = () =>
+      act(async () => {
+        MockEventSource.active.onerror?.(new Event('error'))
+        MockEventSource.active.onopen?.()
+      })
+    act(() => {
+      MockEventSource.active.onmessage?.(new MessageEvent('message', { data: '{"type":"index_start","file_id":1}' }))
+    })
+    fireEvent.click(screen.getByRole('link', { name: 'Transactions' }))
+    expect(screen.queryByText('600')).toBeNull()
+    expect(screen.getByText(/loading transactions/i)).toBeTruthy()
+    vi.mocked(api.files).mockResolvedValue([{ ...file, state: 'indexing' }])
+    await reconnect()
+    expect(screen.getByText(/loading transactions/i)).toBeTruthy()
+    vi.mocked(api.files).mockResolvedValue([{ ...file, index_revision: 2 }])
+    vi.mocked(api.txns).mockResolvedValueOnce([{ ...sampleTxn, id: 24, start_pos: 602 }])
+    await reconnect()
+    fireEvent.click(await screen.findByText('602'))
+    await waitFor(() => expect(new URLSearchParams(location.search).get('txn')).toBe('24'))
+  })
+
+  it('shares transaction rows across refreshes, rejects stale responses and retries failures', async () => {
+    const txns = vi.mocked(api.txns)
+    const txn = sampleTxn
+    window.history.replaceState(null, '', '/?file=1&tab=txns')
+    txns.mockClear().mockResolvedValueOnce([txn])
+    await renderApp()
+    expect(txns).toHaveBeenCalledOnce()
+    expect(screen.getByText('600')).toBeTruthy()
+    const reconnect = () =>
+      act(async () => {
+        MockEventSource.active.onerror?.(new Event('error'))
+        MockEventSource.active.onopen?.()
+      })
+    let finishOld!: (rows: Txn[]) => void
+    txns.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve
+        }),
+    )
+    await reconnect()
+    expect(screen.getByText('600')).toBeTruthy()
+    txns.mockResolvedValueOnce([{ ...txn, start_pos: 601 }])
+    await reconnect()
+    await act(async () => finishOld([{ ...txn, start_pos: 602 }]))
+    expect(screen.queryByText('602')).toBeNull()
+    txns.mockRejectedValueOnce(new Error('Read failed'))
+    await reconnect()
+    expect(screen.getByText(/Transaction data may be out of date/)).toBeTruthy()
+    expect(screen.getByText('601')).toBeTruthy()
+    txns.mockResolvedValueOnce([])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/No transactions in this file/)).toBeTruthy()
+    expect(txns).toHaveBeenCalledTimes(5)
   })
 
   it('renders the 6 data tabs', async () => {

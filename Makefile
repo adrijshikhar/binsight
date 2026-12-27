@@ -8,7 +8,7 @@ BINSIGHT_PORT ?= 8080
 
 ui:
 	bun install --cwd web --frozen-lockfile
-	bun run --cwd web build
+	VITE_API_BASE= bun run --cwd web build
 	rm -rf internal/server/dist
 	cp -r web/dist internal/server/dist
 

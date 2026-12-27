@@ -543,6 +543,7 @@ export default function EventsView(props: EventsViewProps) {
     const tblLabel = [e.db_name, e.table_name].filter(Boolean).join('.')
     const severity = props.posSeverity.get(e.pos)
     const dml = /^(WRITE|UPDATE|DELETE)_ROWS/.test(e.type_name)
+    const hasSQL = e.type_name === 'QUERY' || e.type_name === 'ROWS_QUERY'
     const rowCount = `${e.rows_count} ${e.rows_count === 1 ? 'row' : 'rows'}`
     const summary = dml ? (e.table_name ? `${e.table_name} · ${rowCount}` : rowCount) : e.summary
     return (
@@ -616,8 +617,8 @@ export default function EventsView(props: EventsViewProps) {
         <TruncCell
           label={summary}
           className="truncate"
-          fileId={e.type_name === 'QUERY' ? props.fileId : undefined}
-          pos={e.type_name === 'QUERY' ? e.pos : undefined}
+          fileId={hasSQL ? props.fileId : undefined}
+          pos={hasSQL ? e.pos : undefined}
         />
         <TruncCell label={tblLabel} className="truncate" />
         {

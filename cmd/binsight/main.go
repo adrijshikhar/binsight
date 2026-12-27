@@ -69,6 +69,9 @@ func main() {
 		os.Exit(2)
 	}
 	opts, err := parseServeArgs(os.Args[2:])
+	if err == flag.ErrHelp {
+		return
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
