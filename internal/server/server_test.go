@@ -79,13 +79,17 @@ func TestAPIRoutesDoNotServeUI(t *testing.T) {
 
 func TestHealthReportsMountedUIAndVersion(t *testing.T) {
 	srv := &Server{}
+	uiMode := "embedded"
+	if embeddedUI() == nil {
+		uiMode = "api-only"
+	}
 	for _, tc := range []struct {
 		mode    string
 		version string
 		handler http.Handler
 	}{
 		{mode: "api-only", version: "dev", handler: srv.Handler()},
-		{mode: "embedded", version: "v1.2.3", handler: srv.HandlerWithUI("v1.2.3")},
+		{mode: uiMode, version: "v1.2.3", handler: srv.HandlerWithUI("v1.2.3")},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			resp := httptest.NewRecorder()

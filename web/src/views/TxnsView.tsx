@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   getCoreRowModel,
   getSortedRowModel,
@@ -7,6 +7,7 @@ import {
   type SortingState,
 } from '@tanstack/react-table'
 import { api } from '../lib/api'
+import { useIndexedRows } from '../lib/useIndexedRows'
 import { clickableRow } from '../lib/a11y'
 import { transactionOrdinals } from '../lib/format'
 import type { FindingsStatus, Severity, Txn } from '../lib/types'
@@ -25,6 +26,7 @@ function durationSeconds(txn: Txn): number | undefined {
 
 export default function TxnsView(props: {
   fileId: number
+  indexRevision?: number
   onOpenTxn: (id: number) => void
   txnSeverity: Map<number, Severity>
   findingsState?: FindingsStatus
@@ -32,36 +34,9 @@ export default function TxnsView(props: {
   timezone?: 'utc' | 'local'
   onViewEvents?: () => void
 }) {
-  const [txns, setTxns] = useState<Txn[]>([])
+  const { rows: txns, error: err, loading, retry } = useIndexedRows(props.fileId, props.indexRevision ?? 0, api.txns)
   const [sorting, setSorting] = useState<SortingState>([{ id: 'start_pos', desc: false }])
-  const [err, setErr] = useState('')
-  const [loading, setLoading] = useState(true)
-
-  const [fetchKey, setFetchKey] = useState(0)
   const afterTransactions = useRef<HTMLParagraphElement>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    setErr('')
-    setTxns([])
-    api
-      .txns(props.fileId)
-      .then((t) => {
-        if (cancelled) return
-        setTxns(t)
-        setErr('')
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setErr(e instanceof Error ? e.message : String(e))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [props.fileId, fetchKey])
 
   const columns = useMemo<ColumnDef<Txn>[]>(
     () => [
@@ -141,7 +116,7 @@ export default function TxnsView(props: {
             </p>
           )}
         </div>
-        {!loading && !err && txns.length > 0 && (
+        {txns.length > 0 && (
           <Button variant="outline" onClick={() => afterTransactions.current?.focus()}>
             Skip transactions
           </Button>
@@ -165,8 +140,11 @@ export default function TxnsView(props: {
       )}
       {err && (
         <Alert variant="error" role="alert" className="flex items-center justify-between mb-0">
-          <span>{err}</span>
-          <Button variant="outline" className="ml-2" onClick={() => setFetchKey((k) => k + 1)}>
+          <span>
+            {txns.length > 0 && 'Transaction data may be out of date. '}
+            {err}
+          </span>
+          <Button variant="outline" className="ml-2" onClick={retry}>
             Retry
           </Button>
         </Alert>
@@ -184,7 +162,7 @@ export default function TxnsView(props: {
           )}
         </Empty>
       )}
-      {!loading && !err && txns.length > 0 && (
+      {txns.length > 0 && (
         <div className="min-h-0 flex-1 overflow-auto">
           <Table className="secondary-table txn-table">
             <TableHeader>

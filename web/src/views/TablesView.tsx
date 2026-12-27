@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, lookupTableMap } from '../lib/api'
+import { useIndexedRows } from '../lib/useIndexedRows'
 import { clickableRow } from '../lib/a11y'
 import type { TableStat } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
@@ -12,19 +13,29 @@ import TruncCell from '../components/TruncCell'
 
 export default function TablesView(props: {
   fileId: number
+  indexRevision?: number
   onOpenTable: (db: string, table: string) => void
   onOpenEvent?: (pos: number) => void
   onViewSchema?: () => void
 }) {
-  const [tables, setTables] = useState<TableStat[]>([])
-  const [err, setErr] = useState('')
-  const [loading, setLoading] = useState(true)
+  const {
+    rows: tables,
+    error: err,
+    loading,
+    retry,
+  } = useIndexedRows(props.fileId, props.indexRevision ?? 0, api.tables)
   const [selected, setSelected] = useState<number | null>(null)
-  const [tableMap, setTableMap] = useState<{ names: string[] | null; pos: number } | null>(null)
-  const selectedTable = tables.find((table) => table.id === (selected ?? tables[0]?.id))
+  const [tableMapResult, setTableMapResult] = useState<{
+    table: TableStat
+    names: string[] | null
+    pos: number
+  } | null>(null)
+  const selectedTable = tables.find((table) => table.id === selected) ?? tables[0]
+  const tableMap = tableMapResult?.table === selectedTable ? tableMapResult : null
+  useEffect(() => setSelected(null), [props.fileId])
   useEffect(() => {
     let cancelled = false
-    setTableMap(null)
+    setTableMapResult(null)
     if (selectedTable) {
       let count = 0
       try {
@@ -35,7 +46,7 @@ export default function TablesView(props: {
       }
       lookupTableMap(props.fileId, selectedTable.db_name, selectedTable.table_name, count)
         .then((result) => {
-          if (!cancelled) setTableMap(result)
+          if (!cancelled && result) setTableMapResult({ table: selectedTable, ...result })
         })
         .catch(() => {})
     }
@@ -43,32 +54,6 @@ export default function TablesView(props: {
       cancelled = true
     }
   }, [props.fileId, selectedTable])
-
-  const [fetchKey, setFetchKey] = useState(0)
-
-  useEffect(() => {
-    let cancelled = false
-    setSelected(null)
-    setLoading(true)
-    setErr('')
-    setTables([])
-    api
-      .tables(props.fileId)
-      .then((t) => {
-        if (cancelled) return
-        setTables(t)
-        setErr('')
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setErr(e instanceof Error ? e.message : String(e))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [props.fileId, fetchKey])
 
   const totalBytes = tables.reduce((n, t) => n + t.bytes_total, 0)
   const totalRows = tables.reduce((n, t) => n + t.rows_total, 0)
@@ -89,8 +74,11 @@ export default function TablesView(props: {
       </div>
       {err && (
         <Alert variant="error" role="alert" className="flex items-center justify-between">
-          <span>{err}</span>
-          <Button variant="outline" className="ml-2" onClick={() => setFetchKey((k) => k + 1)}>
+          <span>
+            {tables.length > 0 && 'Table data may be out of date. '}
+            {err}
+          </span>
+          <Button variant="outline" className="ml-2" onClick={retry}>
             Retry
           </Button>
         </Alert>
@@ -142,7 +130,7 @@ export default function TablesView(props: {
                 <TableRow
                   key={table.id}
                   {...clickableRow(() => setSelected(table.id))}
-                  data-state={(selected ?? tables[0].id) === table.id ? 'selected' : undefined}
+                  data-state={selectedTable.id === table.id ? 'selected' : undefined}
                 >
                   <TruncCell label={table.db_name + '.' + table.table_name} className="data-text" mono />
                   <TableCell className="text-right data-text table-inserts">{table.inserts}</TableCell>
@@ -155,7 +143,7 @@ export default function TablesView(props: {
             </TableBody>
           </Table>
           {tables
-            .filter((table) => table.id === (selected ?? tables[0].id))
+            .filter((table) => table === selectedTable)
             .map((table) => {
               let columns: unknown = []
               try {

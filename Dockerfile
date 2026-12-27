@@ -2,7 +2,7 @@
 FROM oven/bun:latest AS web
 WORKDIR /app/web
 COPY web/package.json web/bun.lock* ./
-RUN bun install
+RUN bun install --frozen-lockfile
 COPY web/ ./
 RUN bun run build
 

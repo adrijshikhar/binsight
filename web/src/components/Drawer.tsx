@@ -434,7 +434,7 @@ export default function Drawer({
                 <h2 className="section-heading">Raw JSON</h2>
                 <CopyValue value={detail.rawJSON ?? JSON.stringify(detail, null, 2)} label="raw JSON" />
               </div>
-              <pre className="inspector-evidence-block whitespace-pre-wrap break-all">
+              <pre className="inspector-evidence-block whitespace-pre-wrap break-all" translate="no">
                 {detail.rawJSON ? formatRawJSON(detail.rawJSON) : JSON.stringify(detail, null, 2)}
               </pre>
             </>
@@ -513,7 +513,9 @@ function DetailsTab({
     case 'ROWS_QUERY':
     case 'STOP':
       return d?.sql ? (
-        <pre className="whitespace-pre-wrap break-all">{d.sql}</pre>
+        <pre className="whitespace-pre-wrap break-all" translate="no">
+          {d.sql}
+        </pre>
       ) : (
         <div>
           No decoded payload.{' '}

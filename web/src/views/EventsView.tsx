@@ -77,6 +77,8 @@ export default function EventsView(props: EventsViewProps) {
   const [expanded, setExpanded] = useState<ExpandedState>(true)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
+  const [appendLoading, setAppendLoading] = useState(false)
+  const appendPending = useRef(false)
   const colCount = 9
   // refs forwarded into EventsTable so the parent can drive virtualizer + scroll
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null)
@@ -156,6 +158,12 @@ export default function EventsView(props: EventsViewProps) {
 
   const load = useCallback(
     (fromCursor: number, append: boolean, refresh = false, reveal = true) => {
+      if (append && appendPending.current) return
+      if (!append) {
+        loadGenRef.current += 1
+        appendPending.current = false
+        setAppendLoading(false)
+      }
       if (!props.fileId || props.txnFilterRecovery) {
         setLoading(false)
         setEvents([])
@@ -176,7 +184,10 @@ export default function EventsView(props: EventsViewProps) {
       const scroll = scrollRef.current
       const scrollTop = scroll?.scrollTop ?? 0
       const atBottom = !scroll || scroll.scrollHeight - scrollTop - scroll.clientHeight < 40
-      if (!append) loadGenRef.current += 1
+      if (append) {
+        appendPending.current = true
+        setAppendLoading(true)
+      }
       const gen = loadGenRef.current
       const query = {
         file: props.fileId,
@@ -238,7 +249,13 @@ export default function EventsView(props: EventsViewProps) {
           setErr(e instanceof Error ? e.message : String(e))
         })
         .finally(() => {
-          if (!append && loadGenRef.current === gen) setLoading(false)
+          if (loadGenRef.current !== gen) return
+          if (append) {
+            appendPending.current = false
+            setAppendLoading(false)
+          } else {
+            setLoading(false)
+          }
         })
     },
     [props.fileId, props.txnIds, props.txnFilterRecovery, filters, live, pageSize],
@@ -550,8 +567,13 @@ export default function EventsView(props: EventsViewProps) {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <span className="text-warning-foreground pos-wrap-marker" aria-label={wrapTitle}>
-                    <WrapArrow size={12} />
+                  <span
+                    className="text-warning-foreground pos-wrap-marker"
+                    role="img"
+                    aria-label={wrapTitle}
+                    tabIndex={0}
+                  >
+                    <WrapArrow aria-hidden="true" size={12} />
                   </span>
                 }
               />
@@ -576,9 +598,11 @@ export default function EventsView(props: EventsViewProps) {
             )
           )}
         </TableCell>
-        <TableCell className="event-position-cell text-right tabular-nums" title={String(e.pos)}>
-          {e.pos}
-        </TableCell>
+        {String(e.pos).length > 10 ? (
+          <TruncCell className="event-position-cell text-right tabular-nums" label={String(e.pos)} />
+        ) : (
+          <TableCell className="event-position-cell text-right tabular-nums">{e.pos}</TableCell>
+        )}
         <TableCell className="data-text" title={e.ts ? new Date(e.ts * 1000).toISOString() : undefined}>
           {e.ts
             ? props.timezone === 'local'
@@ -592,27 +616,16 @@ export default function EventsView(props: EventsViewProps) {
         <TruncCell
           label={summary}
           className="truncate"
-          fileId={dml ? undefined : props.fileId}
-          pos={dml ? undefined : e.pos}
+          fileId={e.type_name === 'QUERY' ? props.fileId : undefined}
+          pos={e.type_name === 'QUERY' ? e.pos : undefined}
         />
         <TruncCell label={tblLabel} className="truncate" />
         {
           <>
             <TableCell className="text-right tabular-nums">{e.rows_count > 0 ? e.rows_count : ''}</TableCell>
             <TableCell className="text-right tabular-nums">{fmtBytes(e.size)}</TableCell>
-            {wrapped ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <TableCell className="text-right tabular-nums" aria-label={wrapTitle}>
-                      {e.end_pos} <WrapArrow size={12} />
-                    </TableCell>
-                  }
-                />
-                <TooltipPopup side="top" align="center">
-                  {wrapTitle}
-                </TooltipPopup>
-              </Tooltip>
+            {String(e.end_pos).length > 10 ? (
+              <TruncCell className="text-right tabular-nums" label={String(e.end_pos)} />
             ) : (
               <TableCell className="text-right tabular-nums">{e.end_pos}</TableCell>
             )}
@@ -867,6 +880,7 @@ export default function EventsView(props: EventsViewProps) {
             <Button
               variant="ghost"
               onClick={() => load(nextCursor, true)}
+              disabled={appendLoading}
               aria-label={`load more (${events.length} / ${total})`}
             >
               Load more ({events.length} / {total})

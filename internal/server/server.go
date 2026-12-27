@@ -487,30 +487,45 @@ func (srv *Server) startSpoolWatch(ctx context.Context, dir string) {
 
 // Handler serves the HTTP API and SSE without the web UI.
 func (srv *Server) Handler() http.Handler {
-	return srv.handler(nil, "")
+	h, err := srv.HandlerWithOptions(Options{APIOnly: true, Bind: os.Getenv("BINSIGHT_BIND")})
+	if err != nil {
+		panic(err)
+	}
+	return h
 }
 
 // HandlerWithUI serves the API and the embedded web UI used by the CLI.
 func (srv *Server) HandlerWithUI(version string) http.Handler {
-	return srv.handler(uiHandler(), version)
+	h, err := srv.HandlerWithOptions(Options{Version: version, Bind: os.Getenv("BINSIGHT_BIND")})
+	if err != nil {
+		panic(err)
+	}
+	return h
 }
 
-func (srv *Server) handler(ui http.Handler, version string) http.Handler {
-	mux := http.NewServeMux()
-	uiMode := "api-only"
-	if ui != nil {
-		mux.Handle("/", ui)
-		uiMode = "embedded"
+// Options configures the HTTP handler at startup.
+type Options struct {
+	APIOnly              bool
+	UIDir, Version, Bind string
+	DevCORSOrigins       []string
+}
+
+// HandlerWithOptions serves the API and the selected UI with browser protection.
+func (srv *Server) HandlerWithOptions(opts Options) (http.Handler, error) {
+	ui, uiMode, err := selectUI(opts)
+	if err != nil {
+		return nil, err
 	}
-	if version == "" {
-		version = "dev"
+	mux := http.NewServeMux()
+	if opts.Version == "" {
+		opts.Version = "dev"
 	}
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
 		respondJSON(w, http.StatusOK, struct {
 			Status  string `json:"status"`
 			Version string `json:"version"`
 			UIMode  string `json:"ui_mode"`
-		}{Status: "ok", Version: version, UIMode: uiMode})
+		}{Status: "ok", Version: opts.Version, UIMode: uiMode})
 	})
 	mux.HandleFunc("GET /api/files", srv.handleListFiles)
 	mux.HandleFunc("POST /api/files/{id}/reindex", srv.handleReindex)
@@ -532,8 +547,15 @@ func (srv *Server) handler(ui http.Handler, version string) http.Handler {
 	mux.HandleFunc("GET /api/stream", srv.handleSSE)
 	mux.HandleFunc("GET /api/stream/status", srv.handleStreamStatus)
 	mux.HandleFunc("POST /api/stream/restart-from-current", srv.handleStreamRestart)
+	mux.HandleFunc("/api", func(w http.ResponseWriter, _ *http.Request) { respondError(w, http.StatusNotFound, "not found") })
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { respondError(w, http.StatusNotFound, "not found") })
+	mux.Handle("/", ui)
 	// guardBrowser inside logRequests so refused requests are still logged.
-	return logRequests(guardBrowser(mux))
+	guarded, err := guardDevCORS(mux, opts.Bind, opts.DevCORSOrigins)
+	if err != nil {
+		return nil, err
+	}
+	return logRequests(guarded), nil
 }
 
 // statusRecorder wraps http.ResponseWriter to capture the status code and

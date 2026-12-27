@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { useState, useEffect } from 'react'
 import EventsView from './EventsView'
 import { emptyFilters } from '../components/FilterBar'
@@ -376,6 +376,27 @@ describe('EventsView live mode', () => {
     // No tail fetch should fire from a stale live state.
     const tailAfter = eventsMock.mock.calls.slice(before).some((c) => c[0]?.tail)
     expect(tailAfter).toBe(false)
+  })
+
+  it('requests a next page only once while its cursor is in flight', async () => {
+    const first = { pos: 24, rows_count: 0, type_name: 'QUERY', summary: 'select' }
+    let finish!: (page: { events: unknown[]; next_cursor: number; total: number }) => void
+    eventsMock.mockResolvedValue({ events: [first], next_cursor: 24, total: 2 })
+    renderView(null)
+    const more = await screen.findByRole('button', { name: /load more/i })
+    eventsMock.mockClear()
+    eventsMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    fireEvent.click(more)
+    fireEvent.click(more)
+    expect(eventsMock).toHaveBeenCalledTimes(1)
+    expect((more as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => finish({ events: [{ ...first, pos: 25 }], next_cursor: 0, total: 2 }))
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull()
   })
 
   it('7. the load-more control is absent while live', async () => {

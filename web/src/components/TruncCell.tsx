@@ -74,13 +74,16 @@ export default function TruncCell({ label, className, fileId, pos, mono }: Trunc
             aria-label={label || undefined}
             aria-describedby={open ? tooltipId : undefined}
             tabIndex={label ? 0 : undefined}
+            translate="no"
           >
             {mono ? <code>{label}</code> : label}
           </TableCell>
         }
       />
       <TooltipPopup align="start" side="top" className="trunc-cell-tooltip" id={tooltipId} role="tooltip">
-        <div className={mono || fileId != null ? 'trunc-cell-tooltip-code' : undefined}>{tip}</div>
+        <div className={mono || fileId != null ? 'trunc-cell-tooltip-code' : undefined} translate="no">
+          {tip}
+        </div>
       </TooltipPopup>
     </Tooltip>
   )

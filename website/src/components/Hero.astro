@@ -102,7 +102,7 @@ import GitHubBadge from './ui/GitHubBadge.astro';
           aria-selected="false"
         >
           <span class="text-[#8b949e]">02</span>
-          <span>Row-Level Diffs</span>
+          <span>Decoder Diff</span>
         </button>
         <button
           class="showcase-tab px-4 py-2.5 border-b-2 border-transparent text-[#8b949e] hover:text-[#c9d1d9] hover:bg-[#161f2c]/30 flex items-center gap-2 whitespace-nowrap transition-colors"
@@ -111,7 +111,7 @@ import GitHubBadge from './ui/GitHubBadge.astro';
           aria-selected="false"
         >
           <span class="text-[#8b949e]">03</span>
-          <span>Traffic & Schemas</span>
+          <span>Overview</span>
         </button>
       </div>
 
@@ -121,69 +121,36 @@ import GitHubBadge from './ui/GitHubBadge.astro';
         <div id="pane-events" class="showcase-pane block relative">
           <img
             src="/screenshots/events-dark.png"
-            alt="Binsight Events view: grouped MySQL binlog events with transaction bounds and anomaly highlights"
-            width="1512"
-            height="805"
+            alt="Grouped events with before and after values for an updated row"
+            width="1504"
+            height="900"
             class="w-full h-auto object-cover"
             loading="eager"
           />
-          <div class="absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-4 flex flex-wrap gap-2 pointer-events-none">
-            <span class="px-2.5 py-1 rounded-md bg-[#0b0f14]/90 border border-[#2d3b4f] text-[11px] font-mono text-[#58a6ff] backdrop-blur-md">
-              ⚡ GTID Grouping
-            </span>
-            <span class="px-2.5 py-1 rounded-md bg-[#0b0f14]/90 border border-[#e3b341]/50 text-[11px] font-mono text-[#e3b341] backdrop-blur-md">
-              ⚠️ 6 Anomaly Detectors
-            </span>
-            <span class="px-2.5 py-1 rounded-md bg-[#0b0f14]/90 border border-[#2d3b4f] text-[11px] font-mono text-[#c9d1d9] backdrop-blur-md">
-              📍 Byte-accurate Pos
-            </span>
-          </div>
         </div>
 
         <!-- Pane 2: Diff -->
         <div id="pane-diff" class="showcase-pane hidden relative">
           <img
             src="/screenshots/diff-dark.png"
-            alt="Binsight Row Diff view: before and after row values with column-level highlighting"
-            width="1512"
-            height="805"
+            alt="Decoder comparison highlighting the mysqlbinlog footer at position 5212"
+            width="1504"
+            height="900"
             class="w-full h-auto object-cover"
             loading="lazy"
           />
-          <div class="absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-4 flex flex-wrap gap-2 pointer-events-none">
-            <span class="px-2.5 py-1 rounded-md bg-[#0b0f14]/90 border border-[#3fb950]/50 text-[11px] font-mono text-[#3fb950] backdrop-blur-md">
-              ✓ Before & After Values
-            </span>
-            <span class="px-2.5 py-1 rounded-md bg-[#0b0f14]/90 border border-[#2d3b4f] text-[11px] font-mono text-[#58a6ff] backdrop-blur-md">
-              🔍 Column-level Change Badges
-            </span>
-            <span class="px-2.5 py-1 rounded-md bg-[#0b0f14]/90 border border-[#2d3b4f] text-[11px] font-mono text-[#c9d1d9] backdrop-blur-md">
-              NULL & Datatype Preservation
-            </span>
-          </div>
         </div>
 
         <!-- Pane 3: Overview -->
         <div id="pane-overview" class="showcase-pane hidden relative">
           <img
             src="/screenshots/overview-dark.png"
-            alt="Binsight Overview view: event distribution charts, top tables by traffic, and schema mutation breakdown"
-            width="1512"
-            height="805"
+            alt="Event sizes in file order, row mutations, and schema findings"
+            width="1504"
+            height="900"
             class="w-full h-auto object-cover"
             loading="lazy"
           />
-          <div class="absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-4 flex flex-wrap gap-2 pointer-events-none">
-            <span class="px-2.5 py-1 rounded-md bg-[#0b0f14]/90 border border-[#2d3b4f] text-[11px] font-mono text-[#58a6ff] backdrop-blur-md">
-              📊 Write Distribution
-            </span>
-            <span class="px-2.5 py-1 rounded-md bg-[#0b0f14]/90 border border-[#2d3b4f] text-[11px] font-mono text-[#c9d1d9] backdrop-blur-md">
-              🔥 Hot Table Activity
-            </span>
-            <span class="px-2.5 py-1 rounded-md bg-[#0b0f14]/90 border border-[#2d3b4f] text-[11px] font-mono text-[#8b949e] backdrop-blur-md">
-              🧬 DDL Schema History
-            </span>
-          </div>
         </div>
       </div>
     </div>
