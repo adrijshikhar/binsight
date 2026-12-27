@@ -4,7 +4,7 @@ WORKDIR /app/web
 COPY web/package.json web/bun.lock* ./
 RUN bun install --frozen-lockfile
 COPY web/ ./
-RUN bun run build
+RUN VITE_API_BASE= bun run build
 
 # stage 2: Go binary (pure Go — no cgo needed thanks to modernc.org/sqlite)
 FROM golang:1.26-bookworm AS build

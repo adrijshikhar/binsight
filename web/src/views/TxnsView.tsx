@@ -6,8 +6,6 @@ import {
   type ColumnDef,
   type SortingState,
 } from '@tanstack/react-table'
-import { api } from '../lib/api'
-import { useIndexedRows } from '../lib/useIndexedRows'
 import { clickableRow } from '../lib/a11y'
 import { transactionOrdinals } from '../lib/format'
 import type { FindingsStatus, Severity, Txn } from '../lib/types'
@@ -26,7 +24,10 @@ function durationSeconds(txn: Txn): number | undefined {
 
 export default function TxnsView(props: {
   fileId: number
-  indexRevision?: number
+  transactions: Txn[]
+  loading: boolean
+  error: string
+  retry: () => void
   onOpenTxn: (id: number) => void
   txnSeverity: Map<number, Severity>
   findingsState?: FindingsStatus
@@ -34,7 +35,7 @@ export default function TxnsView(props: {
   timezone?: 'utc' | 'local'
   onViewEvents?: () => void
 }) {
-  const { rows: txns, error: err, loading, retry } = useIndexedRows(props.fileId, props.indexRevision ?? 0, api.txns)
+  const { transactions: txns, error: err, loading, retry } = props
   const [sorting, setSorting] = useState<SortingState>([{ id: 'start_pos', desc: false }])
   const afterTransactions = useRef<HTMLParagraphElement>(null)
 

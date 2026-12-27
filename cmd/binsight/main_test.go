@@ -125,6 +125,13 @@ func TestServeProcess(t *testing.T) {
 			env = append(env, e)
 		}
 	}
+	for _, help := range []string{"--help", "-h"} {
+		cmd := exec.Command(binary, "serve", help)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(out, []byte("-api-only")) || bytes.Contains(out, []byte("help requested")) {
+			t.Fatalf("serve %s: %q %v", help, out, err)
+		}
+	}
 	var versionLine string
 	for _, alias := range []string{"version", "--version", "-v"} {
 		cmd := exec.Command(binary, alias)

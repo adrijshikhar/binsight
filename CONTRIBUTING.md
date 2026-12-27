@@ -23,6 +23,8 @@ Open [Vite on port 5173](http://127.0.0.1:5173). It forwards `/api` to the Go se
 
 For a different proxy destination set `VITE_API_TARGET`. For a direct browser connection set `VITE_API_BASE` to the API origin and set `BINSIGHT_DEV_CORS_ORIGINS` on the server to the exact trusted frontend origin, including scheme and port. Prefer the default proxy for local work.
 
+`VITE_API_BASE` applies to the dev server and standalone builds made with `bun run --cwd web build`. The embedded UI built by `make ui` or Docker always uses the server that serves the page.
+
 ## Test a change
 
 ```sh

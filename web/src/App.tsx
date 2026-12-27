@@ -227,7 +227,7 @@ export default function App() {
   const rebuiltRevision = fileRebuilds[fileId] ?? 0
   const txnFilterRevision = useRef(0)
   const [txnAttempt, setTxnAttempt] = useState(0)
-  const [txnFetchError, setTxnFetchError] = useState<{ file: number; revision: number } | null>(null)
+  const retryTransactions = () => setTxnAttempt((value) => value + 1)
   const [selection, setSelection] = useState<{ event: EventRow; revision: number } | null>(null)
   const selected =
     selection?.revision === rebuiltRevision && selection.event.file_id === fileId && selection.event.pos === eventPos
@@ -241,11 +241,15 @@ export default function App() {
   const [completedIndex, setCompletedIndex] = useState<IndexEvent | null>(null)
   const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null)
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'reconnecting'>('connecting')
-  const [txnSnapshot, setTxnSnapshot] = useState<{ file: number; revision: number; values: Txn[] }>()
-  const transactions = useMemo(
-    () => (txnSnapshot?.file === fileId && txnSnapshot.revision === rebuiltRevision ? txnSnapshot.values : []),
-    [txnSnapshot, fileId, rebuiltRevision],
-  )
+  const [txnSnapshot, setTxnSnapshot] = useState<{
+    file: number
+    revision: number
+    values: Txn[]
+    loading: boolean
+    error: string
+  }>()
+  const currentTxns = txnSnapshot?.file === fileId && txnSnapshot.revision === rebuiltRevision ? txnSnapshot : undefined
+  const transactions = useMemo(() => currentTxns?.values ?? [], [currentTxns?.values])
   const [workspaceSettings, setWorkspaceSettings] = useState<Settings | null>(null)
   const [live, setLive] = useState(false)
   const [sidebar, setSidebar] = useState(loadPrefs)
@@ -434,18 +438,16 @@ export default function App() {
     refreshFiles()
     const source = new EventSource(apiUrl('/api/stream'))
     let sequence = 0
-    let previouslyConnected = false
     let reconnecting = false
     let timer: ReturnType<typeof setTimeout> | undefined
     source.onopen = () => {
-      if (previouslyConnected && reconnecting) {
+      if (reconnecting) {
         clearTimeout(timer)
         if (fileIdRef.current)
           pendingIndexEvent.current = { type: 'reconnected', file_id: fileIdRef.current, seq: ++sequence }
         refreshFiles()
         pollStream()
       }
-      previouslyConnected = true
       reconnecting = false
       setConnection('connected')
     }
@@ -519,7 +521,13 @@ export default function App() {
   useEffect(() => {
     if (!fileId || rebuilding || !['events', 'txns', 'anomalies'].includes(tab)) return
     let active = true
-    setTxnFetchError(null)
+    const identity = { file: fileId, revision: rebuiltRevision }
+    setTxnSnapshot((previous) => ({
+      ...identity,
+      values: previous?.file === fileId && previous.revision === rebuiltRevision ? previous.values : [],
+      loading: true,
+      error: '',
+    }))
     api
       .txns(fileId)
       .then((values) => {
@@ -558,10 +566,14 @@ export default function App() {
         const byId = known?.revision === rebuiltRevision ? known.byId : new Map<number, Txn>()
         for (const txn of current) if (!byId.has(txn.id)) byId.set(txn.id, txn)
         knownTransactions.current.set(fileId, { revision: rebuiltRevision, byId })
-        setTxnSnapshot({ file: fileId, revision: rebuiltRevision, values: current })
+        setTxnSnapshot({ ...identity, values: current, loading: false, error: '' })
       })
-      .catch(() => {
-        if (active) setTxnFetchError({ file: fileId, revision: rebuiltRevision })
+      .catch((error: unknown) => {
+        if (!active || fileIdRef.current !== fileId) return
+        const message = error instanceof Error ? error.message : String(error)
+        setTxnSnapshot(
+          (previous) => previous && { ...previous, loading: false, error: message || 'Transactions unavailable.' },
+        )
       })
     return () => {
       active = false
@@ -1183,14 +1195,8 @@ export default function App() {
               timezone={timezone}
               pageSize={workspaceSettings?.page_size}
               rebuiltRevision={rebuiltRevision}
-              txnFilterRecovery={
-                txnFiltersBlocked
-                  ? txnFetchError?.file === fileId && txnFetchError.revision === rebuiltRevision
-                    ? 'error'
-                    : 'loading'
-                  : undefined
-              }
-              onRetryTxnFilters={() => setTxnAttempt((value) => value + 1)}
+              txnFilterRecovery={txnFiltersBlocked ? (currentTxns?.error ? 'error' : 'loading') : undefined}
+              onRetryTxnFilters={retryTransactions}
               selectedPos={eventPos ?? -1}
               selectedTimestamp={selected?.ts}
               onSelect={(event) => {
@@ -1243,7 +1249,10 @@ export default function App() {
                   <TxnsView
                     key={rebuiltRevision}
                     fileId={fileId}
-                    indexRevision={indexDataRevision}
+                    transactions={transactions}
+                    loading={rebuilding || !currentTxns || currentTxns.loading}
+                    error={currentTxns?.error ?? ''}
+                    retry={retryTransactions}
                     timezone={timezone}
                     onOpenTxn={openTxn}
                     txnSeverity={txnSeverity}
