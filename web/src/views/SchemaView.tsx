@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { useIndexedRows } from '../lib/useIndexedRows'
 import { clickableRow } from '../lib/a11y'
 import type { EventRow } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
@@ -71,53 +71,33 @@ function DdlRow({
 
 interface SchemaViewProps {
   fileId: number
+  indexRevision?: number
   onOpenEvent: (pos: number) => void
   timezone?: 'utc' | 'local'
   onViewEvents?: () => void
 }
 
-export default function SchemaView({ fileId, onOpenEvent, timezone = 'utc', onViewEvents }: SchemaViewProps) {
-  const [events, setEvents] = useState<EventRow[]>([])
-  const [err, setErr] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [retry, setRetry] = useState(0)
+async function loadDdl(fileId: number, isCurrent: () => boolean): Promise<EventRow[]> {
+  const rows: EventRow[] = []
+  const seen = new Set<number>()
+  let cursor = 0
+  do {
+    seen.add(cursor)
+    const page = await api.events({ file: fileId, type: 'QUERY', limit: 1000, cursor })
+    rows.push(...page.events.filter((event) => ddlKind(event.summary)))
+    cursor = page.next_cursor
+  } while (isCurrent() && cursor && !seen.has(cursor))
+  return rows
+}
 
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    setEvents([])
-    setErr('')
-    // QUERY events only; DDL filtering happens client-side.
-    const load = async () => {
-      const all: EventRow[] = []
-      let cursor = 0
-      const seen = new Set<number>()
-      do {
-        seen.add(cursor)
-        const page = await api.events({ file: fileId, type: 'QUERY', limit: 1000, cursor })
-        if (cancelled) return
-        all.push(...page.events.filter((event) => ddlKind(event.summary)))
-        if (!page.next_cursor || seen.has(page.next_cursor)) break
-        cursor = page.next_cursor
-      } while (!cancelled)
-      return all
-    }
-    load()
-      .then((all) => {
-        if (cancelled) return
-        setEvents(all ?? [])
-        setErr('')
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setErr(e instanceof Error ? e.message : String(e))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [fileId, retry])
+export default function SchemaView({
+  fileId,
+  onOpenEvent,
+  timezone = 'utc',
+  onViewEvents,
+  indexRevision = 0,
+}: SchemaViewProps) {
+  const { rows: events, error: err, loading, retry } = useIndexedRows(fileId, indexRevision, loadDdl)
 
   return (
     <div className="investigation-view">
@@ -131,8 +111,9 @@ export default function SchemaView({ fileId, onOpenEvent, timezone = 'utc', onVi
       </div>
       {err && (
         <Alert variant="error" role="alert" className="mb-0">
+          {events.length > 0 && 'Schema data may be out of date. '}
           {err}{' '}
-          <Button variant="outline" onClick={() => setRetry((value) => value + 1)}>
+          <Button variant="outline" onClick={retry}>
             Retry
           </Button>
         </Alert>

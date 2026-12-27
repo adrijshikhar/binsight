@@ -32,7 +32,7 @@ class MockEventSource {
   onopen: (() => void) | null = null
   onmessage: ((e: MessageEvent) => void) | null = null
   onerror: ((e: Event) => void) | null = null
-  constructor() {
+  constructor(readonly url: string) {
     MockEventSource.active = this
   }
   close() {}
@@ -124,6 +124,35 @@ describe('App - AppShell + tab routing', () => {
     expect(screen.queryByText('No anomalies detected for this file.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Retry findings' }))
     expect(await screen.findByText('No anomalies detected for this file.')).toBeTruthy()
+  })
+
+  it('opens the index event stream on the configured API origin', async () => {
+    vi.stubEnv('VITE_API_BASE', 'http://127.0.0.1:8181/')
+    try {
+      await renderApp()
+      expect(MockEventSource.active.url).toBe('http://127.0.0.1:8181/api/stream')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each([
+    ['txns', api.txns],
+    ['tables', api.tables],
+    ['schema', api.events],
+  ] as const)('refreshes mounted %s after an active-file reconnect', async (tab, endpoint) => {
+    window.history.replaceState(null, '', '/?file=1&tab=' + tab)
+    await renderApp()
+    vi.mocked(endpoint).mockClear()
+    await act(async () => {
+      MockEventSource.active.onopen?.()
+      MockEventSource.active.onerror?.(new Event('error'))
+      MockEventSource.active.onopen?.()
+    })
+    await waitFor(() => expect(endpoint).toHaveBeenCalledTimes(tab === 'txns' ? 2 : 1))
+    expect(vi.mocked(endpoint).mock.calls[0][0]).toEqual(
+      tab === 'schema' ? expect.objectContaining({ file: 1, type: 'QUERY' }) : 1,
+    )
   })
 
   it('renders the 6 data tabs', async () => {

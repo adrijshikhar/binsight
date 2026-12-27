@@ -8,6 +8,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip'
 import { CircleHelp, Clock3, FileText, Moon, Sun, TriangleAlert } from 'lucide-react'
 import { animatePanelEnter, animatePanelExit, cancelPanelMotion } from './lib/motion'
 import { api } from './lib/api'
+import { apiUrl } from './lib/apiUrl'
 import { useFindings } from './lib/useFindings'
 import { readEventViewState, type EventViewState } from './lib/investigation'
 import type { BinlogFile, EventRow, Settings, Severity, StreamStatus, Txn } from './lib/types'
@@ -431,7 +432,7 @@ export default function App() {
 
   useEffect(() => {
     refreshFiles()
-    const source = new EventSource('/api/stream')
+    const source = new EventSource(apiUrl('/api/stream'))
     let sequence = 0
     let previouslyConnected = false
     let reconnecting = false
@@ -506,7 +507,7 @@ export default function App() {
   useEffect(() => {
     if (lastIndexDone) setIndexRevision(lastIndexDone)
   }, [lastIndexDone])
-  const txnIndexRevision = completedIndex?.file_id === fileId ? completedIndex.seq : 0
+  const indexDataRevision = completedIndex?.file_id === fileId ? completedIndex.seq : 0
   const file = files.find((item) => item.id === fileId)
   const rebuilding = file?.state === 'indexing'
   const txnFiltersBlocked = txnIds.length > 0 && txnFilterRevision.current < rebuiltRevision
@@ -565,7 +566,7 @@ export default function App() {
     return () => {
       active = false
     }
-  }, [fileId, txnIndexRevision, rebuiltRevision, rebuilding, tab, txnAttempt])
+  }, [fileId, indexDataRevision, rebuiltRevision, rebuilding, tab, txnAttempt])
 
   useEffect(() => {
     if (eventPos === undefined || !fileId || selected) return
@@ -1242,6 +1243,7 @@ export default function App() {
                   <TxnsView
                     key={rebuiltRevision}
                     fileId={fileId}
+                    indexRevision={indexDataRevision}
                     timezone={timezone}
                     onOpenTxn={openTxn}
                     txnSeverity={txnSeverity}
@@ -1254,6 +1256,7 @@ export default function App() {
                   <TablesView
                     key={rebuiltRevision}
                     fileId={fileId}
+                    indexRevision={indexDataRevision}
                     onOpenEvent={openEvent}
                     onViewSchema={() => chooseTab('schema')}
                     onOpenTable={(db, table) => {
@@ -1284,6 +1287,7 @@ export default function App() {
                   <SchemaView
                     key={rebuiltRevision}
                     fileId={fileId}
+                    indexRevision={indexDataRevision}
                     timezone={timezone}
                     onOpenEvent={openEvent}
                     onViewEvents={() => chooseTab('events')}

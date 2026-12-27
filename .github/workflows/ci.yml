@@ -10,6 +10,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
-      - run: make ui
       - run: go test -race ./...
-      - run: cd web && bun install && bun run test
+      - run: go test -tags api_only ./internal/server ./cmd/binsight
+      - run: GOBIN="$RUNNER_TEMP/binsight-bin" go install ./cmd/binsight
+      - run: python3 scripts/smoke-artifact.py binary "$RUNNER_TEMP/binsight-bin/binsight"
+      - run: bun install --frozen-lockfile
+        working-directory: web
+      - run: bun run test
+        working-directory: web
+      - run: bun run build
+        working-directory: web

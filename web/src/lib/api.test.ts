@@ -1,6 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, eventQueryString, lookupTableMap } from './api'
 
+it('uses one configured API origin for reads, evidence and writes', async () => {
+  vi.stubEnv('VITE_API_BASE', 'http://127.0.0.1:8181///')
+  const fetcher = vi.fn().mockImplementation(async () => new Response('{}'))
+  vi.stubGlobal('fetch', fetcher)
+  try {
+    await api.files()
+    await api.detail(7, 4791)
+    await api.rescan()
+    expect(fetcher).toHaveBeenNthCalledWith(1, 'http://127.0.0.1:8181/api/files')
+    expect(fetcher).toHaveBeenNthCalledWith(2, 'http://127.0.0.1:8181/api/events/7/4791')
+    expect(fetcher).toHaveBeenNthCalledWith(3, 'http://127.0.0.1:8181/api/rescan', { method: 'POST' })
+  } finally {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('uses only matching preceding table metadata and rejects wrong table IDs', async () => {
   const events = vi.spyOn(api, 'events').mockResolvedValue({
     events: [

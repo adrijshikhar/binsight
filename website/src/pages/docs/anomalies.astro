@@ -25,11 +25,13 @@ const headings = [
     Binsight's analyzer scans binlogs during indexing and flags the following patterns:
   </p>
   <ul>
-    <li><strong>Huge Transactions:</strong> Single transactions containing &gt;10,000 row events or spanning &gt;50 MB of binary payload.</li>
-    <li><strong>Long-Running Transactions:</strong> Transactions with elapsed duration &gt;30 seconds between <code>BEGIN</code> and <code>XID</code>, which hold locks and cause replication lag.</li>
-    <li><strong>Schema Churn:</strong> Rapid succession of DDL statements (<code>ALTER TABLE</code>, <code>CREATE TABLE</code>, <code>DROP TABLE</code>) that invalidate replica table maps.</li>
-    <li><strong>Rolled-Back Mutations:</strong> Statements touching non-transactional tables inside an aborting transaction.</li>
+    <li>Transactions of at least 1 GiB, 100,000 changed rows, or 60 seconds with the default thresholds.</li>
+    <li>Individual row events with at least 50,000 changed rows by default.</li>
+    <li>Incomplete or rolled-back transactions.</li>
+    <li>Schema changes and potential foreign key cascades.</li>
+    <li>Files and transactions that reach the 4 GiB position boundary.</li>
   </ul>
+  <p>Adjust the size, row count, and duration thresholds in <strong>Settings &gt; Anomalies</strong>.</p>
 
   <h2 id="4gib-position-wraps">The 4 GiB Position Wrap Bug</h2>
   <p>

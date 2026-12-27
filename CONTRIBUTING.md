@@ -1,73 +1,51 @@
-# Contributing
+# Contributing to Binsight
 
-Thanks for taking a look. binsight is a personal project, so please **open an
-issue before starting anything substantial** — it may already be planned,
-deliberately out of scope, or harder than it looks (binlog parsing usually is).
+Small fixes, documentation changes, and tests are welcome as pull requests. For larger changes, open an issue first so we can agree on scope.
 
-Small fixes, docs, and tests: just send a PR.
+## Run the workbench
 
-## Setup
-
-You need **Go 1.26+**, **[bun](https://bun.sh)** for the web UI, and **Docker**
-for the version-matrix fixtures.
+Install the Go toolchain listed in [go.mod](go.mod) and [Bun](https://bun.sh). Run the commands below from the repository root.
 
 ```sh
-git clone https://github.com/adrijshikhar/binsight
-cd binsight
-make ui        # build the web UI into internal/server/dist
-go build ./...
+export BINSIGHT_DATA_DIR="$(mktemp -d)"
+make dev DIR=samples
 ```
 
-Run `make ui` after changing the frontend. Go embeds the files in
-`internal/server/dist` at compile time. Keep the generated HTML and its assets
-together so `go install` works without a separate Bun build.
+Open [Vite on port 5173](http://127.0.0.1:5173). It forwards `/api` to the Go server on port 8080. Use `BINSIGHT_PORT=8081 make dev DIR=samples` if 8080 is busy. Keep the temporary data directory separate from any index you use for real investigations.
 
-## Running it
+| Task | Command |
+| --- | --- |
+| Run the packaged UI | `make run DIR=samples` |
+| Build the release-style binary | `make build` |
+| Build only the API without web assets | `make build-api` |
+| Run that API | `bin/binsight-api serve --api-only samples` |
+| Serve a separate frontend build | `bin/binsight serve --ui-dir web/dist samples` |
+
+For a different proxy destination set `VITE_API_TARGET`. For a direct browser connection set `VITE_API_BASE` to the API origin and set `BINSIGHT_DEV_CORS_ORIGINS` on the server to the exact trusted frontend origin, including scheme and port. Prefer the default proxy for local work.
+
+## Test a change
 
 ```sh
-export BINSIGHT_DATA_DIR=$(mktemp -d)   # the default /var/lib/binsight isn't writable on a dev box
-make dev DIR=samples              # Go API on :8080 + Vite hot reload on :5173
+make ui
+go test -race ./...
+bun run --cwd web test
+bun run --cwd web build
 ```
 
-`make sample` generates a synthetic demo binlog (needs Docker).
+Use Bun for the frontend and keep `web/bun.lock` in sync. Go embeds `internal/server/dist` for normal builds and `go install`. After a UI change, run `make ui` and include the generated HTML and corresponding assets together. Test both themes and densities with the [sample investigation](docs/investigating.md).
 
-## Tests
+`make fmt` runs gofmt and Prettier. `make hooks` installs a pre-commit formatting check. Use conventional commit subjects such as `fix: preserve the selected event after re-indexing` and explain why the behavior changed.
 
-```sh
-go test -race ./...        # always use -race
-cd web && bun run test     # web tests
-cd web && bunx tsc --noEmit
-```
+## Work on decoding
 
-CI runs the Go suite and the web tests; both must pass before a PR can merge.
+The scanner finds binlogs, the decoder reads events, and the indexer stores metadata in SQLite. The HTTP API serves that index and reads the original file for detailed evidence. See [the adapter architecture](docs/pluggable-architecture.html) and [adapter interfaces](internal/adapter/).
 
-**Conformance fixtures.** `internal/testdata/corpus/` holds authentic binlogs
-from MySQL 5.5–8.4 and MariaDB 10.6/11.4, with golden snapshots. If a decode
-change alters output, regenerate with:
+Use physical byte offsets. The 32-bit `end_log_pos` wraps at 4 GiB. Preserve MariaDB `ANNOTATE_ROWS` handling and resume only at committed boundaries. Keep timestamp snapshots in UTC.
+
+The [conformance corpus](internal/testdata/corpus/) includes MySQL 5.5, 5.6, 5.7, 8.0, and 8.4, plus MariaDB 10.6 and 11.4. For an intentional decoder output change, regenerate the golden snapshots and review each difference.
 
 ```sh
 go test ./internal/conformance/ -run L3 -update
 ```
 
-Inspect that diff carefully — a golden change means decoder output moved, which
-is sometimes the fix and sometimes the bug.
-
-**Timezone.** Goldens must be timezone-independent. If a test passes only in your
-local zone, check that TIMESTAMP values render in UTC.
-
-## Before you push
-
-`make fmt` runs gofmt and Prettier. `make hooks` installs a pre-commit hook that
-does it for you.
-
-## Things worth knowing
-
-Use physical byte offsets for positions. The 32-bit `end_log_pos` field wraps
-on files over 4 GiB. Preserve MariaDB's `ANNOTATE_ROWS` handling and resume
-indexing only at a committed boundary. Check conformance fixtures when changing
-position tracking or decoded values.
-
-## Commits
-
-Conventional commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
-Explain *why* in the body when it isn't obvious.
+Docker is needed to regenerate the corpus with `make corpus` or the [larger demo workload](samples/README.md) with `make sample`. The two small sample files work without Docker.

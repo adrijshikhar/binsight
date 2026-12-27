@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import TxnsView from './TxnsView'
 import * as apiModule from '../lib/api'
 import type { Txn } from '../lib/types'
@@ -68,6 +68,38 @@ describe('TxnsView', () => {
       // GTID txn shows the gtid as the secondary detail
       expect(screen.getByText('Txn 2')).toBeTruthy()
     })
+  })
+
+  it('retains same-file rows while refreshing and ignores late responses after a newer refresh', async () => {
+    const props = makeProps()
+    const txns = vi.mocked(apiModule.api.txns)
+    const { rerender } = wrap(<TxnsView {...props} />)
+    await screen.findByText('600')
+
+    let finishOld!: (rows: Txn[]) => void
+    txns.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve
+        }),
+    )
+    rerender(<TxnsView {...props} indexRevision={1} />)
+    expect(screen.getByText('600')).toBeTruthy()
+
+    txns.mockResolvedValueOnce([{ ...MOCK_TXNS[1], start_pos: 601 }])
+    rerender(<TxnsView {...props} indexRevision={2} />)
+    await screen.findByText('601')
+    await act(async () => finishOld([{ ...MOCK_TXNS[1], start_pos: 602 }]))
+    expect(screen.queryByText('602')).toBeNull()
+
+    txns.mockRejectedValueOnce(new Error('Read failed'))
+    rerender(<TxnsView {...props} indexRevision={3} />)
+    expect(await screen.findByText(/Transaction data may be out of date/)).toBeTruthy()
+    expect(screen.getByText('601')).toBeTruthy()
+
+    txns.mockResolvedValueOnce([])
+    rerender(<TxnsView {...props} fileId={2} indexRevision={0} />)
+    expect(screen.queryByText('601')).toBeNull()
   })
 
   it('skips the transaction table and places focus on the precision note', async () => {
