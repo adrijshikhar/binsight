@@ -9,6 +9,7 @@ import { api, lookupColumnNames } from '../lib/api'
 import { DRAWER_MIN_WIDTH, DRAWER_MAX_WIDTH } from '../lib/sidebarPrefs'
 import { fmtBytes } from '../lib/format'
 import { WrapArrow } from './icons'
+import { LoadingBlock } from './LoadingBlock'
 import KindBadge from './KindBadge'
 import type { Anomaly, DiffResult, EventDetail, EventRow } from '../lib/types'
 import HexView from './HexView'
@@ -439,7 +440,7 @@ export default function Drawer({
               </pre>
             </>
           ) : !tabErr.details ? (
-            <div>loading…</div>
+            <LoadingBlock>Loading raw JSON</LoadingBlock>
           ) : null}
         </TabsPanel>
       </Tabs>
@@ -463,7 +464,7 @@ function DetailsTab({
   columnNames: string[]
   onViewHex: () => void
 }) {
-  if (!detail) return <div>loading&hellip;</div>
+  if (!detail) return <LoadingBlock>Loading event details</LoadingBlock>
   const d = detail.decoded
   const type = detail.header.type_name
 

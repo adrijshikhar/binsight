@@ -1,5 +1,6 @@
 import { useRef, useEffect } from 'react'
 import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableRow, TableCell } from '@/components/ui/table'
 
 // The two kinds of visual rows EventsView produces
@@ -51,7 +52,6 @@ export default function EventsTable<G, E>({
   const internalScrollRef = useRef<HTMLDivElement>(null)
 
   const rowVirtualizer = useVirtualizer({
-    useFlushSync: false,
     count: loading ? 0 : visualRows.length,
     getScrollElement: () => internalScrollRef.current,
     estimateSize: () => estimateSize,
@@ -83,6 +83,8 @@ export default function EventsTable<G, E>({
   const measureRef = rowVirtualizer.measureElement
 
   const virtualItems = rowVirtualizer.getVirtualItems()
+  // The first measurement can land a frame after the page arrives.
+  const pending = loading || (visualRows.length > 0 && virtualItems.length === 0)
   const totalSize = rowVirtualizer.getTotalSize()
   const paddingTop = virtualItems.length ? virtualItems[0].start : 0
   const lastItem = virtualItems[virtualItems.length - 1]
@@ -93,13 +95,13 @@ export default function EventsTable<G, E>({
       <Table className="events-data-table table-fixed" render={<div className="contents" />}>
         {colgroup}
         {thead}
-        <TableBody>
-          {loading ? (
-            Array.from({ length: SKELETON_COUNT }).map((_, i) => (
-              <TableRow key={i}>
-                <TableCell colSpan={colCount}>
-                  <span>loading events…</span>
-                </TableCell>
+        <TableBody aria-busy={pending}>
+          {pending ? (
+            Array.from({ length: SKELETON_COUNT }, (_, i) => (
+              <TableRow key={i} aria-hidden="true" className="event-placeholder">
+                {Array.from({ length: colCount }, (_, column) => (
+                  <TableCell key={column}>{column > 0 && <Skeleton />}</TableCell>
+                ))}
               </TableRow>
             ))
           ) : visualRows.length === 0 ? (

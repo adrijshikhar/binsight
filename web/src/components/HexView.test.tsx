@@ -131,6 +131,7 @@ describe('HexView', () => {
     expect(screen.getByText(/CRC32/i)).toBeTruthy()
     expect(screen.getByText(/valid/i)).toBeTruthy()
     expect(screen.getByText(/File offsets 100 to 138/i)).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('Hover or focus a byte')
   })
 
   it('highlights the same byte in hex and ASCII with the keyboard', async () => {

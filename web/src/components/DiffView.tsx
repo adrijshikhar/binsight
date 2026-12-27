@@ -8,6 +8,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCap
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { ExactInteger, type DiffResult, type RowImage } from '../lib/types'
 import { CopyValue } from './CopyValue'
+import { LoadingBlock } from './LoadingBlock'
 import { formatRawJSON } from './formatRawJSON'
 import { parseExactJSON } from '../lib/format'
 
@@ -220,7 +221,7 @@ interface DiffViewProps {
  * Mirrors the oracle Drawer's DiffTab exactly.
  */
 export default function DiffView({ diff }: DiffViewProps) {
-  if (!diff) return <div>running diff adapters&hellip;</div>
+  if (!diff) return <LoadingBlock>Comparing decoded values</LoadingBlock>
 
   // Nil Go slices/maps marshal to JSON null - default before use.
   const adapters = diff.adapters ?? []

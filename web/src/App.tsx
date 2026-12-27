@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { PointerEvent, ReactNode } from 'react'
+import type { CSSProperties, PointerEvent, ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogPopup, DialogTitle, DialogHeader, DialogPanel } from '@/components/ui/dialog'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyContent } from '@/components/ui/empty'
 import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip'
 import { CircleHelp, Clock3, FileText, Moon, Sun, TriangleAlert } from 'lucide-react'
-import { animatePanelEnter, animatePanelExit, cancelPanelMotion } from './lib/motion'
 import { api } from './lib/api'
 import { apiUrl } from './lib/apiUrl'
 import { useFindings } from './lib/useFindings'
@@ -270,7 +269,8 @@ export default function App() {
           Math.max(SIDEBAR_MIN_WIDTH, workspaceWidth - MIN_EVENT_LIST_WIDTH - DRAWER_MIN_WIDTH),
         )
       : SIDEBAR_MAX_WIDTH
-  const displayedSidebarWidth = railCollapsed ? SIDEBAR_RAIL_WIDTH : Math.min(sidebar.width, sidebarMax)
+  const expandedSidebarWidth = Math.min(sidebar.width, sidebarMax)
+  const displayedSidebarWidth = railCollapsed ? SIDEBAR_RAIL_WIDTH : expandedSidebarWidth
   const drawerMax = Math.min(
     DRAWER_MAX_WIDTH,
     Math.max(DRAWER_MIN_WIDTH, workspaceWidth - displayedSidebarWidth - MIN_EVENT_LIST_WIDTH),
@@ -278,30 +278,30 @@ export default function App() {
   const drawerMin = Math.min(DRAWER_MIN_WIDTH, drawerMax)
   const displayedDrawerWidth = Math.min(drawerWidth, drawerMax)
   const sidebarElement = useRef<HTMLElement>(null)
-  const sidebarOpening = useRef(false)
-  const inspectorOpening = useRef(false)
+  const [sidebarMoving, setSidebarMoving] = useState(false)
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
+  useLayoutEffect(() => {
+    // A reversal before the first paint can leave no transition to finish.
+    if (sidebarMoving && (reducedMotion || !sidebarElement.current?.getAnimations?.().length)) setSidebarMoving(false)
+  }, [sidebarMoving, railCollapsed, reducedMotion])
+  const inspectorElement = useRef<HTMLDivElement>(null)
   const pointerGesture = useRef(false)
   const inspectorRouteOpening = useRef<{ pos: number; time: number } | null>(null)
+  const [inspectorMotion, setInspectorMotion] = useState<
+    { direction: 'open' } | { direction: 'close'; event: EventRow; revision: number }
+  >()
+  const closing =
+    inspectorMotion?.direction === 'close' &&
+    inspectorMotion.revision === rebuiltRevision &&
+    inspectorMotion.event.file_id === fileId &&
+    eventPos === undefined &&
+    tab === 'events'
+  const inspectorEvent = closing ? inspectorMotion.event : selected
   useLayoutEffect(() => {
-    if (!sidebarOpening.current) return
-    sidebarOpening.current = false
-    animatePanelEnter(sidebarElement.current, 'sidebar')
-  }, [railCollapsed])
-  useLayoutEffect(() => {
-    if (!selected) return
-    const route = inspectorRouteOpening.current
-    inspectorRouteOpening.current = null
-    if (!inspectorOpening.current && !(route?.pos === selected.pos && performance.now() - route.time < 350)) return
-    inspectorOpening.current = false
-    animatePanelEnter(document.querySelector<HTMLElement>('.workspace-inspector'), 'inspector')
-  }, [selected])
-  useEffect(
-    () => () => {
-      cancelPanelMotion('sidebar')
-      cancelPanelMotion('inspector')
-    },
-    [],
-  )
+    if (inspectorMotion && (reducedMotion || !inspectorEvent || !inspectorElement.current?.getAnimations?.().length)) {
+      setInspectorMotion(undefined)
+    }
+  }, [inspectorMotion, inspectorEvent, reducedMotion])
   const [settingsOpen, setSettingsOpen] = useState(initialUrl.tab === 'settings')
   const [architectureOpen, setArchitectureOpen] = useState(
     initialUrl.tab === 'architecture' || initialUrl.tab === 'how-it-works',
@@ -349,7 +349,11 @@ export default function App() {
   useEffect(() => savePrefs(sidebar), [sidebar])
   useEffect(() => saveDrawerWidth(drawerWidth), [drawerWidth])
   useEffect(() => {
-    const onResize = () => setWorkspaceWidth(window.innerWidth)
+    const onResize = () => {
+      setSidebarMoving(false)
+      setInspectorMotion(undefined)
+      setWorkspaceWidth(window.innerWidth)
+    }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
@@ -613,8 +617,13 @@ export default function App() {
       .then((page) => {
         if (request.current !== sequence) return
         const event = page.events.find((item) => item.file_id === fileId && item.pos === eventPos)
-        if (event) setSelection({ event, revision: rebuiltRevision })
-        else {
+        const route = inspectorRouteOpening.current
+        inspectorRouteOpening.current = null
+        if (event) {
+          if (route?.pos === event.pos && performance.now() - route.time < 350)
+            setInspectorMotion({ direction: 'open' })
+          setSelection({ event, revision: rebuiltRevision })
+        } else {
           setEventLinkError({ pos: eventPos, message: 'No indexed event at position ' + eventPos + '.' })
         }
       })
@@ -914,7 +923,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', keyDown)
   }, [closeDrawer, eventPos, openHelp, overlayOpen, shortcuts])
 
-  const selectedIndex = selected ? orderedEvents.findIndex((event) => event.pos === selected.pos) : -1
+  const selectedIndex = inspectorEvent ? orderedEvents.findIndex((event) => event.pos === inspectorEvent.pos) : -1
   const neighbor = (row: EventRow | undefined) =>
     row && {
       label: 'Event ' + row.pos + ' · ' + row.type_name,
@@ -963,22 +972,31 @@ export default function App() {
     eventViewRef.current = next
     window.history.replaceState({ ...window.history.state, binsightEvents: next }, '')
   }
-  const inspector = selected && (
-    <div className="workspace-inspector" style={{ width: displayedDrawerWidth }}>
+  const inspector = inspectorEvent && (
+    <div
+      ref={inspectorElement}
+      className="workspace-inspector"
+      data-toggling={inspectorMotion?.direction}
+      inert={closing}
+      style={{ '--inspector-width': displayedDrawerWidth + 'px' } as CSSProperties}
+      onTransitionEnd={(event) => {
+        if (event.target === event.currentTarget && event.propertyName === 'width') setInspectorMotion(undefined)
+      }}
+    >
       <Drawer
         key={rebuiltRevision}
         fileId={fileId}
         fileName={fileName}
-        event={selected}
+        event={inspectorEvent}
         initialInspector={
           (readEventViewState(window.history.state?.binsightEvents, fileId) ?? eventViewRef.current)?.inspector
         }
         onInspectorChange={(value) => saveEventView({ inspector: value })}
-        transactionOrdinal={selected.txn_id ? ordinals.get(selected.txn_id) : undefined}
+        transactionOrdinal={inspectorEvent.txn_id ? ordinals.get(inspectorEvent.txn_id) : undefined}
         findings={anomalies.filter(
           (anomaly) =>
-            anomaly.event_pos === selected.pos ||
-            (anomaly.event_pos == null && selected.txn_id != null && anomaly.txn_id === selected.txn_id),
+            anomaly.event_pos === inspectorEvent.pos ||
+            (anomaly.event_pos == null && inspectorEvent.txn_id != null && anomaly.txn_id === inspectorEvent.txn_id),
         )}
         previous={selectedIndex > 0 ? neighbor(orderedEvents[selectedIndex - 1]) : undefined}
         next={selectedIndex >= 0 ? neighbor(orderedEvents[selectedIndex + 1]) : undefined}
@@ -996,7 +1014,12 @@ export default function App() {
           })
         }}
         onWidthChange={setDrawerWidth}
-        onClose={closeDrawer}
+        onClose={() => {
+          if (pointerGesture.current && !reducedMotion) {
+            setInspectorMotion({ direction: 'close', event: inspectorEvent, revision: rebuiltRevision })
+          }
+          closeDrawer()
+        }}
       />
     </div>
   )
@@ -1022,27 +1045,17 @@ export default function App() {
           window.setTimeout(() => {
             pointerGesture.current = false
           }, 0)
-          if (!selected && event.target.closest('.events-data-table tr[data-event-position]')) {
-            inspectorOpening.current = true
-            window.setTimeout(() => {
-              inspectorOpening.current = false
-            }, 0)
-          } else if (selected && event.target.closest('button[aria-label="Close drawer"]')) {
-            animatePanelExit(document.querySelector<HTMLElement>('.workspace-inspector'), 'inspector')
-          } else if (selected && event.target.closest('.events-data-table tr[data-event-position]')) {
-            cancelPanelMotion('inspector')
-          }
         }}
         onKeyDownCapture={() => {
           inspectorRouteOpening.current = null
-          cancelPanelMotion('sidebar')
-          cancelPanelMotion('inspector')
+          setSidebarMoving(false)
+          setInspectorMotion(undefined)
         }}
         onPointerDownCapture={(event) => {
           inspectorRouteOpening.current = null
           if (!(event.target instanceof Element)) return
-          if (event.target.closest('.workspace-sidebar-resize')) cancelPanelMotion('sidebar')
-          if (event.target.closest('[aria-label="Resize details panel"]')) cancelPanelMotion('inspector')
+          if (event.target.closest('.workspace-sidebar-resize')) setSidebarMoving(false)
+          if (event.target.closest('[aria-label="Resize details panel"]')) setInspectorMotion(undefined)
         }}
       >
         <a className="workspace-skip" href="#workspace-main">
@@ -1050,9 +1063,13 @@ export default function App() {
         </a>
         <aside
           ref={sidebarElement}
+          data-toggling={sidebarMoving ? (railCollapsed ? 'close' : 'open') : undefined}
           className="workspace-sidebar"
           aria-label="Workspace sidebar"
-          style={{ width: displayedSidebarWidth }}
+          style={{ width: displayedSidebarWidth, '--expanded-width': expandedSidebarWidth + 'px' } as CSSProperties}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && event.propertyName === 'width') setSidebarMoving(false)
+          }}
         >
           <Sidebar
             files={files}
@@ -1070,15 +1087,9 @@ export default function App() {
             }
             onViewChange={chooseTab}
             collapsed={railCollapsed}
+            moving={sidebarMoving}
             onToggle={(pointer) => {
-              if (pointer) {
-                if (railCollapsed) {
-                  sidebarOpening.current = true
-                  window.setTimeout(() => {
-                    sidebarOpening.current = false
-                  }, 0)
-                } else animatePanelExit(sidebarElement.current, 'sidebar')
-              }
+              setSidebarMoving(pointer && !reducedMotion)
               if (autoCollapseRail) setSplitRailExpanded((value) => !value)
               else {
                 if (tab === 'events' && narrowWindow && sidebar.collapsed) setSplitRailExpanded(true)
@@ -1225,6 +1236,7 @@ export default function App() {
               selectedTimestamp={selected?.ts}
               onSelect={(event) => {
                 if (!selected) {
+                  setInspectorMotion(pointerGesture.current && !reducedMotion ? { direction: 'open' } : undefined)
                   eventOrigin.current = document.querySelector<HTMLElement>('[data-event-position="' + event.pos + '"]')
                 }
                 selectEvent(event)

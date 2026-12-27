@@ -3,6 +3,7 @@ import { api } from '../lib/api'
 import { fmtBytes, transactionOrdinals } from '../lib/format'
 import { clickableRow } from '../lib/a11y'
 import MetricsCharts from '../components/MetricsCharts'
+import { LoadingBlock } from '../components/LoadingBlock'
 import { EventSequence, type SequenceSelection } from '../components/EventSequence'
 import type { Anomaly, BinlogFile, FileMetrics, FindingsStatus, Txn, TypeCount } from '../lib/types'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -624,7 +625,7 @@ export default function OverviewView({
           {err ? (
             <p>Event type breakdown unavailable.</p>
           ) : loading ? (
-            <div className="p-2">loading...</div>
+            <LoadingBlock>Loading event types</LoadingBlock>
           ) : (
             <div className="min-h-0 flex-1 overflow-auto">
               <Table className="w-full table-auto">

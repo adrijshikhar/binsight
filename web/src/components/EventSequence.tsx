@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Info, TriangleAlert } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, XAxis, YAxis } from 'recharts'
 import { Button } from './ui/button'
+import { Skeleton } from './ui/skeleton'
 import { api } from '../lib/api'
 import type { EventPage, Severity, Txn } from '../lib/types'
 import { transactionOrdinals } from '../lib/format'
@@ -152,7 +153,7 @@ export function EventSequence({
   const [dataExpanded, setDataExpanded] = useState(false)
   const [plotWidth, setPlotWidth] = useState(0)
   const chartRef = useRef<HTMLDivElement>(null)
-  const loadingRef = useRef<HTMLParagraphElement>(null)
+  const loadingRef = useRef<HTMLDivElement>(null)
   const retryRef = useRef<HTMLButtonElement>(null)
   const pagingFocus = useRef(false)
   const inspection = useRef(restore)
@@ -286,9 +287,16 @@ export function EventSequence({
     )
   if (!page)
     return (
-      <p ref={loadingRef} role="status" tabIndex={-1}>
-        Loading event sequence...
-      </p>
+      <div ref={loadingRef} className="event-sequence" role="status" tabIndex={-1}>
+        <h3 className="section-heading">Event size</h3>
+        <span className="sr-only">Loading event sequence</span>
+        <div className="event-sequence-plot" aria-hidden="true">
+          <Skeleton className="col-start-2 event-sequence-placeholder" />
+          <div className="event-sequence-offsets" />
+        </div>
+        <Skeleton className="h-8 w-1/3" aria-hidden="true" />
+        <Skeleton className="h-5 w-28" aria-hidden="true" />
+      </div>
     )
   if (!events.length) return <p>No events to display.</p>
   const selected = events[index]

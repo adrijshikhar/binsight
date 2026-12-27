@@ -34,6 +34,24 @@ vi.mock('@tanstack/react-virtual', () => ({
 }))
 
 describe('EventsTable', () => {
+  it('keeps pending rows decorative and clears them for an empty result', () => {
+    const props = {
+      visualRows: [],
+      renderEventRow: () => null,
+      renderGroupRow: () => null,
+      emptyState: 'No matching events',
+    }
+    const view = render(<EventsTable {...props} loading />)
+    expect(view.getByRole('rowgroup').getAttribute('aria-busy')).toBe('true')
+    expect(view.queryAllByRole('row')).toHaveLength(0)
+    expect(view.container.textContent).toBe('')
+    expect(view.container.querySelector('[data-slot="skeleton"]')).toBeTruthy()
+
+    view.rerender(<EventsTable {...props} />)
+    expect(view.getByText('No matching events')).toBeTruthy()
+    expect(view.container.querySelector('[aria-busy="true"], [data-slot="skeleton"]')).toBeNull()
+  })
+
   it('estimates compact event rows at 32px before runtime measurement', () => {
     render(<EventsTable visualRows={[]} renderEventRow={() => null} renderGroupRow={() => null} />)
     expect(capturedOptions).toBeTruthy()
