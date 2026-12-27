@@ -1,29 +1,12 @@
 ---
 import { buttonVariants } from './ui/button';
 import Demo from './Demo.astro';
-import sampleEvents from '../data/sample-events.json';
+import SampleChart from './SampleChart.astro';
+import sampleURL from '../../../samples/mysql-8.0-full-metadata.binlog?url&inline';
+import { sample } from '../data/sample';
 
 const demoId = 'product-demo';
 const sourceFile = 'mysql-8.0-full-metadata.binlog';
-const findingPosition = 5212;
-const step = 489 / sampleEvents.length;
-const positionX = (index: number) => 73 + step * (index + 0.5);
-const findingIndex = sampleEvents.findIndex(([position]) => position === findingPosition);
-const findingX = positionX(findingIndex);
-const legend = [
-  { label: 'Query', className: 'query', x: 178 },
-  { label: 'Insert', className: 'insert', x: 260 },
-  { label: 'Update', className: 'update', x: 338 },
-  { label: 'Delete', className: 'delete', x: 429 },
-  { label: 'Other', className: 'other', x: 508 },
-];
-const kind = (type: string) => {
-  if (type === 'QUERY') return 'query';
-  if (type.startsWith('WRITE')) return 'insert';
-  if (type.startsWith('UPDATE')) return 'update';
-  if (type.startsWith('DELETE')) return 'delete';
-  return 'other';
-};
 
 const states = [
   {
@@ -51,19 +34,12 @@ const states = [
 ---
 
 <div class="hero-stage">
-  <svg class="event-stream" viewBox="0 0 1440 248" preserveAspectRatio="none" aria-hidden="true">
-    {Array.from({ length: 18 }, (_, i) => (
-      <path
-        d={`M0 ${65 + i * 10} C480 ${360 - i * 10} 960 ${-139 + i * 22} 1440 ${112 + i * 6}`}
-        opacity={0.57 - i * 0.026}
-      />
-    ))}
-  </svg>
+  <canvas class="byte-motion" aria-hidden="true" data-source={sampleURL}></canvas>
   <section class="site-wrap product-intro" aria-labelledby="product-headline">
     <div class="hero-copy">
       <h1 id="product-headline">Inspect MySQL and<br class="headline-break" /> MariaDB binlogs.</h1>
       <p>
-        Find the transaction behind a write, compare row values and flag risky schema changes. Open a file locally or
+        Trace a write to its transaction, compare row values and spot risky schema changes. Open a local file or
         follow a replication source.
       </p>
       <div class="hero-actions">
@@ -77,76 +53,15 @@ const states = [
         </a>
       </div>
     </div>
-    <figure class="sample-card">
-      <div class="sample-header">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h5" /></svg>
-        <span>{sourceFile}</span>
-        <span class="sample-count">{sampleEvents.length} events</span>
-      </div>
-      <svg class="sample-chart" viewBox="0 0 588 204" role="img" aria-labelledby="sample-chart-title sample-chart-description">
-        <title id="sample-chart-title">Event size in the sample binlog</title>
-        <desc id="sample-chart-description">
-          The 43 events are in file order, with bar heights in bytes. The largest event is a 654-byte query at
-          position 463. A guide marks the 105-byte TRUNCATE query at position 5212.
-        </desc>
-        <text x="24" y="33" class="chart-heading">Event size</text>
-        {
-          legend.map(({ label, className, x }) => (
-            <g class={className}>
-              <rect x={x} y="24" width="9" height="9" rx="1.6" />
-              <text x={x + 15} y="32" class="chart-legend">{label}</text>
-            </g>
-          ))
-        }
-        {
-          [0, 300, 600].map((size) => {
-            const y = 159 - (size * 0.17);
-            return (
-              <g>
-                <path d={`M73 ${y}h489`} class="chart-gridline" />
-                <text x="63" y={y + 4} text-anchor="end" class="chart-axis">{size} B</text>
-              </g>
-            );
-          })
-        }
-        <path d={`M${findingX} 58v146`} class="finding-guide" />
-        {
-          sampleEvents.map(([position, size, type], i) => (
-            <rect
-              x={positionX(i) - step / 2 + 1.15}
-              y={159 - Number(size) * 0.17}
-              width={step - 2.3}
-              height={Number(size) * 0.17}
-              rx="1"
-              class={kind(String(type))}
-            >
-              <title>Position {position} · {type} · {size} B</title>
-            </rect>
-          ))
-        }
-        <g class="finding-icon" transform={`translate(${findingX - 8} 40)`}>
-          <path d="M8 1 1 14h14zM8 5v4m0 2v.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />
-        </g>
-        {
-          [0, 10, 20, 30, findingIndex].map((index) => (
-            <g>
-              {index === findingIndex && <rect class="finding-position" x={positionX(index) - 22} y="166" width="44" height="22" rx="4" />}
-              <text x={positionX(index)} y="181" text-anchor="middle" class:list={['chart-axis', { 'finding-text': index === findingIndex }]}>
-                {sampleEvents[index][0]}
-              </text>
-            </g>
-          ))
-        }
-      </svg>
-      <figcaption>
-        <span class="finding-status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2 21h20L12 3M12 10v4m0 3v.5" stroke-linecap="round" stroke-linejoin="round" /></svg> High</span>
-        <code translate="no">TRUNCATE TABLE types_all</code>
-        <span class="finding-offset">Position 5212</span>
-      </figcaption>
-    </figure>
+    <SampleChart />
   </section>
+  <button class="motion-toggle" type="button" aria-label="Pause background animation" hidden>
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path class="pause-icon" d="M4 2h3v12H4zm5 0h3v12H9z"/>
+      <path class="play-icon" d="M4 2v12l10-6z"/>
+    </svg>
+  </button>
 </div>
-
 <section class="site-wrap product-gallery" aria-label="Product screenshots" data-product-gallery>
   <div class="gallery-heading">
     <div role="tablist" aria-label="Workbench view" data-gallery-tabs hidden>
@@ -177,7 +92,7 @@ const states = [
       >
         <img src={`/screenshots/${id}-dark.png`} alt={alt} width="1504" height="900" loading={i === 0 ? 'eager' : 'lazy'} decoding="async" />
         <figcaption>
-          <span>{sourceFile} <span aria-hidden="true">·</span> {sampleEvents.length} events</span>
+          <span>{sourceFile} <span aria-hidden="true">·</span> {sample.length} events</span>
           <a href={`/screenshots/${id}-dark.png`}>
             View full size <span class="visually-hidden">- {title}</span>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13" /></svg>
@@ -191,7 +106,11 @@ const states = [
 <Demo id={demoId} />
 
 <script>
+  import { setupChart } from '../scripts/sampleChart';
   import { setupTabs } from '../scripts/tabs';
+
+  const stage = document.querySelector<HTMLElement>('.hero-stage');
+  if (stage) setupChart(stage);
 
   const group = document.querySelector<HTMLElement>('[data-gallery-tabs]');
   if (group) {
@@ -218,43 +137,56 @@ const states = [
     min-height: calc(100svh - var(--site-header-height));
     border-bottom: 1px solid var(--site-line);
   }
-  .event-stream {
-    position: absolute;
-    inset: auto 0 0;
-    width: 100%;
-    height: min(28svh, 20vw, 300px);
-    pointer-events: none;
-    stroke: var(--site-blue);
-    fill: none;
-    stroke-width: 1.6;
-    stroke-linecap: round;
-    stroke-dasharray: 0.1 10;
+  .motion-toggle:not([hidden]) {
+    position:absolute;
+    right:12px;
+    bottom:12px;
+    width:44px;
+    height:44px;
+    display:grid;
+    place-items:center;
+    cursor:pointer;
+    color:var(--site-muted);
   }
-  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .event-stream { transition: transform 1.2s ease-out; transform-origin: bottom; }
-    .hero-stage:has(.sample-card:hover) .event-stream { transform: scaleY(1.12); }
+  .motion-toggle svg {
+    box-sizing:content-box;
+    padding:8px;
+    border:1px solid var(--site-line);
+    border-radius:50%;
+    background:var(--site-bg);
+  }
+  .motion-toggle:is(:hover,:focus-visible) svg { border-color:currentColor; color:var(--site-blue); }
+  .motion-toggle[data-paused="true"] .pause-icon,
+  .motion-toggle[data-paused="false"] .play-icon { display:none; }
+
+  .hero-stage .byte-motion {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
   }
   .product-intro {
     position: relative;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: clamp(24px, 2.8vw, 40px);
-    padding-block: 42px 68px;
+    gap: clamp(28px, 4vw, 64px);
+    padding-block: 48px clamp(84px, 15svh, 180px);
     align-items: center;
   }
 
   .hero-copy h1 {
     margin: 0;
     font-size: clamp(34px, 4.48vw, 62px);
-    line-height: 1.16;
-    letter-spacing: -0.016em;
+    line-height: 1.1;
+    letter-spacing: -0.025em;
     font-weight: 700;
     color: var(--site-fg);
   }
 
   .hero-copy p {
-    max-width: 515px;
-    margin: clamp(19px, 2.6vw, 37px) 0 clamp(22px, 2.3vw, 33px);
+    max-width: 510px;
+    margin: 24px 0 30px;
     color: var(--site-sub);
     font-size: clamp(16px, 1.39vw, 20px);
     line-height: 1.5;
@@ -285,69 +217,10 @@ const states = [
     content: '';
   }
 
-  .sample-card {
-    --other-color: #77869b;
-    --finding-color: var(--site-rose);
-    margin: 0;
-    min-width: 0;
-    overflow: hidden;
-    background: var(--site-surface);
-    border: 1px solid var(--site-edge);
-    border-radius: 12px;
+  .hero-actions svg, .gallery-heading svg, .product-gallery figcaption svg { flex:none; }
+  @media (min-width: 841px) and (max-height: 780px) {
+    .product-intro { padding-block: 96px; }
   }
-
-  .sample-header {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    min-height: 59px;
-    padding: 12px clamp(12px, 1.6vw, 23px);
-    border-bottom: 1px solid var(--site-line);
-    color: var(--site-sub);
-    font: clamp(11px, 0.97vw, 14px)/1.4 var(--site-mono);
-    overflow-wrap: anywhere;
-  }
-
-  .sample-header svg,
-  .finding-status svg,
-  .hero-actions svg,
-  .gallery-heading svg,
-  .product-gallery figcaption svg {
-    flex: none;
-  }
-
-  .sample-header svg { color: var(--site-blue); }
-  .sample-count { margin-left: auto; white-space: nowrap; color: var(--site-muted); }
-  .sample-chart { display: block; width: 100%; height: auto; }
-  .query { fill: var(--site-purple); }
-  .insert { fill: var(--site-green); }
-  .update { fill: var(--site-amber); }
-  .delete { fill: var(--site-rose); }
-  .other { fill: var(--other-color); }
-  .finding-guide, .finding-icon { stroke: var(--finding-color); stroke-width: 1.25; }
-  .finding-position { fill: color-mix(in srgb, var(--finding-color) 18%, var(--site-bg)); }
-  .chart-axis, .chart-heading { fill: var(--site-muted); font: 12px var(--site-mono); }
-  .chart-heading { font-size: 13px; }
-  .chart-legend { fill: var(--site-sub); font: 12px Arial, sans-serif; }
-  .chart-gridline { stroke: var(--site-line); stroke-width: 1; }
-  .finding-text { fill: var(--finding-color); }
-
-  .sample-card figcaption {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px clamp(8px, 1.11vw, 16px);
-    min-height: 70px;
-    padding: 10px clamp(11px, 1.53vw, 22px);
-    background: var(--site-panel);
-    color: var(--site-fg);
-    font-size: clamp(11px, 1.04vw, 15px);
-  }
-
-  .finding-status { display: inline-flex; align-items: center; gap: 8px; color: var(--finding-color); font-weight: 700; }
-  .finding-offset { margin-left: auto; color: var(--site-sub); }
-  .finding-offset, .sample-card code { font-family: var(--site-mono); }
-
   .product-gallery { padding-top: 32px; padding-bottom: clamp(41px, 4.2vw, 60px); }
   .product-gallery [hidden] { display: none; }
   .gallery-heading {
@@ -416,40 +289,23 @@ const states = [
 
   @media (max-width: 960px) {
     .hero-actions { gap: 10px; }
-      .demo-duration { font-size: 12px; gap: 6px; }
+    .demo-duration { font-size: 12px; gap: 6px; }
   }
   @media (max-width: 840px) {
-    .product-intro { max-width: 588px; grid-template-columns: minmax(0, 1fr); gap: 36px; padding-block: 40px 80px; }
+    .product-intro { max-width: 588px; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-block: 18px 90px; }
     .hero-copy h1 { font-size: clamp(30px, 9.25vw, 48px); }
-    .event-stream { height: min(14svh, 120px); }
-    .event-stream path { vector-effect: non-scaling-stroke; stroke-dasharray: 0.1 8; stroke-width: 1.3; }
+    .hero-copy p { margin: 18px 0 22px; }
+    .hero-copy h1 { text-wrap: balance; }
     .headline-break { display: none; }
-    .sample-card { max-width: 588px; }
     .gallery-heading p { margin-left: 0; }
   }
 
   @media (max-width: 480px) {
-    .sample-header { gap: 7px; min-height: 44px; }
-    .sample-card figcaption { min-height: 56px; }
-    .gallery-heading svg, .chart-heading { display: none; }
-    .sample-chart g.query { transform: translateX(-150px); }
-    .sample-chart g.insert { transform: translateX(-115px); }
-    .sample-chart g.update { transform: translateX(-85px); }
-    .sample-chart g.delete { transform: translateX(-55px); }
-    .sample-chart g.other { transform: translateX(-20px); }
+    .gallery-heading svg { display: none; }
     .gallery-heading [role='tablist']:not([hidden]) { width: 100%; justify-content: space-between; gap: 0 4px; }
-    .chart-axis { font-size: 16px; }
-    .chart-legend { font-size: 18px; }
     .gallery-heading [role='tab'] { min-height: 40px; font-size: 14px; }
-  }
-  @media (max-width: 480px) and (max-height: 700px) {
-    .product-intro { gap: 24px; padding-block: 24px 52px; }
-    .event-stream { height: 56px; }
   }
   @media (max-width: 387px) {
     .demo-duration { display: none; }
-      .sample-header svg { display: none; }
-    .sample-card figcaption { gap: 4px; font-size: 11px; }
-    .finding-offset { width: 100%; padding-left: 26px; }
   }
 </style>

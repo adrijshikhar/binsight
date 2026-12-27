@@ -30,8 +30,23 @@ export default function FaqList() {
 
   // Preserve answers opened before the animation bundle arrived.
   useEffect(() => {
-    const items = Array.from(fallback.current!.querySelectorAll('details'));
-    setInitial(items.flatMap((item, i) => item.open ? [i] : []));
+    // Motion measures the open panel by restoring scrollY. Wait for anchor navigation
+    // to settle before replacing the native disclosure controls.
+    let timer: number;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        window.removeEventListener('scroll', schedule);
+        const items = Array.from(fallback.current!.querySelectorAll('details'));
+        setInitial(items.flatMap((item, i) => item.open ? [i] : []));
+      }, 120);
+    };
+    schedule();
+    window.addEventListener('scroll', schedule, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', schedule);
+      window.clearTimeout(timer);
+    };
   }, []);
 
   if (!initial) {

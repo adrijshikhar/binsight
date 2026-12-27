@@ -65,7 +65,7 @@ html {
 }
 
 .product-site {
-  --site-header-height: 76px;
+  --site-header-height: 64px;
   --site-bg: #141516;
   --site-surface: #1b1c1e;
   --site-panel: #212224;
@@ -86,10 +86,6 @@ html {
   background: var(--site-bg);
   color: var(--site-fg);
   font-family: Arial, Helvetica, sans-serif;
-}
-
-@media (max-width: 960px) {
-  .product-site { --site-header-height: 64px; }
 }
 
 .site-wrap {
