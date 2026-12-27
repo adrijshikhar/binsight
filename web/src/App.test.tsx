@@ -155,6 +155,36 @@ describe('App - AppShell + tab routing', () => {
     )
   })
 
+  it.each([
+    ['txns', api.txns],
+    ['tables', api.tables],
+    ['schema', api.events],
+  ] as const)('refreshes %s once when polling discovers an append missed by the stream', async (tab, endpoint) => {
+    const file = {
+      id: 1,
+      path: '/data/sample',
+      state: 'ready',
+      size: 80,
+      last_indexed_offset: 80,
+      index_revision: 1,
+    } as BinlogFile
+    vi.mocked(api.files).mockResolvedValue([file])
+    window.history.replaceState(null, '', '/?file=1&tab=' + tab)
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      await renderApp()
+      vi.mocked(endpoint).mockClear()
+      vi.mocked(api.files).mockResolvedValue([{ ...file, size: 120, last_indexed_offset: 120 }])
+      await act(async () => MockEventSource.active.onopen?.())
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000)
+      })
+      expect(endpoint).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('catches up when the first connection attempt failed', async () => {
     window.history.replaceState(null, '', '/?file=1&tab=tables')
     await renderApp()
@@ -206,6 +236,33 @@ describe('App - AppShell + tab routing', () => {
     expect(screen.getByText(/loading transactions/i)).toBeTruthy()
     await act(async () => finish([]))
     expect(screen.getByText(/No transactions in this file/)).toBeTruthy()
+  })
+
+  it('hides cached transactions during indexing and only enables the replacement rows', async () => {
+    const file = { id: 1, path: '/data/sample', state: 'ready', size: 80, index_revision: 1 } as BinlogFile
+    vi.mocked(api.files).mockResolvedValue([file])
+    vi.mocked(api.txns).mockResolvedValueOnce([sampleTxn])
+    window.history.replaceState(null, '', '/?file=1&tab=events')
+    await renderApp()
+    const reconnect = () =>
+      act(async () => {
+        MockEventSource.active.onerror?.(new Event('error'))
+        MockEventSource.active.onopen?.()
+      })
+    act(() => {
+      MockEventSource.active.onmessage?.(new MessageEvent('message', { data: '{"type":"index_start","file_id":1}' }))
+    })
+    fireEvent.click(screen.getByRole('link', { name: 'Transactions' }))
+    expect(screen.queryByText('600')).toBeNull()
+    expect(screen.getByText(/loading transactions/i)).toBeTruthy()
+    vi.mocked(api.files).mockResolvedValue([{ ...file, state: 'indexing' }])
+    await reconnect()
+    expect(screen.getByText(/loading transactions/i)).toBeTruthy()
+    vi.mocked(api.files).mockResolvedValue([{ ...file, index_revision: 2 }])
+    vi.mocked(api.txns).mockResolvedValueOnce([{ ...sampleTxn, id: 24, start_pos: 602 }])
+    await reconnect()
+    fireEvent.click(await screen.findByText('602'))
+    await waitFor(() => expect(new URLSearchParams(location.search).get('txn')).toBe('24'))
   })
 
   it('shares transaction rows across refreshes, rejects stale responses and retries failures', async () => {

@@ -248,7 +248,11 @@ export default function App() {
     loading: boolean
     error: string
   }>()
-  const currentTxns = txnSnapshot?.file === fileId && txnSnapshot.revision === rebuiltRevision ? txnSnapshot : undefined
+  const file = files.find((item) => item.id === fileId)
+  const [indexingFile, setIndexingFile] = useState<number | null>(null)
+  const rebuilding = file?.state === 'indexing' || indexingFile === fileId
+  const currentTxns =
+    !rebuilding && txnSnapshot?.file === fileId && txnSnapshot.revision === rebuiltRevision ? txnSnapshot : undefined
   const transactions = useMemo(() => currentTxns?.values ?? [], [currentTxns?.values])
   const [workspaceSettings, setWorkspaceSettings] = useState<Settings | null>(null)
   const [live, setLive] = useState(false)
@@ -335,6 +339,7 @@ export default function App() {
   const rebuiltTransactions = useRef(new Map<number, TransactionAliases[]>())
   const historicalTxnFilters = useRef(new Map<number, Set<number>>())
   const pendingIndexEvent = useRef<IndexEvent | null>(null)
+  const indexSequence = useRef(0)
   const [overviewRevisions, setOverviewRevisions] = useState<Record<number, number>>({})
   const shortcuts = useShortcutBindings()
   const overlayOpen = settingsOpen || architectureOpen || helpOpen
@@ -390,11 +395,24 @@ export default function App() {
       .files()
       .then((next) => {
         if (requestId !== fileListRequest.current) return
+        const fid = fileIdRef.current
+        const previousFile = availableFiles.current?.find((item) => item.id === fid)
         const rebuilt: number[] = []
         for (const item of next) {
           if (item.state !== 'ready') continue
           const previous = readyFiles.current.get(item.id)
           if (previous && isRebuild(previous, item)) rebuilt.push(item.id)
+          // An append can finish before the stream opens or while a notification is dropped.
+          if (
+            item.id === fid &&
+            previousFile &&
+            pendingIndexEvent.current?.file_id !== fid &&
+            (previousFile.state === 'indexing' || item.last_indexed_offset > previousFile.last_indexed_offset)
+          ) {
+            const seq = ++indexSequence.current
+            pendingIndexEvent.current = { type: 'index_done', file_id: fid, seq }
+            setOverviewRevisions((revisions) => ({ ...revisions, [fid]: seq }))
+          }
           readyFiles.current.set(item.id, item)
         }
         if (rebuilt.length) {
@@ -409,6 +427,7 @@ export default function App() {
           }
         }
         availableFiles.current = next
+        setIndexingFile(null)
         setFiles(next)
         if (pendingIndexEvent.current) {
           setLastIndexEvent(pendingIndexEvent.current)
@@ -417,7 +436,6 @@ export default function App() {
         }
         setFilesLoaded(true)
         setFilesErr('')
-        const fid = fileIdRef.current
         if (!next.length && !fid && readUrlState().event !== undefined) {
           historyAction.current = 'replace'
           changeFile(0, true)
@@ -437,14 +455,13 @@ export default function App() {
   useEffect(() => {
     refreshFiles()
     const source = new EventSource(apiUrl('/api/stream'))
-    let sequence = 0
     let reconnecting = false
     let timer: ReturnType<typeof setTimeout> | undefined
     source.onopen = () => {
       if (reconnecting) {
         clearTimeout(timer)
         if (fileIdRef.current)
-          pendingIndexEvent.current = { type: 'reconnected', file_id: fileIdRef.current, seq: ++sequence }
+          pendingIndexEvent.current = { type: 'reconnected', file_id: fileIdRef.current, seq: ++indexSequence.current }
         refreshFiles()
         pollStream()
       }
@@ -465,8 +482,13 @@ export default function App() {
           setStreamStatus(message.status as StreamStatus)
         } else if (typeof message?.file_id === 'number' && typeof message.type === 'string') {
           const fileId = message.file_id
-          const revision = ++sequence
+          const revision = ++indexSequence.current
           const indexEvent = { type: message.type, file_id: fileId, seq: revision }
+          // Block old transaction IDs immediately, even if a pre-index poll is still in flight.
+          if (message.type === 'index_start' && fileId === fileIdRef.current) {
+            fileListRequest.current++
+            setIndexingFile(fileId)
+          }
           // Read file revisions before letting Events or transaction lookups refresh.
           if (message.type === 'index_done') {
             if (fileId === fileIdRef.current) pendingIndexEvent.current = indexEvent
@@ -510,8 +532,6 @@ export default function App() {
     if (lastIndexDone) setIndexRevision(lastIndexDone)
   }, [lastIndexDone])
   const indexDataRevision = completedIndex?.file_id === fileId ? completedIndex.seq : 0
-  const file = files.find((item) => item.id === fileId)
-  const rebuilding = file?.state === 'indexing'
   const txnFiltersBlocked = txnIds.length > 0 && txnFilterRevision.current < rebuiltRevision
   const {
     findings: anomalies,
@@ -519,7 +539,11 @@ export default function App() {
     retry: retryFindings,
   } = useFindings(fileId, indexRevision, rebuiltRevision * 2 + (rebuilding ? 1 : 0), !rebuilding)
   useEffect(() => {
-    if (!fileId || rebuilding || !['events', 'txns', 'anomalies'].includes(tab)) return
+    if (rebuilding) {
+      setTxnSnapshot(undefined)
+      return
+    }
+    if (!fileId || !['events', 'txns', 'anomalies'].includes(tab)) return
     let active = true
     const identity = { file: fileId, revision: rebuiltRevision }
     setTxnSnapshot((previous) => ({
@@ -1250,7 +1274,7 @@ export default function App() {
                     key={rebuiltRevision}
                     fileId={fileId}
                     transactions={transactions}
-                    loading={rebuilding || !currentTxns || currentTxns.loading}
+                    loading={!currentTxns || currentTxns.loading}
                     error={currentTxns?.error ?? ''}
                     retry={retryTransactions}
                     timezone={timezone}
