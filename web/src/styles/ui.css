@@ -180,6 +180,7 @@
   --data-update-bg: #fffbeb;
   --data-delete-bg: #fff1f2;
   --data-query-bg: #f5f3ff;
+  --status-ready: #059669;
 }
 
 :root[data-theme='dark'] {
@@ -215,9 +216,14 @@
   --data-update-bg: color-mix(in srgb, var(--data-update) 14%, transparent);
   --data-delete-bg: color-mix(in srgb, var(--data-delete) 14%, transparent);
   --data-query-bg: color-mix(in srgb, var(--data-query) 14%, transparent);
+  --status-ready: #34d399;
 }
 
 /* Semantic data roles do not change stock component geometry. */
+.metrics-stacked-chart .recharts-legend-item.inactive .recharts-legend-item-text {
+  text-decoration: line-through;
+}
+
 [data-kind='WRITE'],
 [data-change='added'] {
   --data-ink: var(--data-insert);
@@ -245,10 +251,35 @@
 }
 
 [data-slot='badge'][data-kind],
-[data-change] > [data-slot='badge'] {
+[data-change='added'] > [data-slot='badge'],
+[data-change='modified'] > [data-slot='badge'].text-warning-foreground {
   color: var(--data-ink, var(--foreground-secondary));
   background-color: var(--data-wash, var(--surface-2));
   border-color: var(--border);
+}
+
+[data-slot='badge'][class~='text-warning-foreground'] {
+  background-color: var(--data-update-bg);
+}
+
+[data-slot='badge'][class~='text-destructive-foreground'] {
+  background-color: var(--data-delete-bg);
+}
+
+[data-slot='alert'][class~='border-destructive/32'] > svg {
+  color: var(--data-delete);
+}
+
+[data-slot='alert'][class~='border-warning/32'] > svg {
+  color: var(--data-update);
+}
+
+[data-slot='badge'][data-status='ready']::before {
+  content: '';
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background-color: var(--status-ready);
 }
 
 /* Stock recipes retain their structure; state colors share the theme tokens. */
@@ -353,6 +384,49 @@
   --destructive: var(--destructive-foreground);
 }
 
+.skip-link {
+  position: fixed;
+  z-index: 100;
+  top: 8px;
+  left: 8px;
+  padding: 6px 12px;
+  color: var(--foreground);
+  background: var(--background);
+  outline: 2px solid var(--ring);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.sidebar-file[aria-pressed='true'],
+.settings-nav [role='tab'][aria-selected='true'] {
+  color: var(--brand-foreground);
+  background-color: var(--selection);
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+.sidebar-file:focus-visible,
+.settings-nav [role='tab']:focus-visible,
+#main-content:focus-visible,
+[role='tabpanel']:focus-visible,
+.architecture-nav a:focus-visible,
+[data-slot='alert'][role='button']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .command-action {
+    transition: scale 140ms ease-out;
+  }
+
+  .command-action:active {
+    scale: 0.97;
+  }
+}
+
 .app-prose {
   font-family: var(--font-sans);
   font-size: 0.8125rem;
@@ -441,6 +515,10 @@ td.tabular-nums {
   background-color: var(--row-selected);
 }
 
+[data-slot='table-row'][data-state='selected'] > [data-slot='table-cell']:first-child {
+  box-shadow: inset 2px 0 0 var(--ring);
+}
+
 [data-density='compact'] tr[data-index] {
   height: 32px;
 }
@@ -459,26 +537,42 @@ td.tabular-nums {
   gap: 0.5rem;
   margin: 0 auto;
   font-size: 0.8125rem;
-  line-height: 1.5;
+  line-height: 1.5384615385;
 }
 
 .settings-panel {
   color: var(--foreground-secondary);
-  font-size: 0.875rem;
-  line-height: 1.5;
+  font-size: 0.8125rem;
+  line-height: 1.5384615385;
 }
 
-.settings-panel .mb-2 {
+.settings-panel .panel-heading {
   color: var(--foreground);
-  font-size: 1rem;
-  font-weight: 600;
 }
 
 .settings-panel p {
   color: var(--foreground-secondary);
-  max-width: 42rem;
+  max-width: 55ch;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+[data-slot='card'][data-density='compact'] > [data-slot='card-header'],
+[data-slot='card'][data-density='compact'] > [data-slot='card-panel'] {
+  padding: 0.75rem 1rem;
+}
+
+[data-slot='card'][data-density='compact'] > [data-slot='card-header'] > [data-slot='card-title']:not(.metric-value) {
+  font-size: 0.875rem;
+  line-height: 1.4285714286;
+}
+
+[data-slot='card'][data-density='compact']:has(> [data-slot='card-panel']) > [data-slot='card-header'] {
+  padding-bottom: 0.5rem;
+}
+
+[data-slot='card'][data-density='compact']:has(> [data-slot='card-header']) > [data-slot='card-panel'] {
+  padding-top: 0;
 }
 
 .events-toolbar-primary {
@@ -531,6 +625,7 @@ td.tabular-nums {
 
 .architecture-subtitle {
   margin-top: 0.25rem;
+  max-width: 55ch;
 }
 
 .architecture-nav {
@@ -546,7 +641,7 @@ td.tabular-nums {
   border-radius: var(--radius-sm);
   color: var(--brand-foreground);
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   text-decoration: none;
 }
 
@@ -566,11 +661,10 @@ td.tabular-nums {
 .architecture-layer-label {
   margin-bottom: 0.75rem;
   color: var(--muted-foreground);
-  font-size: 0.6875rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  line-height: 1.5384615385;
+  letter-spacing: 0;
 }
 
 .architecture-row,
@@ -611,16 +705,18 @@ td.tabular-nums {
   display: none;
 }
 
-.architecture-builtin { border-color: var(--data-insert); }
-.architecture-exec { border-color: var(--data-update); }
-.architecture-planned { border-style: dashed; opacity: 0.75; }
+.architecture-builtin,
+.architecture-exec { border-color: var(--border-strong); }
+.architecture-planned { border-style: dashed; }
+
+.architecture-schema .architecture-box { background: var(--background); }
 
 .architecture-box > [data-slot='card-panel'] {
   min-width: 0;
   padding: 0.75rem 0.875rem;
   color: var(--foreground-secondary);
-  font-size: 0.875rem;
-  line-height: 1.5;
+  font-size: 0.8125rem;
+  line-height: 1.5384615385;
 }
 
 .architecture-box > [data-slot='card-panel'] > div:first-child {
@@ -645,10 +741,11 @@ td.tabular-nums {
 .architecture-box-title {
   margin-bottom: 0.375rem;
   color: var(--foreground);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 
 .architecture-box-copy {
+  max-width: 55ch;
   overflow-wrap: anywhere;
 }
 
@@ -678,7 +775,7 @@ td.tabular-nums {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--brand-foreground);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 
 .architecture-interface {

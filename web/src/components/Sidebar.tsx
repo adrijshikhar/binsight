@@ -114,6 +114,7 @@ export default function Sidebar({
                       onClick={() => onSelect(f.id)}
                       aria-label={tipText}
                       aria-pressed={f.id === activeId}
+                      className="sidebar-file"
                     >
                       {f.anomaly_count ? <FileWarningIcon /> : <FileIcon />}
                     </Button>
@@ -187,7 +188,7 @@ export default function Sidebar({
                     aria-pressed={isActive}
                     onClick={() => onSelect(f.id)}
                     aria-label={f.error ? `${fileName} - error: ${f.error}` : `${fileName} - ${f.state}`}
-                    className="h-auto w-full justify-between text-left sm:h-auto"
+                    className="sidebar-file h-auto w-full justify-between text-left sm:h-auto"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <div className="flex flex-col min-w-0">
@@ -196,6 +197,7 @@ export default function Sidebar({
                           <span>{fmtSize(f.size)}</span>
                           <Badge
                             size="sm"
+                            data-status={f.state}
                             variant={
                               f.state === 'error'
                                 ? 'error'

@@ -29,8 +29,8 @@ describe('ArchitectureView', () => {
 
   it('renders all layer headings', () => {
     wrap(<ArchitectureView onClose={() => {}} />)
-    expect(screen.getByText('Event Sources')).toBeTruthy()
-    expect(screen.getByText('The Only Contract Core Knows')).toBeTruthy()
+    expect(screen.getByText('Event sources')).toBeTruthy()
+    expect(screen.getByText('The only contract core knows')).toBeTruthy()
     expect(screen.getByText('Adapters (2 shipped · 1 planned)')).toBeTruthy()
     expect(screen.getByText('Core (Go binary)')).toBeTruthy()
     expect(screen.getByText('Web UI (React + TS · go:embed · localhost)')).toBeTruthy()

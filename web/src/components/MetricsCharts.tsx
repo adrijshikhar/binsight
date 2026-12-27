@@ -8,6 +8,7 @@ import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Table, TableBody, TableRow, TableCell } from '@/components/ui/table'
 import { fmtBytes } from '../lib/format'
 import type { Bucket, TypeBytes } from '../lib/types'
+import { kindToDataAttr } from './KindBadge'
 
 // Scheme-aware chrome: semantic CSS vars flip automatically between
 // light/dark. Recharts renders SVG, where `fill`/`stroke="var(--x)"` resolve
@@ -21,10 +22,11 @@ const TOP_TYPES = 8
 
 // Semantic colors for event types: WRITE green, UPDATE amber, DELETE rose, QUERY grape, others neutral.
 export function colorFor(type: string): string {
-  if (type.startsWith('WRITE_ROWS')) return 'var(--data-insert)'
-  if (type.startsWith('UPDATE_ROWS')) return 'var(--data-update)'
-  if (type.startsWith('DELETE_ROWS')) return 'var(--data-delete)'
-  if (type === 'QUERY') return 'var(--data-query)'
+  const kind = kindToDataAttr(type)
+  if (kind === 'WRITE') return 'var(--data-insert)'
+  if (kind === 'UPDATE' || kind === 'TRUNCATE') return 'var(--data-update)'
+  if (kind === 'DELETE' || kind === 'DROP') return 'var(--data-delete)'
+  if (kind === 'QUERY' || kind === 'CREATE' || kind === 'ALTER') return 'var(--data-query)'
   return 'var(--muted-foreground)'
 }
 
@@ -262,6 +264,7 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
               width={200}
               tick={<TypeTick onSelect={onOpenType} />}
               interval={0}
+              {...AXIS}
             />
             <Tooltip content={<ChartTooltip bytes />} />
             <Bar
@@ -280,6 +283,7 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
         </Panel>
       </div>
 
+      <div className="metrics-stacked-chart">
       <Panel
         title="event types over time"
         summary="Counts of every event type stacked over time. WRITE_ROWS shown in green, DELETE_ROWS in red."
@@ -288,7 +292,7 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
         <BarChart data={stacked} margin={{ top: 4, right: 8, bottom: 24, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
           {/* Legend at top so it doesn't collide with the bottom "time" axis label. */}
-          <Legend verticalAlign="top" onClick={(o) => toggle(String(o.dataKey))} />
+          <Legend verticalAlign="top" inactiveColor={MUTED} onClick={(o) => toggle(String(o.dataKey))} />
           <XAxis dataKey="t" tickFormatter={fmtTime} minTickGap={48} {...AXIS}>
             <Label value="time" offset={-2} position="insideBottom" fill={MUTED} />
           </XAxis>
@@ -302,10 +306,11 @@ export default function MetricsCharts({ series, byType, onOpenType, loading, err
               return rank(a) - rank(b)
             })
             .map((ty) => (
-              <Bar key={ty} dataKey={ty} name={ty} stackId="a" fill={colorFor(ty)} hide={hidden[ty]} />
+              <Bar key={ty} dataKey={ty} name={ty} stackId="a" fill={colorFor(ty)} stroke="var(--background)" hide={hidden[ty]} />
             ))}
         </BarChart>
       </Panel>
+      </div>
     </div>
   )
 }
