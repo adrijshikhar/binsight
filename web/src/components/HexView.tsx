@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { api } from '../lib/api'
 import { Check, Cross } from './icons'
+import { LoadingBlock } from './LoadingBlock'
 import type { HexResult } from '../lib/types'
 
 const HEX_WINDOW = 4096 // must match hexsvc.WindowBytes
@@ -138,7 +139,7 @@ export default function HexView({ fileId, pos, sql, initialOffset, onOffsetChang
         </Button>
       </Alert>
     )
-  if (!hex) return <div className="mb-3 flex flex-wrap items-center gap-2">loading&hellip;</div>
+  if (!hex) return <LoadingBlock>Loading event bytes</LoadingBlock>
 
   const bytes = atob(hex.bytes)
   const base = hex.win_start
@@ -238,7 +239,7 @@ export default function HexView({ fileId, pos, sql, initialOffset, onOffsetChang
   return (
     <div className="inspector-hex-view">
       <h2 className="section-heading">Event bytes</h2>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {crc != null && (
           <Badge variant={crc ? 'secondary' : 'warning'}>
             CRC32
@@ -246,10 +247,12 @@ export default function HexView({ fileId, pos, sql, initialOffset, onOffsetChang
             {crc ? 'valid' : 'MISMATCH'}
           </Badge>
         )}
-        {' · '}File offsets {(pos + base).toLocaleString()} to {(pos + Math.max(base, winEnd - 1)).toLocaleString()} ·{' '}
-        {hex.total.toLocaleString()} B
         <span>
-          Event offsets {base.toLocaleString()} to {Math.max(base, winEnd - 1).toLocaleString()}
+          File offsets {(pos + base).toLocaleString()} to {(pos + Math.max(base, winEnd - 1)).toLocaleString()}
+        </span>
+        <span>· {hex.total.toLocaleString()} B</span>
+        <span>
+          · Event offsets {base.toLocaleString()} to {Math.max(base, winEnd - 1).toLocaleString()}
         </span>
         {(hasPrev || hasMore) && (
           <span className="ml-3 inline-flex gap-2">
@@ -279,11 +282,13 @@ export default function HexView({ fileId, pos, sql, initialOffset, onOffsetChang
         )}
       </div>
       <p className="data-text inspector-byte-readout" role="status">
-        {activeByte != null && activeByte < bytes.length && (
+        {activeByte != null && activeByte < bytes.length ? (
           <>
             Offset {pos + base + activeByte} · 0x{bytes.charCodeAt(activeByte).toString(16).padStart(2, '0')}{' '}
             {annFor(base + activeByte) && `· ${annFor(base + activeByte)!.field}: ${annFor(base + activeByte)!.value}`}
           </>
+        ) : (
+          bytes.length > 0 && <span>Hover or focus a byte to inspect it.</span>
         )}
       </p>
       <div

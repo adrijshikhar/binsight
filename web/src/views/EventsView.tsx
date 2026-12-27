@@ -426,25 +426,19 @@ export default function EventsView(props: EventsViewProps) {
     const index = posToVisualIndex.get(props.selectedPos)
     const scroller = scrollRef.current
     if (index === undefined || loading || !scroller || restoreAnchor.current) return
-    let frame: number
     const reveal = () => {
-      window.cancelAnimationFrame(frame)
-      frame = window.requestAnimationFrame(() => {
-        const row = scroller.querySelector('[data-event-position="' + props.selectedPos + '"]')?.getBoundingClientRect()
-        const head = scroller.querySelector('thead')?.getBoundingClientRect()
-        const scrollBounds = scroller.getBoundingClientRect()
-        if (!row || row.top < (head?.bottom ?? scrollBounds.top) || row.bottom > scrollBounds.bottom) {
-          virtualizerRef.current?.scrollToIndex(index, { align: 'center' })
-        }
-      })
+      const row = scroller.querySelector('[data-event-position="' + props.selectedPos + '"]')?.getBoundingClientRect()
+      const head = scroller.querySelector('thead')?.getBoundingClientRect()
+      const scrollBounds = scroller.getBoundingClientRect()
+      if (!row || row.top < (head?.bottom ?? scrollBounds.top) || row.bottom > scrollBounds.bottom) {
+        virtualizerRef.current?.scrollToIndex(index, { align: 'center' })
+      }
     }
+    // Start the scroll before the next frame so the virtualizer can paint the destination rows.
     reveal()
     const resize = new ResizeObserver(reveal)
     resize.observe(scroller)
-    return () => {
-      resize.disconnect()
-      window.cancelAnimationFrame(frame)
-    }
+    return () => resize.disconnect()
   }, [posToVisualIndex, props.selectedPos, loading])
 
   // Auto-scroll to newest row while live
@@ -847,7 +841,7 @@ export default function EventsView(props: EventsViewProps) {
           />
         </div>
         <footer className="events-status">
-          <span>
+          <span role="status">
             {props.txnFilterRecovery
               ? 'Events paused for transaction filters'
               : err && events.length === 0
@@ -858,12 +852,10 @@ export default function EventsView(props: EventsViewProps) {
                     ? 'Loading events'
                     : `${eventCount} ${eventCount === 1 ? 'event' : 'events'}${live ? ' (live)' : ''}`}
           </span>
-          {!props.txnFilterRecovery && (
+          {!props.txnFilterRecovery && !loading && (
             <span>
               {err && events.length === 0 ? (
                 'Transaction count unavailable'
-              ) : loading ? (
-                'Loading transactions'
               ) : (
                 <>
                   {txnCount} {nextCursor > 0 || windowed || live || err ? 'loaded ' : ''}

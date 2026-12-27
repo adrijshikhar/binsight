@@ -315,6 +315,21 @@ describe('App - AppShell + tab routing', () => {
     expect(labels).toContain('Schema / DDL')
   })
 
+  it('moves the real sidebar on a pointer toggle and stops on keyboard input', async () => {
+    await renderApp()
+    const sidebar = screen.getByRole('complementary', { name: 'Workspace sidebar' })
+    const toggle = within(sidebar).getByRole('button', { name: /sidebar$/i })
+    sidebar.getAnimations = vi.fn().mockReturnValueOnce([{}]).mockReturnValue([])
+    fireEvent.click(toggle, { detail: 1 })
+    expect(sidebar.hasAttribute('data-toggling')).toBe(true)
+    expect(document.querySelector('.workspace-motion-ghost')).toBeNull()
+    fireEvent.keyDown(toggle, { key: 'Enter' })
+    expect(sidebar.hasAttribute('data-toggling')).toBe(false)
+    fireEvent.click(toggle, { detail: 1 })
+    expect(sidebar.hasAttribute('data-toggling')).toBe(false)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  })
+
   it('places Settings in the rail and keeps Help before the theme control', async () => {
     await renderApp()
     const rail = screen.getByRole('complementary', { name: 'Workspace sidebar' })
@@ -536,6 +551,38 @@ describe('App - AppShell + tab routing', () => {
       }
     },
   )
+
+  it.each(['pointer', 'keyboard', 'reduced motion'])('handles inspector close with %s input', async (mode) => {
+    const row = { id: 1, file_id: 1, pos: 126, end_pos: 150, size: 24, ts: 0, type_name: 'QUERY' } as EventRow
+    vi.mocked(api.events).mockResolvedValue({ events: [row], next_cursor: 0, total: 1 })
+    window.history.replaceState(null, '', '/?file=1&tab=events&event=126')
+    const matchMedia = window.matchMedia
+    window.matchMedia = (query) => ({
+      ...matchMedia(query),
+      matches: mode === 'reduced motion' && query === '(prefers-reduced-motion: reduce)',
+    })
+    try {
+      await renderApp()
+      const inspector = await screen.findByRole('complementary', { name: 'Event inspector' })
+      const panel = inspector.parentElement!
+      expect(panel.hasAttribute('data-toggling')).toBe(false)
+      panel.getAnimations = vi.fn().mockReturnValue([{}])
+      fireEvent.click(within(inspector).getByRole('button', { name: 'Close drawer' }), {
+        detail: mode === 'keyboard' ? 0 : 1,
+      })
+      expect(new URLSearchParams(location.search).has('event')).toBe(false)
+      if (mode === 'pointer') {
+        expect(inspector.isConnected).toBe(true)
+        expect(panel.hasAttribute('inert')).toBe(true)
+        expect(panel.getAttribute('data-toggling')).toBe('close')
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Settings' }), { key: 'Tab' })
+      }
+      expect(inspector.isConnected).toBe(false)
+    } finally {
+      window.matchMedia = matchMedia
+      vi.mocked(api.events).mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
+    }
+  })
 
   it.each([
     ['Filters', false],

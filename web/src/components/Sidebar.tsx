@@ -51,6 +51,7 @@ export interface SidebarProps {
   viewHref?: (view: WorkspaceView) => string
   onViewChange?: (view: WorkspaceView) => void
   collapsed: boolean
+  moving?: boolean
   onToggle: (pointer: boolean) => void
   onSelect: (id: number) => void
   onSettings?: () => void
@@ -67,7 +68,8 @@ export default function Sidebar({
   activeView,
   viewHref,
   onViewChange,
-  collapsed,
+  collapsed: targetCollapsed,
+  moving,
   onToggle,
   onSelect,
   onSettings,
@@ -79,7 +81,8 @@ export default function Sidebar({
   const anomalyCount = findingsState
     ? (findingsCount ?? 0)
     : (files.find((file) => file.id === activeId)?.anomaly_count ?? 0)
-  const toggleLabel = collapsed ? 'Expand sidebar' : 'Collapse sidebar'
+  const collapsed = targetCollapsed && !moving
+  const toggleLabel = targetCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
   return (
     <div className="workspace-rail" data-collapsed={collapsed}>
       <div className="workspace-rail-header">
@@ -96,7 +99,7 @@ export default function Sidebar({
                 variant="ghost"
                 size="icon"
                 aria-label={toggleLabel}
-                aria-expanded={!collapsed}
+                aria-expanded={!targetCollapsed}
                 onClick={(event) => onToggle(event.detail > 0)}
               />
             }
@@ -145,7 +148,9 @@ export default function Sidebar({
         </nav>
       )}
       <div className="workspace-files" aria-label="Binlog files">
-        {!collapsed && <div className="workspace-files-heading">Files</div>}
+        <div className="workspace-files-heading" aria-hidden={targetCollapsed}>
+          Files
+        </div>
         {files.map((file) => {
           const name = file.path.split('/').pop() ?? file.path
           const description = file.error ? name + ' - error: ' + file.error : name + ' - ' + file.state
@@ -222,7 +227,7 @@ export default function Sidebar({
                 />
               }
             >
-              <Settings /> {!collapsed && 'Settings'}
+              <Settings /> {!collapsed && <span>Settings</span>}
             </TooltipTrigger>
             <TooltipPopup side="right">Settings</TooltipPopup>
           </Tooltip>
