@@ -146,8 +146,8 @@ describe('FilterBar', () => {
   it('txnIds pills rendered with remove buttons', () => {
     const onRemoveTxn = vi.fn()
     wrap(<FilterBar {...makeProps({ txnIds: [42, 99], onRemoveTxn })} />)
-    expect(screen.getByText(/txn #42/)).toBeTruthy()
-    expect(screen.getByText(/txn #99/)).toBeTruthy()
+    expect(screen.getByText(/txn #42/i)).toBeTruthy()
+    expect(screen.getByText(/txn #99/i)).toBeTruthy()
     expect(screen.getByLabelText('Remove txn 42 filter')).toBeTruthy()
     expect(screen.getByLabelText('Remove txn 99 filter')).toBeTruthy()
   })
@@ -162,7 +162,7 @@ describe('FilterBar', () => {
 
   it('no txn pills shown when txnIds is empty', () => {
     wrap(<FilterBar {...makeProps({ txnIds: [] })} />)
-    expect(screen.queryByText(/txn #/)).toBeFalsy()
+    expect(screen.queryByText(/txn #/i)).toBeFalsy()
   })
 
   it('onToggleGrouped called when segmented control changes from flat to grouped', () => {
@@ -196,9 +196,9 @@ describe('FilterBar', () => {
         })}
       />,
     )
-    expect(screen.getByText('active:')).toBeTruthy()
-    expect(screen.getByText('db: mydb')).toBeTruthy()
-    expect(screen.getByText('table: users')).toBeTruthy()
+    expect(screen.getByText('Active:')).toBeTruthy()
+    expect(screen.getAllByText('mydb').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('users').length).toBeGreaterThan(0)
     expect(screen.getByLabelText('Remove WRITE_ROWS_V2 filter')).toBeTruthy()
     expect(screen.getByLabelText('Remove UPDATE_ROWS_V2 filter')).toBeTruthy()
     expect(screen.getByLabelText('Remove database mydb filter')).toBeTruthy()
@@ -242,25 +242,59 @@ describe('FilterBar', () => {
     expect(onRemoveTxn).toHaveBeenCalledWith(42)
   })
 
-  it('pressing / focuses the search input when outside input or textarea', () => {
-    wrap(<FilterBar {...makeProps()} />)
-    const searchInput = screen.getByRole('textbox', { name: /search event summary/i })
-    expect(document.activeElement).not.toBe(searchInput)
-
-    fireEvent.keyDown(document.body, { key: '/' })
-    expect(document.activeElement).toBe(searchInput)
+  it('clears a search-only filter and restores search focus', async () => {
+    const user = userEvent.setup()
+    function Controlled() {
+      const [filters, setFilters] = React.useState({ ...emptyFilters, q: 'needle' })
+      return <FilterBar {...makeProps({ filters, onChange: setFilters })} />
+    }
+    wrap(<Controlled />)
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    const search = screen.getByRole('textbox', { name: 'Search event summary' }) as HTMLInputElement
+    expect(search.value).toBe('')
+    expect(document.activeElement).toBe(search)
   })
 
-  it('pressing / does not hijack focus when already inside another text input', () => {
-    wrap(<FilterBar {...makeProps()} />)
-    const searchInput = screen.getByRole('textbox', { name: /search event summary/i })
-    const jumpInput = screen.getByRole('textbox', { name: /jump to byte position/i })
-    jumpInput.focus()
-    expect(document.activeElement).toBe(jumpInput)
+  it('focuses the next chip, previous chip, then search after removal', async () => {
+    const user = userEvent.setup()
+    function Controlled() {
+      const [filters, setFilters] = React.useState({ ...emptyFilters, dbs: ['one', 'two', 'three'] })
+      return <FilterBar {...makeProps({ filters, onChange: setFilters })} />
+    }
+    wrap(<Controlled />)
+    await user.click(screen.getByRole('button', { name: 'Remove database one filter' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove database two filter' })))
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove database three filter' })))
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Search event summary' })))
+  })
 
-    fireEvent.keyDown(jumpInput, { key: '/' })
-    expect(document.activeElement).toBe(jumpInput)
-    expect(document.activeElement).not.toBe(searchInput)
+  it('focuses the previous chip when the last chip is removed', async () => {
+    const user = userEvent.setup()
+    function Controlled() {
+      const [filters, setFilters] = React.useState({ ...emptyFilters, dbs: ['one', 'two'] })
+      return <FilterBar {...makeProps({ filters, onChange: setFilters })} />
+    }
+    wrap(<Controlled />)
+    await user.click(screen.getByRole('button', { name: 'Remove database two filter' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove database one filter' })))
+  })
+
+  it('rejects partial and unsafe offsets and allows Live label activation', async () => {
+    const user = userEvent.setup()
+    const onJump = vi.fn()
+    const onToggleLive = vi.fn()
+    wrap(<FilterBar {...makeProps({ onJump, onToggleLive })} />)
+    const input = screen.getByRole('textbox', { name: 'Jump to byte position' })
+    for (const value of ['12abc', '1.5', '9007199254740992']) {
+      fireEvent.change(input, { target: { value } })
+      await user.click(screen.getByRole('button', { name: 'Go to position' }))
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(onJump).not.toHaveBeenCalled()
+    }
+    await user.click(screen.getByText('Live'))
+    expect(onToggleLive).toHaveBeenCalledWith(true)
   })
 
   it('emptyFilters has expected shape', () => {

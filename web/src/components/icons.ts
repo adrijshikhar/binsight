@@ -13,11 +13,11 @@ function inlineIcon(Inner: ComponentType<IconProps>): FC<IconProps> {
     createElement(Inner, {
       size: 16,
       stroke: 1.75,
+      'aria-hidden': true,
       ...props,
       className: props.className ? `${'align-middle'} ${props.className}` : 'align-middle',
     })
 }
-
 export const Close = inlineIcon(IconX)
 export const Warning = inlineIcon(IconAlertTriangle)
 // uint32 end_log_pos rolled over past 4 GiB - a circular "wrapped around"
@@ -33,15 +33,8 @@ export function kindToBadgeVariant(typeName: string): EventBadgeVariant {
   if (typeName.startsWith('WRITE_ROWS')) return 'success'
   if (typeName.startsWith('UPDATE_ROWS')) return 'warning'
   if (typeName.startsWith('DELETE_ROWS')) return 'error'
-  if (typeName === 'QUERY' || typeName === 'CREATE' || typeName === 'ALTER') return 'info'
+  if (typeName === 'QUERY' || typeName === 'CREATE' || typeName === 'ALTER' || typeName === 'RENAME') return 'info'
   if (typeName === 'DROP') return 'error'
   if (typeName === 'TRUNCATE') return 'warning'
   return 'outline'
-}
-
-/** Anomaly severity → standard Mantine color name. */
-export function severityColor(sev: string): string {
-  if (sev === 'critical' || sev === 'high') return 'red'
-  if (sev === 'medium') return 'orange'
-  return 'gray'
 }

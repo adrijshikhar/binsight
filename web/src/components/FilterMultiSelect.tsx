@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { IconSelector, IconX } from '@tabler/icons-react'
 import {
   Combobox,
   ComboboxChips,
@@ -9,6 +10,7 @@ import {
   ComboboxItem,
   ComboboxEmpty,
   ComboboxTrigger,
+  ComboboxClear,
 } from '@/components/ui/combobox'
 
 export interface FilterMultiSelectProps {
@@ -40,7 +42,7 @@ export default function FilterMultiSelect({
   }, [options, value])
 
   return (
-    <div className={` inline-flex w-56 min-w-0 max-w-full  ${className ?? ''}  `}>
+    <div className={`filter-multiselect inline-flex w-56 min-w-0 max-w-full ${className ?? ''}`}>
       <Combobox
         items={allItems}
         multiple
@@ -50,7 +52,7 @@ export default function FilterMultiSelect({
         <ComboboxChips>
           {value.length === 1 && (
             <ComboboxChip removeProps={{ 'aria-label': `Remove ${value[0]}` }}>
-              {renderOption ? renderOption(value[0]) : value[0]}
+              <span title={value[0]}>{renderOption ? renderOption(value[0]) : value[0]}</span>
             </ComboboxChip>
           )}
 
@@ -62,7 +64,14 @@ export default function FilterMultiSelect({
 
           <ComboboxChipsInput aria-label={label} placeholder={value.length === 0 ? label : undefined} />
 
-          <ComboboxTrigger />
+          {value.length > 1 && (
+            <ComboboxClear aria-label={`Clear ${label} filters`} className="flex items-center px-1">
+              <IconX size={16} aria-hidden="true" />
+            </ComboboxClear>
+          )}
+          <ComboboxTrigger aria-label={`Show ${label} options`} className="flex items-center px-1">
+            <IconSelector size={16} aria-hidden="true" />
+          </ComboboxTrigger>
         </ComboboxChips>
 
         <ComboboxPopup>

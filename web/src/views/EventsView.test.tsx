@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState, useEffect, useRef } from 'react'
 import EventsView from './EventsView'
 import { createIndexEventBus, IndexEventBusContext, type IndexEvent } from '../lib/sse'
@@ -180,6 +181,53 @@ describe('EventsView live mode', () => {
     expect(signal.aborted).toBe(true)
   })
 
+  it('retries an append at its failed cursor without losing the loaded count', async () => {
+    eventsMock.mockResolvedValueOnce({ events: [{ pos: 4, txn_id: 0, rows_count: 0, type_name: 'QUERY' }], next_cursor: 42, total: 2 })
+      .mockRejectedValueOnce(new Error('page unavailable'))
+      .mockResolvedValueOnce({ events: [{ pos: 8, txn_id: 0, rows_count: 0, type_name: 'QUERY' }], next_cursor: 99, total: 2 })
+    renderView(null)
+    fireEvent.click(await screen.findByRole('button', { name: /load more/i }))
+    expect((await screen.findByRole('alert')).textContent).toContain('page unavailable')
+    expect(screen.getByText('2 events')).toBeTruthy()
+    const retry = screen.getByRole('button', { name: 'Retry loading more events' })
+    retry.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getByLabelText('Events table'))
+    await waitFor(() => expect(eventsMock.mock.calls.filter((call) => call[0].cursor === 42)).toHaveLength(2))
+    expect(await screen.findByRole('button', { name: /Load more \(2 \/ 2\)/i })).toBeTruthy()
+  })
+
+  it('retries a failed initial read without showing an empty state', async () => {
+    eventsMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ events: [], next_cursor: 0, total: 0 })
+    renderView(null)
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not load events: offline')
+    expect(screen.queryByText(/No events match/)).toBeNull()
+    const retry = screen.getByRole('button', { name: 'Retry loading events' })
+    retry.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getByLabelText('Events table'))
+    await waitFor(() => expect(eventsMock).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not move focus to the table after pointer retry', async () => {
+    eventsMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ events: [], next_cursor: 0, total: 0 })
+    renderView(null)
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry loading events' }))
+    expect(document.activeElement).not.toBe(screen.getByLabelText('Events table'))
+  })
+
+  it('offers a relevant empty action and restores search focus when clearing filters', async () => {
+    const props = baseProps()
+    const view = render(<EventsView {...props} live={false} onToggleLive={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: /clear filters/i }))
+    expect(props.onFiltersChange).toHaveBeenCalledWith(emptyFilters)
+    expect(document.activeElement).toBe(screen.getByLabelText('Search event summary'))
+    view.rerender(<EventsView {...props} filters={emptyFilters} live={false} onToggleLive={() => {}} />)
+    expect(await screen.findByText('No events in this file.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /clear filters/i })).toBeNull()
+  })
+
   it('requests a cursor only once while its page is pending', async () => {
     eventsMock.mockResolvedValueOnce({ events: [], next_cursor: 42, total: 2 })
     eventsMock.mockImplementationOnce(() => new Promise(() => {}))
@@ -350,4 +398,65 @@ describe('EventsView live mode', () => {
     // Reset the default for other tests.
     eventsMock.mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
   })
+})
+
+
+describe('Events count labels', () => {
+  it('uses singular event for a single result', async () => {
+    eventsMock.mockReset().mockResolvedValue({ events: [], next_cursor: 0, total: 1 })
+    renderView(null)
+    expect(await screen.findByText('1 event')).toBeTruthy()
+    eventsMock.mockResolvedValue({ events: [], next_cursor: 0, total: 0 })
+  })
+})
+
+describe('EventsView shortcut boundaries', () => {
+  it('ignores shortcuts with modifiers and while a modal or popup is open', async () => {
+    renderView(null)
+    await settleInitialLoad()
+    const flat = screen.getByRole('radio', { name: 'Flat' })
+    const grouped = screen.getByRole('radio', { name: 'Grouped' })
+    expect(grouped.getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(window, { key: 't', ctrlKey: true })
+    expect(grouped.getAttribute('aria-checked')).toBe('true')
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    document.body.append(dialog)
+    fireEvent.keyDown(window, { key: 't' })
+    expect(grouped.getAttribute('aria-checked')).toBe('true')
+    dialog.remove()
+    fireEvent.keyDown(window, { key: 't' })
+    expect(flat.getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(document.body, { key: '/' })
+    expect(document.activeElement).toBe(screen.getByLabelText('Search event summary'))
+    const jump = screen.getByLabelText('Jump to byte position')
+    jump.focus()
+    fireEvent.keyDown(jump, { key: '/' })
+    expect(document.activeElement).toBe(jump)
+  })
+  it('keeps slash available while a nonmodal toast is open', async () => {
+    renderView(null)
+    await settleInitialLoad()
+    const toast = document.createElement('div')
+    toast.setAttribute('role', 'dialog')
+    toast.setAttribute('aria-modal', 'false')
+    document.body.append(toast)
+    fireEvent.keyDown(document.body, { key: '/' })
+    expect(document.activeElement).toBe(screen.getByLabelText('Search event summary'))
+    toast.remove()
+  })
+  it('closes the inspector with Escape only when no modal is open', async () => {
+    const close = vi.fn()
+    render(<IndexEventBusContext.Provider value={eventBus}><EventsView {...baseProps()} selectedPos={4} onCloseInspector={close} live={false} onToggleLive={() => {}} /></IndexEventBusContext.Provider>)
+    await settleInitialLoad()
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    document.body.append(dialog)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(close).not.toHaveBeenCalled()
+    dialog.remove()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
 })

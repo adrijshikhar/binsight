@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import SchemaView from './SchemaView'
 import * as apiModule from '../lib/api'
+import { createIndexEventBus, IndexEventBusContext } from '../lib/sse'
 import type { EventPage, EventRow } from '../lib/types'
 
 function wrap(ui: React.ReactElement) {
@@ -50,6 +51,61 @@ beforeEach(() => {
 })
 
 describe('SchemaView', () => {
+  it('invalidates a pending page on indexing and refreshes from the first page', async () => {
+    let resolveOld!: (page: EventPage) => void
+    const request = vi.spyOn(apiModule.api, 'events')
+      .mockResolvedValueOnce({ events: [makeEvent()], next_cursor: 200, total: 2 })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+      .mockResolvedValueOnce({ events: [makeEvent({ summary: 'CREATE TABLE fresh (id INT)' })], next_cursor: 0, total: 1 })
+    const bus = createIndexEventBus()
+    render(<IndexEventBusContext.Provider value={bus}><SchemaView {...makeProps()} /></IndexEventBusContext.Provider>)
+    fireEvent.click(await screen.findByRole('button', { name: /load more/i }))
+    act(() => bus.publish({ type: 'index_done', file_id: 1 }))
+    expect(await screen.findByText('CREATE TABLE fresh (id INT)')).toBeTruthy()
+    await act(async () => resolveOld({ events: [makeEvent({ summary: 'CREATE TABLE stale (id INT)' })], next_cursor: 0, total: 2 }))
+    expect(screen.queryByText('CREATE TABLE stale (id INT)')).toBeNull()
+    expect(request).toHaveBeenLastCalledWith({ file: 1, type: 'QUERY', limit: 1000 })
+  })
+  it('keeps focus in Schema across failed and successful page retries', async () => {
+    vi.spyOn(apiModule.api, 'events')
+      .mockResolvedValueOnce({ events: [makeEvent()], next_cursor: 200, total: 2 })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('still offline'))
+      .mockResolvedValueOnce({ events: [makeEvent({ id: 2, pos: 200, summary: 'RENAME TABLE a TO b' })], next_cursor: 0, total: 2 })
+    wrap(<SchemaView {...makeProps()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /load more/i }))
+    let retry = await screen.findByRole('button', { name: /retry schema/i })
+    retry.focus()
+    fireEvent.click(retry)
+    await screen.findByText('still offline')
+    retry = screen.getByRole('button', { name: /retry schema/i })
+    await waitFor(() => expect(document.activeElement).toBe(retry))
+    fireEvent.click(retry)
+    await screen.findByText('RENAME TABLE a TO b')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Schema' })))
+  })
+  it('searches subsequent QUERY pages and matches whole DDL keywords', async () => {
+    vi.spyOn(apiModule.api, 'events')
+      .mockResolvedValueOnce({ events: [makeEvent({ summary: 'CREATED value' })], next_cursor: 200, total: 3 })
+      .mockResolvedValueOnce({ events: [makeEvent({ id: 2, pos: 200, summary: 'RENAME TABLE a TO b' })], next_cursor: 0, total: 3 })
+    wrap(<SchemaView {...makeProps()} />)
+    await screen.findByRole('button', { name: /load more/i })
+    expect(screen.queryByText('CREATED value')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }))
+    expect(await screen.findByText('RENAME TABLE a TO b')).toBeTruthy()
+    expect(screen.getByText('RENAME').closest('[data-slot="badge"]')?.getAttribute('data-kind')).toBe('RENAME')
+    expect(screen.getByText('RENAME').closest('[data-slot="badge"]')?.getAttribute('data-variant')).toBe('info')
+    expect(apiModule.api.events).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 200 }))
+  })
+
+  it('retries a failed schema request without showing an empty state', async () => {
+    vi.spyOn(apiModule.api, 'events').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(MOCK_PAGE)
+    wrap(<SchemaView {...makeProps()} />)
+    await screen.findByRole('alert')
+    expect(screen.queryByText(/No DDL statements/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    expect(await screen.findByText('CREATE TABLE t1 (id INT)')).toBeTruthy()
+  })
   it('shows loading text initially', () => {
     wrap(<SchemaView {...makeProps()} />)
     expect(screen.getByText(/loading schema timeline/i)).toBeTruthy()
@@ -81,11 +137,7 @@ describe('SchemaView', () => {
     const onOpenEvent = vi.fn()
     wrap(<SchemaView {...makeProps({ onOpenEvent })} />)
     await waitFor(() => screen.getAllByText('CREATE TABLE t1 (id INT)'))
-    screen
-      .getAllByText('CREATE TABLE t1 (id INT)')
-      .find((el) => el.closest('tr'))
-      ?.closest('tr')
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    screen.getByRole('button', { name: 'Open event at 100' }).click()
     expect(onOpenEvent).toHaveBeenCalledWith(100)
   })
 
@@ -93,11 +145,7 @@ describe('SchemaView', () => {
     const onOpenEvent = vi.fn()
     wrap(<SchemaView {...makeProps({ onOpenEvent })} />)
     await waitFor(() => screen.getAllByText('CREATE TABLE t1 (id INT)'))
-    const row = screen
-      .getAllByText('CREATE TABLE t1 (id INT)')
-      .find((el) => el.closest('tr'))
-      ?.closest('tr')!
-    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    screen.getByRole('button', { name: 'Open event at 100' }).click()
     expect(onOpenEvent).toHaveBeenCalledWith(100)
   })
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type React from 'react'
-import { XIcon } from 'lucide-react'
-import { Alert } from '@/components/ui/alert'
+import { IconX } from '@tabler/icons-react'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTab, TabsPanel } from '@/components/ui/tabs'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
@@ -37,6 +37,8 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
   const detail = detailState?.fileId === fileId && detailState.pos === event.pos ? detailState.value : null
   const detailRequest = useRef(0)
   const diffRequest = useRef(0)
+  const diffPending = useRef(false)
+  const asideRef = useRef<HTMLElement>(null)
   const [copyError, setCopyError] = useState('')
   const [diffState, setDiff] = useState<{ fileId: number; pos: number; value: DiffResult } | null>(null)
   const diff = diffState?.fileId === fileId && diffState.pos === event.pos ? diffState.value : null
@@ -52,8 +54,7 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
     const request = ++detailRequest.current
     setCopyError('')
     setDetail(null)
-    setDiff(null)
-    setTabErr({})
+    clearErr('details')
     api
       .detail(fileId, event.pos)
       .then((d) => {
@@ -69,6 +70,7 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
 
   const fetchDiff = () => {
     const request = ++diffRequest.current
+    diffPending.current = true
     clearErr('diff')
     api
       .diff(fileId, event.pos)
@@ -78,14 +80,17 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
       .catch((e: unknown) => {
         if (request === diffRequest.current) setErr('diff', e instanceof Error ? e.message : String(e))
       })
-    return () => {
-      if (request === diffRequest.current) diffRequest.current++
-    }
+      .finally(() => { if (request === diffRequest.current) diffPending.current = false })
   }
+
+  const focusTab = () => asideRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
 
   // Reset panes and re-fetch details whenever the selected event changes.
   // Tab is intentionally NOT reset so navigating keeps the user on Hex/Diff/JSON.
   useEffect(() => {
+    setDiff(null)
+    setTabErr({})
+    diffPending.current = false
     const cleanup = fetchDetail()
     return () => {
       cleanup()
@@ -96,8 +101,8 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
 
   // Lazy-fetch the diff pane the first time it is opened.
   useEffect(() => {
-    if (tab === 'diff' && !diff && !tabErr['diff']) {
-      return fetchDiff()
+    if (tab === 'diff' && !diff && !tabErr['diff'] && !diffPending.current) {
+      fetchDiff()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, fileId, event.pos, diff])
@@ -114,6 +119,7 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
 
   return (
     <aside
+      ref={asideRef}
       className="relative flex h-full min-w-0 flex-col bg-background"
       style={{ width: width ?? '100%' }}
       aria-label="Event inspector"
@@ -165,22 +171,22 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
             </div>
             <div className="mt-1 data-text">
               pos {event.pos} &rarr; {event.end_pos} &middot;{' '}
-              {[event.db_name, event.table_name].filter(Boolean).join('.')} &middot; {fmtBytes(event.size)}
+              {[event.db_name, event.table_name].filter(Boolean).length > 0 && <><span translate="no">{[event.db_name, event.table_name].filter(Boolean).join('.')}</span> &middot; </>}{fmtBytes(event.size)}
             </div>
           </div>
           <Button variant="ghost" size="icon-xs" aria-label="Close drawer" onClick={onClose}>
-            <XIcon />
+            <IconX aria-hidden="true" />
           </Button>
         </div>
       </div>
 
       {/* Per-tab error banner */}
       {err && (
-        <Alert variant="error" className="flex items-center justify-between">
-          <span>{err}</span>
-          <Button variant="outline" onClick={tab === 'diff' ? fetchDiff : fetchDetail}>
-            retry
-          </Button>
+        <Alert variant="error">
+          <AlertDescription>{err}</AlertDescription>
+          <AlertAction><Button variant="outline" aria-label={tab === 'diff' ? 'Retry comparison' : 'Retry event details'} onClick={() => { focusTab(); if (tab === 'diff') fetchDiff(); else fetchDetail() }}>
+            Retry
+          </Button></AlertAction>
         </Alert>
       )}
 
@@ -222,11 +228,11 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
             </div>
           )}
 
-          <DetailsTab detail={detail} />
+          {!err && <DetailsTab detail={detail} />}
         </TabsPanel>
 
         <TabsPanel value="diff" className="inspector-panel min-h-0 min-w-0 flex-1 overflow-auto p-4">
-          <DiffView diff={diff} />
+          {!err && <DiffView diff={diff} onRetry={() => { focusTab(); fetchDiff() }} />}
         </TabsPanel>
 
         <TabsPanel value="hex" className="inspector-panel min-h-0 min-w-0 flex-1 overflow-auto p-4">
@@ -234,7 +240,7 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
         </TabsPanel>
 
         <TabsPanel value="json" className="inspector-panel min-h-0 min-w-0 flex-1 overflow-auto p-4">
-          {detail ? (
+          {!err && (detail ? (
             <>
               <Button
                 onClick={async () => {
@@ -251,7 +257,7 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
               </Button>
               {copyError && (
                 <Alert variant="error" role="alert">
-                  {copyError}
+                  <AlertDescription>{copyError}</AlertDescription>
                 </Alert>
               )}
               <pre className="whitespace-pre-wrap break-all" translate="no">
@@ -259,8 +265,8 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
               </pre>
             </>
           ) : (
-            <div>loading…</div>
-          )}
+            <div>Loading…</div>
+          ))}
         </TabsPanel>
       </Tabs>
     </aside>
@@ -275,7 +281,7 @@ export default function Drawer({ fileId, event, width, onResizeStart, onWidthCha
  * for transaction-control and DDL events.
  */
 function DetailsTab({ detail }: { detail: EventDetail | null }) {
-  if (!detail) return <div>loading&hellip;</div>
+  if (!detail) return <div>Loading&hellip;</div>
   const d = detail.decoded
   const type = detail.header.type_name
 
@@ -295,10 +301,10 @@ function DetailsTab({ detail }: { detail: EventDetail | null }) {
       return d?.sql ? (
         <>
           <RowNav>{d.db ? `database: ${d.db}` : 'statement'}</RowNav>
-          <pre className="whitespace-pre-wrap break-all">{d.sql}</pre>
+          <pre className="whitespace-pre-wrap break-all" translate="no">{d.sql}</pre>
         </>
       ) : (
-        <div>empty query event</div>
+        <div>Empty query event</div>
       )
     case 'FORMAT_DESCRIPTION':
     case 'ROTATE':
@@ -306,12 +312,12 @@ function DetailsTab({ detail }: { detail: EventDetail | null }) {
     case 'ROWS_QUERY':
     case 'STOP':
       return d?.sql ? (
-        <pre className="whitespace-pre-wrap break-all">{d.sql}</pre>
+        <pre className="whitespace-pre-wrap break-all" translate="no">{d.sql}</pre>
       ) : (
-        <div>no decoded payload - see Hex / Raw JSON</div>
+        <div>No decoded payload - see Hex / Raw JSON</div>
       )
     default:
-      return <div>no decoded payload for {type} - see Hex / Raw JSON</div>
+      return <div>No decoded payload for {type} - see Hex / Raw JSON</div>
   }
 }
 
@@ -327,7 +333,7 @@ function TableMapPanel({ detail }: { detail: EventDetail }) {
   const names = d?.column_names ?? []
   return (
     <>
-      <RowNav>table identity mapping (no row data on this event)</RowNav>
+      <RowNav>Table identity mapping (no row data on this event)</RowNav>
       <KV
         pairs={[
           ['table_id', String(d?.table_id ?? '')],
@@ -338,11 +344,11 @@ function TableMapPanel({ detail }: { detail: EventDetail }) {
       />
       {cols.length > 0 && (
         <Table className="my-4">
-          <TableCaption>column types</TableCaption>
+          <TableCaption>Column types</TableCaption>
           <TableHeader>
             <TableRow>
-              <TableHead>{names.length > 0 ? 'column' : 'col'}</TableHead>
-              <TableHead>type</TableHead>
+              <TableHead>{names.length > 0 ? 'Column' : 'Col'}</TableHead>
+              <TableHead>Type</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

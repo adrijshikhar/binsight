@@ -60,7 +60,7 @@ describe('MetricsCharts rendering', () => {
 
   it('renders empty message when series is empty', () => {
     render(<MetricsCharts series={[]} byType={[]} onOpenType={vi.fn()} />)
-    expect(screen.getByText('no event activity to chart')).toBeTruthy()
+    expect(screen.getByText('No event activity to chart')).toBeTruthy()
   })
 
   it('renders loading state', () => {
@@ -94,5 +94,19 @@ describe('MetricsCharts rendering', () => {
     expect(screen.getByText('bytes per time bucket')).toBeTruthy()
     expect(screen.getByText('bytes by type')).toBeTruthy()
     expect(screen.getByText('event types over time')).toBeTruthy()
+  })
+
+  it('provides keyboard-operable series and type actions outside the charts', () => {
+    const onOpenType = vi.fn()
+    render(<MetricsCharts series={[{ t: 1, count: 1, bytes: 42, dml: 1, query: 0, other: 0, by_type: { WRITE_ROWS_V2: 1 } }]} byType={[{ type_name: 'WRITE_ROWS_V2', events: 1, bytes: 42 }]} onOpenType={onOpenType} />)
+    const toggle = screen.getByRole('button', { name: /WRITE_ROWS_V2 series/i })
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByText('Event type data and actions'))
+    fireEvent.click(screen.getByRole('button', { name: /open WRITE_ROWS_V2 events/i }))
+    expect(onOpenType).toHaveBeenCalledWith('WRITE_ROWS_V2')
   })
 })

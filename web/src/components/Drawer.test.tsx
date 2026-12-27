@@ -107,6 +107,12 @@ describe('Drawer (stock Coss UI)', () => {
     await waitFor(() => expect(vi.mocked(api.detail)).toHaveBeenCalled())
   })
 
+  it('joins event metadata without an empty database separator', async () => {
+    const { container } = wrap(<Drawer {...makeProps({ event: { ...BASE_EVENT, db_name: '', table_name: '' } })} />)
+    expect(container.querySelector('.data-text')?.textContent).not.toMatch(/·\s*·/)
+    expect((await screen.findByText('SELECT 1')).getAttribute('translate')).toBe('no')
+  })
+
   it('keeps the position-wrap explanation in Details only', async () => {
     wrap(<Drawer {...makeProps({ event: { ...BASE_EVENT, pos: 4294967290, end_pos: 4294967300 } })} />)
     expect(screen.getByRole('tabpanel', { name: 'Details' }).textContent).toContain('uint32 end_log_pos overflow')
@@ -210,13 +216,56 @@ describe('Drawer (stock Coss UI)', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Failed to fetch detail')
+    expect(screen.queryByText(/loading/i)).toBeNull()
 
     // Click retry
     const retryBtn = screen.getByRole('button', { name: /retry/i })
     fireEvent.click(retryBtn)
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Details' }))
     await waitFor(() => {
       expect(vi.mocked(api.detail)).toHaveBeenCalledTimes(2)
     })
+  })
+
+  it('ignores a detail retry for the previous event', async () => {
+    let resolveRetry!: (value: Awaited<ReturnType<typeof api.detail>>) => void
+    vi.mocked(api.detail).mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveRetry = resolve }))
+      .mockResolvedValueOnce({ header: { type_name: 'QUERY' }, decoded: { sql: 'event B' } } as Awaited<ReturnType<typeof api.detail>>)
+    const result = wrap(<Drawer {...makeProps()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /retry event details/i }))
+    result.rerender(<div data-theme="dark"><Drawer {...makeProps({ event: { ...BASE_EVENT, pos: 300, end_pos: 400 } })} /></div>)
+    expect(await screen.findByText('event B')).toBeTruthy()
+    resolveRetry({ header: { type_name: 'QUERY' }, decoded: { sql: 'stale A' } } as Awaited<ReturnType<typeof api.detail>>)
+    await waitFor(() => expect(screen.queryByText('stale A')).toBeNull())
+  })
+
+  it('preserves a loaded comparison when retrying event details', async () => {
+    vi.mocked(api.detail).mockRejectedValueOnce(new Error('offline'))
+    wrap(<Drawer {...makeProps()} />)
+    await screen.findByText('offline')
+    fireEvent.click(screen.getByRole('tab', { name: 'Diff' }))
+    await waitFor(() => expect(vi.mocked(api.diff)).toHaveBeenCalledTimes(1))
+    await screen.findByText(/no comparison/i)
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
+    fireEvent.click(await screen.findByRole('button', { name: /retry event details/i }))
+    await screen.findByText('SELECT 1')
+    fireEvent.click(screen.getByRole('tab', { name: 'Diff' }))
+    await screen.findByText(/no comparison/i)
+    expect(vi.mocked(api.diff)).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not duplicate a pending comparison when leaving and returning to Diff', async () => {
+    let resolveDiff!: (value: Awaited<ReturnType<typeof api.diff>>) => void
+    vi.mocked(api.diff).mockImplementationOnce(() => new Promise(resolve => { resolveDiff = resolve }))
+    wrap(<Drawer {...makeProps()} />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Diff' }))
+    await waitFor(() => expect(vi.mocked(api.diff)).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Diff' }))
+    expect(vi.mocked(api.diff)).toHaveBeenCalledTimes(1)
+    resolveDiff({ pos: 100, adapters: [], fields: [], timing_ms: {}, errors: {}, disagreement_count: 0 })
+    expect(await screen.findByText(/no comparison/i)).toBeTruthy()
   })
 
   it('shows error banner and retries diff on diff tab', async () => {
@@ -227,6 +276,7 @@ describe('Drawer (stock Coss UI)', () => {
     fireEvent.click(screen.getByRole('tab', { name: /diff/i }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Diff network error')
+    expect(screen.queryByText(/running diff adapters/i)).toBeNull()
 
     // Click retry
     const retryBtn = screen.getByRole('button', { name: /retry/i })
@@ -234,6 +284,22 @@ describe('Drawer (stock Coss UI)', () => {
     await waitFor(() => {
       expect(vi.mocked(api.diff)).toHaveBeenCalledTimes(2)
     })
+  })
+
+  it('does not show Raw JSON loading after detail failure', async () => {
+    vi.mocked(api.detail).mockRejectedValueOnce(new Error('Detail unavailable'))
+    wrap(<Drawer {...makeProps()} />)
+    await screen.findByText('Detail unavailable')
+    fireEvent.click(screen.getByRole('tab', { name: /raw json/i }))
+    await waitFor(() => expect(screen.getByRole('tabpanel', { name: 'Raw JSON' }).textContent).not.toMatch(/loading/i))
+  })
+
+  it('retries an individual adapter failure through comparison refresh', async () => {
+    vi.mocked(api.diff).mockResolvedValueOnce({ pos: 100, adapters: ['go-mysql'], fields: [], timing_ms: {}, errors: { 'go-mysql': 'failed' }, disagreement_count: 0 })
+    wrap(<Drawer {...makeProps()} />)
+    fireEvent.click(screen.getByRole('tab', { name: /diff/i }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry go-mysql comparison' }))
+    await waitFor(() => expect(vi.mocked(api.diff)).toHaveBeenCalledTimes(2))
   })
 
   it('shares exact raw evidence and reports clipboard denial', async () => {

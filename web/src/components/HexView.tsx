@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert } from '@/components/ui/alert'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipTrigger, TooltipPopup, TooltipCreateHandle } from '@/components/ui/tooltip'
@@ -42,17 +42,17 @@ export default function HexView({ fileId, pos }: Props) {
     return () => { cancelled = true }
   }, [fileId, pos, winStart, retry, resourceKey])
 
-  if (loadedKey !== resourceKey) return <div className="mb-3 flex flex-wrap items-center gap-2">loading&hellip;</div>
+  if (loadedKey !== resourceKey) return <div className="mb-3 flex flex-wrap items-center gap-2">Loading&hellip;</div>
   if (err)
     return (
-      <Alert variant="error" role="alert" className="flex items-center justify-between">
-        <span>{err}</span>
-        <Button variant="outline" onClick={() => setRetry((value) => value + 1)}>
-          retry
-        </Button>
+      <Alert variant="error" role="alert">
+        <AlertDescription>{err}</AlertDescription>
+        <AlertAction><Button variant="outline" aria-label="Retry hex" onClick={() => setRetry((value) => value + 1)}>
+          Retry
+        </Button></AlertAction>
       </Alert>
     )
-  if (!hex) return <div className="mb-3 flex flex-wrap items-center gap-2">loading&hellip;</div>
+  if (!hex) return <div className="mb-3 flex flex-wrap items-center gap-2">Loading&hellip;</div>
 
   const bytes = atob(hex.bytes)
   const base = hex.win_start
@@ -107,15 +107,15 @@ export default function HexView({ fileId, pos }: Props) {
               disabled={!hasPrev}
               onClick={() => setWindow({ fileId, pos, start: Math.max(0, base - HEX_WINDOW) })}
             >
-              ‹ prev
+              ‹ Prev
             </Button>
             <Button variant="ghost" disabled={!hasMore} onClick={() => setWindow({ fileId, pos, start: base + HEX_WINDOW })}>
-              next ›
+              Next ›
             </Button>
           </span>
         )}
       </div>
-      <div className="hex-scroller" tabIndex={0} aria-label="Hex bytes">{lines}</div>
+      <div className="hex-scroller" tabIndex={0} aria-label="Hex bytes" translate="no">{lines}</div>
       <Tooltip handle={tooltip}>{({ payload }) => <TooltipPopup>{payload}</TooltipPopup>}</Tooltip>
     </>
   )

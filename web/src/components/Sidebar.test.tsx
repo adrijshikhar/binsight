@@ -54,6 +54,22 @@ describe('Sidebar - expanded', () => {
     expect(screen.queryByRole('status', { name: /Stream:/ })).toBeNull()
   })
 
+  it('names exceptional file status and remote origin', () => {
+    const props = defaultProps()
+    props.files = [{ ...baseFile, anomaly_count: 3, remote: true }]
+    wrap(<Sidebar {...props} />)
+    expect(screen.getByRole('button', { name: /mysql-bin\.000001.*3 anomalies.*remote/i })).toBeTruthy()
+  })
+
+  it('makes stream details keyboard reachable', async () => {
+    const props = defaultProps()
+    props.streamStatus = { state: 'reconnecting', file: 'mysql-bin.000001', pos: 1234, last_event_ts: 0, skipped_events: 2 }
+    wrap(<Sidebar {...props} />)
+    const status = screen.getByRole('status', { name: /stream: reconnecting/i })
+    expect(status.closest('[tabindex="0"]')).toBeTruthy()
+    expect(screen.getByText(/Stream: reconnecting/)).toBeTruthy()
+  })
+
   it('renders a file entry and fires onSelect on click', async () => {
     const props = defaultProps()
     await act(async () => {
@@ -144,6 +160,11 @@ describe('Sidebar - collapsed', () => {
     expect(button.getAttribute('aria-disabled')).toBe('true')
     await userEvent.setup().click(button)
     expect(props.onToggle).not.toHaveBeenCalled()
+  })
+
+  it('keeps the long rail in a named scroll region', () => {
+    wrap(<Sidebar {...defaultProps()} collapsed={true} />)
+    expect(screen.getByRole('region', { name: 'Files' }).className).toContain('overflow-y-auto')
   })
 
   it('renders the expand button', async () => {

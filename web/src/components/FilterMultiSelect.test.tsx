@@ -70,6 +70,37 @@ describe('FilterMultiSelect', () => {
     expect(onChange).toHaveBeenCalledWith([])
   })
 
+  it('opens from its named trigger and clears multiple selected values', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(<Harness initialValue={['alpha', 'beta']} onChange={onChange} />)
+    await user.click(screen.getByRole('button', { name: 'Show Database options' }))
+    expect(await screen.findByRole('option', { name: 'alpha' })).toBeTruthy()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Clear Database filters' }))
+    expect(onChange).toHaveBeenCalledWith([])
+  })
+
+  it('keeps a long selection recoverable and allows adding and removing it', async () => {
+    const user = userEvent.setup()
+    const name = 'database_'.repeat(7) + 'x'
+    render(<Harness initialValue={[name]} options={[name, 'another']} />)
+    expect(screen.getByText(name).getAttribute('title')).toBe(name)
+    expect(screen.getByRole('button', { name: `Remove ${name}` })).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Show Database options' }))
+    await user.click(await screen.findByRole('option', { name: 'another' }))
+    expect(await screen.findByRole('option', { name })).toBeTruthy()
+    await user.click(screen.getByRole('option', { name }))
+    expect(screen.getByTitle('another')).toBeTruthy()
+  })
+
+  it('shows an empty list when there are no options', async () => {
+    const user = userEvent.setup()
+    render(<Harness options={[]} />)
+    await user.click(screen.getByRole('button', { name: 'Show Database options' }))
+    expect(await screen.findByText('No options found.')).toBeTruthy()
+  })
+
   it('shows no-results state when search does not match', async () => {
     const user = userEvent.setup()
     render(<Harness options={['alpha', 'beta']} label="Database" summaryNoun="dbs" />)
