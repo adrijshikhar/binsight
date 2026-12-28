@@ -64,7 +64,7 @@ export const DOCS_NAVIGATION: DocSection[] = [
         title: 'Row-Image Diffs',
         slug: 'diffs',
         href: '/docs/diffs',
-        description: 'Visual side-by-side and unified diffs for UPDATE, INSERT, and DELETE rows.',
+        description: 'Compare before and after values for row events in Details.',
       },
       {
         title: 'Hex Forensic Inspector',

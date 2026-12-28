@@ -1,0 +1,474 @@
+---
+import { barWidth, initialIndex, markerX, sample } from '../data/sample';
+
+const initial = sample[initialIndex];
+const plotWidth = barWidth * sample.length;
+const ticks = new Set([0, 10, 20, 30, initialIndex]);
+const legend = [
+  { label: 'Query', className: 'query' },
+  { label: 'Insert', className: 'insert' },
+  { label: 'Update', className: 'update' },
+  { label: 'Delete', className: 'delete' },
+  { label: 'Other', className: 'other' },
+];
+const kind = (type: string) => {
+  if (type === 'QUERY') return 'query';
+  if (type.startsWith('WRITE')) return 'insert';
+  if (type.startsWith('UPDATE')) return 'update';
+  if (type.startsWith('DELETE')) return 'delete';
+  return 'other';
+};
+---
+
+<figure class="sample-card" data-risk={initial.risk}>
+  <div class="sample-header">
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h5" />
+    </svg>
+    <span>mysql-8.0-full-metadata.binlog</span>
+    <span class="sample-count">{sample.length} events</span>
+  </div>
+
+  <div class="legend">
+    <strong id="size-heading">Event size by binlog position</strong>
+    <div class="keys">
+      {legend.map(({ label, className }) => (
+        <span class={className}>{label}</span>
+      ))}
+    </div>
+  </div>
+  <div class="graph">
+    <div class="scale" aria-hidden="true">
+      <span>600 B</span>
+      <span>300 B</span>
+      <span>0 B</span>
+    </div>
+    <div class="plot" role="img" aria-label="Sample event in file order" aria-describedby="size-heading">
+      <svg
+        viewBox={`0 0 ${plotWidth} 700`}
+        width="100%"
+        height="100%"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <path d={`M0 100H${plotWidth} M0 400H${plotWidth} M0 700H${plotWidth}`} class="lines" />
+        <rect id="band" x={initialIndex * barWidth} width={barWidth} height="700" />
+        <g id="bars">
+          {sample.map(({ position, bytes, type }, i) => (
+            <rect
+              x={i * barWidth + 2}
+              width={barWidth - 4}
+              y={700 - bytes}
+              height={bytes}
+              rx="2"
+              class={kind(type)}
+            >
+              <title>Position {position} · {type} · {bytes} B</title>
+            </rect>
+          ))}
+        </g>
+        <path id="guide" d={`M${(initialIndex + 0.5) * barWidth} 0V700`} />
+      </svg>
+      <svg class="marker" aria-hidden="true">
+        <svg
+          id="pin"
+          x={markerX(initialIndex)}
+          width="16"
+          height="16"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 3 2 21h20L12 3M12 10v4m0 3v.5" />
+        </svg>
+        <circle id="dot" r="3.5" cy="16" cx={markerX(initialIndex)} />
+      </svg>
+      <div class="ticks" aria-hidden="true">
+        {sample.map(({ position }, i) =>
+          ticks.has(i) ? <span class:list={{ selected: i === initialIndex }}>{position}</span> : <i />,
+        )}
+      </div>
+    </div>
+  </div>
+  <figcaption class="inspector">
+    <div class="details">
+      <div class="row">
+        <span class="severity">
+          <svg
+            class="severity-icon"
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="16"
+            height="16"
+            stroke="currentColor"
+            fill="none"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M12 3 2 21h20L12 3M12 10v4m0 3v.5" />
+          </svg>
+          <strong id="level">{initial.risk} severity</strong>
+        </span>
+        <code id="statement" translate="no">
+          {initial.label}
+        </code>
+      </div>
+      <div class="position-info">
+        <span class="position-label">
+          Pos<span>ition</span>
+        </span>{' '}
+        <span class="metadata">{initial.metadata}</span>
+      </div>
+    </div>
+    <div class="steppers" hidden>
+      <button type="button" aria-label="Previous event">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m15 6-6 6 6 6" />
+        </svg>
+      </button>
+      <button type="button" aria-label="Next event">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m9 6 6 6-6 6" />
+        </svg>
+      </button>
+    </div>
+  </figcaption>
+</figure>
+
+<style>
+  .sample-card {
+    --other-color: #77869b;
+    --mark: var(--site-blue);
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--site-surface);
+    border: 1px solid var(--site-edge);
+    border-radius: 12px;
+  }
+
+  .sample-header {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 54px;
+    padding: 12px clamp(12px, 1.6vw, 23px);
+    border-bottom: 1px solid var(--site-line);
+    color: var(--site-sub);
+    font: clamp(11px, 0.97vw, 14px)/1.4 var(--site-mono);
+    overflow-wrap: anywhere;
+  }
+
+  .sample-header svg,
+  .severity-icon {
+    flex: none;
+  }
+
+  .sample-header svg {
+    color: var(--site-blue);
+  }
+  .sample-count {
+    margin-left: auto;
+    white-space: nowrap;
+    color: var(--site-muted);
+  }
+  .sample-card[data-risk='High'] {
+    --mark: var(--site-rose);
+  }
+  .sample-card[data-risk='Medium'] {
+    --mark: var(--site-amber);
+  }
+  .sample-card[data-risk='Low'] {
+    --mark: var(--site-muted);
+  }
+  .legend,
+  .keys,
+  .legend span,
+  .row,
+  .steppers,
+  .severity {
+    display: flex;
+    align-items: center;
+  }
+  .legend {
+    padding: 15px 22px 0;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    font-size: 13px;
+    color: var(--site-sub);
+  }
+  .legend strong {
+    margin-right: auto;
+    color: var(--site-fg);
+    font-size: 14px;
+  }
+  .keys {
+    flex: 1 0 auto;
+    gap: 10px;
+    justify-content: space-between;
+  }
+  .legend span {
+    gap: 5px;
+  }
+  .legend span::before {
+    content: '';
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--series);
+  }
+  .query {
+    --series: var(--site-purple);
+  }
+  .insert {
+    --series: var(--site-green);
+  }
+  .update {
+    --series: var(--site-amber);
+  }
+  .delete {
+    --series: var(--site-rose);
+  }
+  .other {
+    --series: var(--other-color);
+  }
+  #bars rect {
+    fill: var(--series);
+  }
+  .graph {
+    --plot-height: clamp(126px, 10.6vw, 164px);
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 12px;
+    margin: 30px 24px 42px 20px;
+    font: 12px/1 var(--site-mono);
+    color: var(--site-muted);
+  }
+  .plot {
+    position: relative;
+    height: var(--plot-height);
+  }
+  .plot[role='slider'] {
+    cursor: crosshair;
+    touch-action: pan-y;
+  }
+  .scale {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: right;
+    margin-bottom: -6px;
+  }
+  .scale span:first-child {
+    margin-top: calc(var(--plot-height) / 7 - 6px);
+  }
+  .lines,
+  #guide {
+    vector-effect: non-scaling-stroke;
+    fill: none;
+    stroke: var(--site-line);
+  }
+  #guide {
+    stroke: var(--mark);
+    stroke-width: 1.5px;
+  }
+  #band {
+    fill: var(--site-fg);
+    fill-opacity: 0.07;
+  }
+  .marker {
+    position: absolute;
+    left: -8px;
+    top: -16px;
+    width: 100%;
+    height: 16px;
+    color: var(--mark);
+    pointer-events: none;
+    overflow: visible;
+  }
+  #dot {
+    fill: currentColor;
+    transform: translateX(8px);
+  }
+  .sample-card[data-risk=''] #pin,
+  .sample-card:not([data-risk='']) #dot {
+    display: none;
+  }
+  .ticks {
+    display: grid;
+    position: absolute;
+    inset: 100% 0 auto;
+    padding-top: 11px;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    pointer-events: none;
+  }
+  .ticks span {
+    justify-self: center;
+    width: max-content;
+  }
+  .ticks span.selected {
+    color: var(--mark);
+    background: color-mix(in srgb, var(--mark) 14%, var(--site-bg));
+    padding: 4px;
+    margin: -4px;
+    border-radius: 4px;
+  }
+  .sample-card .inspector {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: var(--site-panel);
+    border-top: 1px solid var(--site-line);
+    padding: 16px 21px;
+  }
+  .row {
+    gap: 12px;
+    font-size: 14px;
+    min-height: 22px;
+  }
+  .severity {
+    gap: 5px;
+    color: var(--mark);
+    white-space: nowrap;
+  }
+  .sample-card[data-risk=''] .severity {
+    display: none;
+  }
+  .position-info {
+    color: var(--site-muted);
+    white-space: nowrap;
+    font: 13px/20px var(--site-mono);
+    margin-top: 5px;
+  }
+  .steppers[hidden] {
+    display: none;
+  }
+  .steppers {
+    gap: 6px;
+  }
+  .steppers button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--site-edge);
+    background: var(--site-surface);
+    border-radius: 6px;
+    color: var(--site-sub);
+  }
+  .steppers button:hover:enabled {
+    color: var(--site-blue);
+    border-color: var(--site-blue);
+  }
+  .steppers button:disabled {
+    opacity: 0.4;
+  }
+  .steppers svg {
+    width: 17px;
+    height: 17px;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    fill: none;
+  }
+  @media (min-width: 841px) and (max-width: 1130px), (max-width: 520px) {
+    .legend {
+      padding: 15px 14px 0;
+      gap: 6px;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+    .keys {
+      gap: 6px;
+    }
+    .legend span {
+      gap: 4px;
+    }
+    .graph {
+      margin: 26px 18px 38px 12px;
+      gap: 7px;
+    }
+    .sample-card .inspector {
+      padding: 12px 14px;
+    }
+    .row {
+      font-size: 12px;
+      gap: 8px;
+    }
+    .position-info {
+      font-size: 12px;
+    }
+  }
+  @media (max-width: 840px) {
+    .steppers button {
+      width: 44px;
+      height: 44px;
+    }
+  }
+  @media (max-width: 555px), (min-width: 841px) and (max-width: 965px) {
+    .row {
+      flex-direction: column;
+      gap: 2px;
+      align-items: flex-start;
+      justify-content: center;
+      min-height: calc(3em + 2px);
+    }
+    .position-info {
+      margin-top: 3px;
+    }
+
+    .sample-card .inspector {
+      padding: 12px;
+    }
+  }
+  @media (max-width: 370px) {
+    .position-label span {
+      display: none;
+    }
+    .legend {
+      padding-inline: 9px;
+    }
+    .legend span::before {
+      width: 7px;
+      height: 7px;
+    }
+    .steppers {
+      gap: 4px;
+    }
+
+    .sample-card .inspector {
+      padding-inline: 8px;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .sample-header {
+      gap: 7px;
+      min-height: 44px;
+    }
+  }
+  @media (max-width: 387px) {
+    .sample-header svg {
+      display: none;
+    }
+  }
+</style>
