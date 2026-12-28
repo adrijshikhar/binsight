@@ -1,8 +1,10 @@
 package store
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // ErrFileNotFound is returned by Metrics when the file id does not exist, so
@@ -136,9 +138,6 @@ func (s *Store) Metrics(fileID int64) (*FileMetrics, error) {
 	m.EventsPerSec = float64(m.Events) / float64(denom)
 	m.BytesPerSec = float64(m.EventSize.Total) / float64(denom)
 
-	if err := s.metricsByType(fileID, m); err != nil {
-		return nil, fmt.Errorf("metricsByType: %w", err)
-	}
 	if err := s.metricsLargestEvents(fileID, m); err != nil {
 		return nil, fmt.Errorf("metricsLargestEvents: %w", err)
 	}
@@ -152,23 +151,6 @@ func (s *Store) Metrics(fileID int64) (*FileMetrics, error) {
 		return nil, fmt.Errorf("metricsSeries: %w", err)
 	}
 	return m, nil
-}
-
-func (s *Store) metricsByType(fileID int64, m *FileMetrics) error {
-	rows, err := s.DB.Query(`SELECT type_name, count(*), COALESCE(sum(size),0)
-		FROM events WHERE file_id=? GROUP BY type_name ORDER BY sum(size) DESC, type_name`, fileID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var t TypeBytes
-		if err := rows.Scan(&t.TypeName, &t.Events, &t.Bytes); err != nil {
-			return err
-		}
-		m.ByType = append(m.ByType, t)
-	}
-	return rows.Err()
 }
 
 func (s *Store) metricsLargestEvents(fileID int64, m *FileMetrics) error {
@@ -256,8 +238,7 @@ func (s *Store) metricsSeries(fileID int64, m *FileMetrics) error {
 	if width < 1 {
 		width = 1
 	}
-	// Group by (bucket, type_name) so each bucket carries the full per-type
-	// breakdown; the coarse DML/Query/Other bands are derived in Go.
+	// One grouping supplies both the time series and file-wide type totals.
 	rows, err := s.DB.Query(`SELECT (ts-?)/? AS b, type_name, count(*), COALESCE(sum(size),0)
 		FROM events WHERE file_id=? GROUP BY b, type_name ORDER BY b`, m.FirstTS, width, fileID)
 	if err != nil {
@@ -271,12 +252,22 @@ func (s *Store) metricsSeries(fileID int64, m *FileMetrics) error {
 	}
 	var order []int64
 	buckets := map[int64]*Bucket{}
+	typeIndex := map[string]int{}
 	for rows.Next() {
 		var b, count, bytes int64
 		var typeName string
 		if err := rows.Scan(&b, &typeName, &count, &bytes); err != nil {
 			return err
 		}
+		i, ok := typeIndex[typeName]
+		if !ok {
+			i = len(m.ByType)
+			typeIndex[typeName] = i
+			m.ByType = append(m.ByType, TypeBytes{TypeName: typeName})
+		}
+		m.ByType[i].Events += count
+		m.ByType[i].Bytes += bytes
+
 		bk := buckets[b]
 		if bk == nil {
 			bk = &Bucket{T: m.FirstTS + b*width, ByType: map[string]int64{}}
@@ -301,5 +292,8 @@ func (s *Store) metricsSeries(fileID int64, m *FileMetrics) error {
 	for _, b := range order {
 		m.Series = append(m.Series, *buckets[b])
 	}
+	slices.SortFunc(m.ByType, func(a, b TypeBytes) int {
+		return cmp.Or(cmp.Compare(b.Bytes, a.Bytes), cmp.Compare(a.TypeName, b.TypeName))
+	})
 	return nil
 }

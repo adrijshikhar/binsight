@@ -2,6 +2,7 @@ package store
 
 import (
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -82,7 +83,7 @@ func assertStats(t *testing.T, label string, got Stats, wantMin, wantAvg, wantMa
 // ---- test cases ------------------------------------------------------------
 
 // TestMetricsEmptyFile verifies that an empty file (no events) returns all
-// zeros and nil/empty slices without panicking.
+// zeros and empty arrays without panicking.
 func TestMetricsEmptyFile(t *testing.T) {
 	s := newTestStore(t)
 	fid := seedMetricsFile(t, s, "/data/metrics_empty.bin")
@@ -114,8 +115,8 @@ func TestMetricsEmptyFile(t *testing.T) {
 	if m.Decode.Full != 0 || m.Decode.Partial != 0 || m.Decode.None != 0 || m.Decode.Errors != 0 {
 		t.Errorf("Decode = %+v, want all zeros", m.Decode)
 	}
-	if len(m.ByType) != 0 {
-		t.Errorf("ByType len = %d, want 0", len(m.ByType))
+	if m.ByType == nil || len(m.ByType) != 0 {
+		t.Errorf("ByType = %#v, want empty slice", m.ByType)
 	}
 	if len(m.LargestEvents) != 0 {
 		t.Errorf("LargestEvents len = %d, want 0", len(m.LargestEvents))
@@ -123,8 +124,58 @@ func TestMetricsEmptyFile(t *testing.T) {
 	if len(m.LargestTxns) != 0 {
 		t.Errorf("LargestTxns len = %d, want 0", len(m.LargestTxns))
 	}
-	if len(m.Series) != 0 {
-		t.Errorf("Series len = %d, want 0", len(m.Series))
+	if m.Series == nil || len(m.Series) != 0 {
+		t.Errorf("Series = %#v, want empty slice", m.Series)
+	}
+}
+
+func TestMetricsSeriesByType(t *testing.T) {
+	s := newTestStore(t)
+	fid := seedMetricsFile(t, s, "/data/metrics_series.bin")
+	seedMetricsEvents(t, s, []*EventRow{
+		{FileID: fid, Pos: 100, EndPos: 200, Size: 100, TS: 1000, TypeName: "audit"},
+		{FileID: fid, Pos: 200, EndPos: 220, Size: 20, TS: 1000, TypeName: "WRITE_ROWS_V2", RowsCount: 2},
+		{FileID: fid, Pos: 220, EndPos: 250, Size: 30, TS: 1000, TypeName: "WRITE_ROWS_V2", RowsCount: 3},
+		{FileID: fid, Pos: 250, EndPos: 290, Size: 40, TS: 1001, TypeName: "WRITE_ROWS_V2", RowsCount: 4},
+		{FileID: fid, Pos: 290, EndPos: 390, Size: 100, TS: 1001, TypeName: "QUERY"},
+	})
+
+	m := &FileMetrics{FirstTS: 1000, LastTS: 1001}
+	if err := s.metricsSeries(fid, m); err != nil {
+		t.Fatal(err)
+	}
+	wantTypes := []TypeBytes{
+		{TypeName: "QUERY", Events: 1, Bytes: 100},
+		{TypeName: "audit", Events: 1, Bytes: 100},
+		{TypeName: "WRITE_ROWS_V2", Events: 3, Bytes: 90},
+	}
+	if !reflect.DeepEqual(m.ByType, wantTypes) {
+		t.Errorf("ByType = %+v, want %+v", m.ByType, wantTypes)
+	}
+	wantSeries := []Bucket{
+		{T: 1000, Count: 3, Bytes: 150, DML: 2, Other: 1, ByType: map[string]int64{"audit": 1, "WRITE_ROWS_V2": 2}},
+		{T: 1001, Count: 2, Bytes: 140, DML: 1, Query: 1, ByType: map[string]int64{"QUERY": 1, "WRITE_ROWS_V2": 1}},
+	}
+	if !reflect.DeepEqual(m.Series, wantSeries) {
+		t.Errorf("Series = %+v, want %+v", m.Series, wantSeries)
+	}
+
+	counts, err := s.EventTypeCounts(fid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCounts := []TypeCount{
+		{TypeName: "WRITE_ROWS_V2", Count: 3, RowsTotal: 9},
+		{TypeName: "QUERY", Count: 1},
+		{TypeName: "audit", Count: 1},
+	}
+	if len(counts) != len(wantCounts) {
+		t.Fatalf("EventTypeCounts len = %d, want %d", len(counts), len(wantCounts))
+	}
+	for i, want := range wantCounts {
+		if *counts[i] != want {
+			t.Errorf("EventTypeCounts[%d] = %+v, want %+v", i, counts[i], want)
+		}
 	}
 }
 
