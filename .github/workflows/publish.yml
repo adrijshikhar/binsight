@@ -9,6 +9,10 @@ on:
       tag:
         description: 'Optional tag to release if triggering manually'
         required: false
+      homebrew_only:
+        description: 'Verify existing release assets and publish only the Homebrew cask'
+        type: boolean
+        default: false
 
 concurrency:
   group: publish-${{ github.ref }}
@@ -28,11 +32,12 @@ jobs:
     steps:
       - name: Determine Target Git Ref
         id: target
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-          else
-            TAG="${{ github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Expected a release tag such as v0.3.0" >&2
+            exit 1
           fi
           VERSION="${TAG#v}"
           echo "ref=$TAG" >> "$GITHUB_OUTPUT"
@@ -96,6 +101,7 @@ jobs:
           python3 scripts/smoke-artifact.py binary "$RUNNER_TEMP/binsight-smoke" "$RELEASE_VERSION"
 
       - name: Run GoReleaser
+        if: ${{ !inputs.homebrew_only }}
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
@@ -198,6 +204,8 @@ jobs:
     needs: verify-asset
     runs-on: macos-latest
     environment: release # Maintainer Approval Gate
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
       - name: Checkout Homebrew Tap
         uses: actions/checkout@v7
@@ -257,11 +265,14 @@ jobs:
 
           git -C tap diff Casks/binsight.rb
 
-      - name: Run Brew Audit
+      - name: Audit the generated cask
         env:
           HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          brew tap adrijshikhar/tap "$PWD/tap" --force 2>/dev/null || true
+          brew tap adrijshikhar/tap "$PWD/tap"
+          # A local tap clone only contains committed files. Audit the candidate before pushing it.
+          cp tap/Casks/binsight.rb "$(brew --repository adrijshikhar/tap)/Casks/binsight.rb"
+          brew trust --cask adrijshikhar/tap/binsight
           brew audit --cask --strict --online adrijshikhar/tap/binsight
           brew developer off 2>/dev/null || true
 
@@ -270,7 +281,7 @@ jobs:
           HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           brew install --cask --force adrijshikhar/tap/binsight
-          binsight version
+          test "$(binsight version)" = "binsight ${{ needs.verify-asset.outputs.version }}"
 
       - name: Commit and Push to Tap
         run: |
@@ -285,6 +296,7 @@ jobs:
           fi
 
   publish-docker:
+    if: ${{ !inputs.homebrew_only }}
     name: Gated Multi-Arch Docker Build & Push
     needs: verify-asset
     runs-on: ubuntu-latest
