@@ -8,11 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/adrijshikhar/binsight/internal/perftest"
 	"github.com/adrijshikhar/binsight/internal/store"
 )
 
@@ -189,22 +189,9 @@ func BenchmarkPerformanceReads(b *testing.B) {
 		}
 	} else {
 		// Reuse the same settled index as BenchmarkPerformanceSQL across all routes.
-		root, err := filepath.EvalSymlinks(os.Getenv("PERF_ROOT"))
-		if err != nil || !filepath.IsAbs(root) || root == string(filepath.Separator) {
-			b.Fatal("set PERF_ROOT to an absolute scratch directory")
-		}
-		path, err := filepath.EvalSymlinks(os.Getenv("PERF_DB"))
-		if err != nil || !filepath.IsAbs(path) || strings.Contains(path, "?") {
-			b.Fatal("set PERF_DB to an absolute scratch copy of the closed index")
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil || !filepath.IsLocal(rel) {
-			b.Fatal("PERF_DB must be inside PERF_ROOT")
-		}
-		for _, suffix := range []string{"-wal", "-shm"} {
-			if _, err := os.Stat(path + suffix); !os.IsNotExist(err) {
-				b.Fatalf("expected closed, checkpointed PERF_DB without %s", suffix)
-			}
+		path, err := perftest.DBPath()
+		if err != nil {
+			b.Fatal(err)
 		}
 		st, err = store.Open(path)
 		if err != nil {

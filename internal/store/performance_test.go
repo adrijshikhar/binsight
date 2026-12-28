@@ -5,9 +5,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/adrijshikhar/binsight/internal/perftest"
 )
 
 func TestPerformancePages(t *testing.T) {
@@ -37,26 +38,55 @@ func TestPerformancePages(t *testing.T) {
 	}
 }
 
+func TestPerformanceDBPath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	path := filepath.Join(root, "index.db")
+	if err := os.WriteFile(path, []byte("scratch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(dir, db string, valid bool) {
+		t.Helper()
+		t.Setenv("PERF_ROOT", dir)
+		t.Setenv("PERF_DB", db)
+		if got, err := perftest.DBPath(); (err == nil) != valid {
+			t.Fatalf("root=%q db=%q got %q, %v, want valid=%v", dir, db, got, err, valid)
+		}
+	}
+	check(root, path, true)
+	check(t.TempDir(), path, false)
+	check(root, root, false)
+	for link, target := range map[string]string{"root-link": root, "db-link": path, filepath.Join(root, "alias"): path} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("root-link", path, false)
+	check(root, "db-link", false)
+	check(root, filepath.Join(root, "alias"), false)
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		sidecar := path + suffix
+		if err := os.Symlink("missing", sidecar); err != nil {
+			t.Fatal(err)
+		}
+		check(root, path, false)
+		if err := os.Remove(sidecar); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(path, filepath.Join(root, "other.db")); err != nil {
+		t.Fatal(err)
+	}
+	check(root, path, false)
+}
+
 func BenchmarkPerformanceSQL(b *testing.B) {
 	if os.Getenv("PERF_DB") == "" {
 		b.Skip("set PERF_DB, PERF_ROOT and PERF_FILE")
 	}
-	root, err := filepath.EvalSymlinks(os.Getenv("PERF_ROOT"))
-	if err != nil || !filepath.IsAbs(root) || root == string(filepath.Separator) {
-		b.Fatal("set PERF_ROOT to an absolute scratch directory")
-	}
-	path, err := filepath.EvalSymlinks(os.Getenv("PERF_DB"))
-	if err != nil || !filepath.IsAbs(path) || strings.Contains(path, "?") {
-		b.Fatal("set PERF_DB to an absolute scratch copy of the closed index")
-	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil || !filepath.IsLocal(rel) {
-		b.Fatal("PERF_DB must be inside PERF_ROOT")
-	}
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if _, err := os.Stat(path + suffix); !os.IsNotExist(err) {
-			b.Fatalf("expected closed, checkpointed PERF_DB without %s", suffix)
-		}
+	path, err := perftest.DBPath()
+	if err != nil {
+		b.Fatal(err)
 	}
 	s, err := Open(path)
 	if err != nil {
