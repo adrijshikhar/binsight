@@ -32,21 +32,27 @@ export default function FaqList() {
   useEffect(() => {
     // Motion measures the open panel by restoring scrollY. Wait for anchor navigation
     // to settle before replacing the native disclosure controls.
+    const list = fallback.current!;
     let timer: number;
     const schedule = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        window.removeEventListener('scroll', schedule);
-        const items = Array.from(fallback.current!.querySelectorAll('details'));
+        // Keep the native controls mounted until keyboard focus leaves the list.
+        if (list.matches(':focus-within')) return;
+        cleanup();
+        const items = Array.from(list.querySelectorAll('details'));
         setInitial(items.flatMap((item, i) => item.open ? [i] : []));
       }, 120);
     };
-    schedule();
-    window.addEventListener('scroll', schedule, { passive: true });
-    return () => {
+    const cleanup = () => {
+      list.removeEventListener('focusout', schedule);
       window.removeEventListener('scroll', schedule);
       window.clearTimeout(timer);
     };
+    schedule();
+    list.addEventListener('focusout', schedule);
+    window.addEventListener('scroll', schedule, { passive: true });
+    return cleanup;
   }, []);
 
   if (!initial) {

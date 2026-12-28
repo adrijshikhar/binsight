@@ -41,7 +41,7 @@ const headings = [
 
   <h2 id="unaltered-columns">Expand unchanged NULL values</h2>
   <p>
-    When two or more columns in a row contain <code>NULL</code> both before and after the update,
+    When two or more columns display <code>NULL</code> both before and after the update,
     Binsight groups them at the bottom of the table. In the sample, select
     <strong>Show 13 columns with NULL values</strong> to expand the group. Select
     <strong>Hide</strong> to collapse it again. Other unchanged columns stay visible.
@@ -49,7 +49,11 @@ const headings = [
 
   <h2 id="null-handling">Read empty and missing values</h2>
   <p>
-    <code>NULL</code> represents a null value. Strings appear in quotes, so <code>"NULL"</code>
+    With <code>MINIMAL</code> or <code>NOBLOB</code>, Binsight can display <code>NULL</code> for a column the
+    log omitted. Check which columns were logged before concluding that a write set a value to SQL <code>NULL</code>.
+  </p>
+  <p>
+    Strings appear in quotes, so <code>"NULL"</code>
     is text and <code>""</code> is an empty string. A numeric zero appears as <code>0</code>.
     <code>Missing</code> means the inspector has no value for that side of the comparison.
   </p>

@@ -43,9 +43,12 @@ export function setupChart(stage: HTMLElement) {
 
   function select(i: number) {
     selected = Math.max(0, Math.min(i, last));
+    const focused = document.activeElement;
     prev.disabled = selected === 0;
     next.disabled = selected === last;
     show(selected);
+    if (focused === prev && prev.disabled) next.focus();
+    if (focused === next && next.disabled) prev.focus();
   }
 
   function indexAt(event: MouseEvent) {
