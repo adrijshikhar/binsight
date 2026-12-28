@@ -3,6 +3,22 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/adrijshikhar/binsight/compare/v0.2.1...v0.3.0) (2026-12-28)
+
+
+### Features
+
+* redesign the desktop binlog investigation workbench ([#47](https://github.com/adrijshikhar/binsight/issues/47)) ([6097be3](https://github.com/adrijshikhar/binsight/commit/6097be3c946c27add8eddd69333286aeb1f25d6d))
+* support separate API and UI builds and refresh investigation views ([#48](https://github.com/adrijshikhar/binsight/issues/48)) ([cf7773f](https://github.com/adrijshikhar/binsight/commit/cf7773fcab96ebf63c6f5cd70327de5233572792))
+* **website:** explore binlog events in the hero and refresh navigation ([#52](https://github.com/adrijshikhar/binsight/issues/52)) ([ab5b172](https://github.com/adrijshikhar/binsight/commit/ab5b172e785f86d0fce13a52e3b24e86bc32c415))
+
+
+### Bug Fixes
+
+* recover missed index updates and protect transaction and SQL evidence ([#49](https://github.com/adrijshikhar/binsight/issues/49)) ([ea166ad](https://github.com/adrijshikhar/binsight/commit/ea166add08c619d7385017b13f872c45f1092a63))
+* **security:** resolve dependabot vulnerabilities in vitess, astro, and vite ([#34](https://github.com/adrijshikhar/binsight/issues/34)) ([0285949](https://github.com/adrijshikhar/binsight/commit/02859495b420b0990f2baa49275f4a90ed90b8ea))
+* **web:** smooth sidebar and inspector transitions and stabilize loading states ([#50](https://github.com/adrijshikhar/binsight/issues/50)) ([c78b75b](https://github.com/adrijshikhar/binsight/commit/c78b75b450dd28f6ac2a7b5ae8af01181ba90ee7))
+
 ## [0.2.1](https://github.com/adrijshikhar/binsight/compare/v0.2.0...v0.2.1) (2026-09-12)
 
 
