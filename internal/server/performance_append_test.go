@@ -1,7 +1,9 @@
 package server
 
 import (
+	"flag"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,13 +73,13 @@ func replayTail(tb testing.TB, path string, cuts []int64) []*store.File {
 }
 
 type tailMetrics struct {
-	b          *testing.B
-	mix        bool
-	cuts       performanceAppend
-	waits      int64
-	wait, read time.Duration
-	reads      int
-	scans      [2]time.Duration
+	b                  *testing.B
+	mix                bool
+	cuts               performanceAppend
+	waits              int64
+	wait, read, events time.Duration
+	reads              int
+	scans              [2]time.Duration
 }
 
 func runTail(tb testing.TB, path string, cuts []int64, metrics *tailMetrics) []*store.File {
@@ -192,7 +194,7 @@ func (m *tailMetrics) scan(srv *Server, id int64, stage int) performanceSignals 
 	b := m.b
 	h := srv.Handler()
 	before := srv.store.DB.Stats()
-	var readStart, readEnd time.Time
+	var readStart, readEnd, eventStart, eventEnd time.Time
 	var readErr error
 	done := make(chan struct{})
 	b.StartTimer()
@@ -200,7 +202,13 @@ func (m *tailMetrics) scan(srv *Server, id int64, stage int) performanceSignals 
 		go func() {
 			defer close(done)
 			readStart = time.Now()
-			_, readErr = overviewMix(h, id)
+			_, readErr = overviewMix(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/events" {
+					eventStart = time.Now()
+					defer func() { eventEnd = time.Now() }()
+				}
+				h.ServeHTTP(w, r)
+			}), id)
 			readEnd = time.Now()
 		}()
 	}
@@ -212,9 +220,10 @@ func (m *tailMetrics) scan(srv *Server, id int64, stage int) performanceSignals 
 		if readErr != nil {
 			b.Fatal(readErr)
 		}
-		if !readStart.Before(signals.start.Add(signals.scan)) || !readEnd.After(signals.start) {
-			b.Fatal("foreground read missed append")
+		if !eventStart.Before(signals.start.Add(signals.scan)) || !eventEnd.After(signals.start) {
+			b.Fatal("foreground /api/events request missed append")
 		}
+		m.events += eventEnd.Sub(eventStart)
 		m.read += readEnd.Sub(readStart)
 		m.reads++
 	}
@@ -255,6 +264,10 @@ func appendCuts(b *testing.B, path string) performanceAppend {
 func BenchmarkPerformanceAppend(b *testing.B) {
 	path := os.Getenv("PERF_FILE")
 	c := appendCuts(b, path)
+	// Each subbenchmark retains its prefix and index until cleanup.
+	if flag.Lookup("test.benchtime").Value.String() != "1x" {
+		b.Fatal("append replay requires -benchtime=1x")
+	}
 	for _, tc := range []struct {
 		name string
 		cuts []int64
@@ -268,19 +281,17 @@ func BenchmarkPerformanceAppend(b *testing.B) {
 				b.StopTimer()
 				b.ResetTimer()
 				m := tailMetrics{b: b, mix: mode == "overview", cuts: c}
-				for range b.N {
-					runTail(b, path, tc.cuts, &m)
-				}
-				n := float64(b.N)
+				runTail(b, path, tc.cuts, &m)
 				b.ReportMetric(0, "fallbacks/op")
-				b.ReportMetric(float64(m.waits)/n, "db-waits/op")
-				b.ReportMetric(float64(m.wait)/n, "db-wait-ns/op")
+				b.ReportMetric(float64(m.waits), "db-waits/op")
+				b.ReportMetric(float64(m.wait), "db-wait-ns/op")
 				if m.reads > 0 {
 					b.ReportMetric(float64(m.read)/float64(m.reads), "ns/overview")
+					b.ReportMetric(float64(m.events)/float64(m.reads), "ns/events")
 				}
 				if len(tc.cuts) == 3 {
-					b.ReportMetric(float64(m.scans[0])/n, "partial-ns/op")
-					b.ReportMetric(float64(m.scans[1])/n, "completion-ns/op")
+					b.ReportMetric(float64(m.scans[0]), "partial-ns/op")
+					b.ReportMetric(float64(m.scans[1]), "completion-ns/op")
 				}
 			})
 		}
