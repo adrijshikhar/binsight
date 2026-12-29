@@ -2,6 +2,7 @@ import {
   Braces,
   FileText,
   LayoutDashboard,
+  ChartNoAxesCombined,
   Layers,
   List,
   PanelLeft,
@@ -14,10 +15,11 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { fmtBytes } from '../lib/format'
-import type { BinlogFile, StreamStatus } from '../lib/types'
+import type { BinlogFile, FindingsStatus, StreamStatus } from '../lib/types'
 
 const VIEWS = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Dashboards', icon: LayoutDashboard },
+  { id: 'overview', label: 'Overview', icon: ChartNoAxesCombined },
   { id: 'events', label: 'Events', icon: List },
   { id: 'txns', label: 'Transactions', icon: Layers },
   { id: 'tables', label: 'Tables', icon: Table2 },
@@ -44,6 +46,14 @@ function BrandMark() {
   )
 }
 
+function findingsLabel(status?: FindingsStatus['status'], count?: number) {
+  if (status === 'error') return 'Unavailable'
+  if (status === 'stale') return 'Out of date'
+  if (status === 'loading') return 'Checking…'
+  if (status === 'partial') return count ? `Partial · ${count}` : 'Partial'
+  return count || null
+}
+
 export interface SidebarProps {
   files: BinlogFile[]
   activeId: number
@@ -58,7 +68,7 @@ export interface SidebarProps {
   onArchitecture?: () => void
   streamStatus?: StreamStatus
   indexConnection?: 'connecting' | 'connected' | 'reconnecting'
-  findingsState?: import('../lib/types').FindingsStatus
+  findingsState?: FindingsStatus
   findingsCount?: number
 }
 
@@ -78,9 +88,10 @@ export default function Sidebar({
   findingsState,
   findingsCount,
 }: SidebarProps) {
-  const anomalyCount = findingsState
-    ? (findingsCount ?? 0)
-    : (files.find((file) => file.id === activeId)?.anomaly_count ?? 0)
+  const activeFile = files.find((file) => file.id === activeId)
+  const labelForFindings = findingsState
+    ? findingsLabel(findingsState.status, findingsCount)
+    : findingsLabel(activeFile?.findings_status, activeFile?.anomaly_count)
   const collapsed = targetCollapsed && !moving
   const toggleLabel = targetCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
   return (
@@ -125,15 +136,14 @@ export default function Sidebar({
               >
                 <Icon size={16} aria-hidden="true" />
                 {!collapsed && <span>{label}</span>}
-                {!collapsed &&
-                  id === 'anomalies' &&
-                  (findingsState?.status === 'error' || findingsState?.status === 'stale' ? (
-                    <span className="workspace-view-count">
-                      {findingsState.status === 'error' ? 'Unavailable' : 'Out of date'}
-                    </span>
-                  ) : findingsState?.status !== 'loading' && anomalyCount > 0 ? (
-                    <span className="workspace-view-count">{anomalyCount}</span>
-                  ) : null)}
+                {!collapsed && id === 'anomalies' && labelForFindings && (
+                  <span
+                    className="workspace-view-count"
+                    title={findingsState?.updated_at ?? activeFile?.findings_updated_at}
+                  >
+                    {labelForFindings}
+                  </span>
+                )}
               </a>
             )
             return collapsed ? (
@@ -180,7 +190,11 @@ export default function Sidebar({
                             {file.state}
                           </span>
                           {file.remote && <span>remote</span>}
-                          {!!file.anomaly_count && !onViewChange && <span>{file.anomaly_count}</span>}
+                          {!onViewChange && (
+                            <span title={file.findings_updated_at}>
+                              {findingsLabel(file.findings_status, file.anomaly_count)}
+                            </span>
+                          )}
                           <span className="workspace-file-size">{fmtBytes(file.size)}</span>
                         </span>
                       </span>

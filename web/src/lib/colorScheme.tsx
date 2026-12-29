@@ -56,7 +56,7 @@ export function applySchemeToDOM(resolved: 'dark' | 'light') {
   document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', resolved)
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', resolved === 'dark' ? '#141516' : '#ffffff')
+    ?.setAttribute('content', resolved === 'dark' ? '#010102' : '#f5f7fb')
   if (resolved === 'dark') {
     root.classList.add('dark')
   } else {

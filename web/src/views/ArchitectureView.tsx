@@ -74,7 +74,7 @@ function ArchitectureOverview({ onOpenSettings }: ArchitectureProps) {
           <p>Choose adapters for indexing, event details and comparison.</p>
         </div>
         {onOpenSettings && (
-          <Button variant="outline" onClick={onOpenSettings}>
+          <Button data-labeled variant="outline" onClick={onOpenSettings}>
             <Settings2 aria-hidden="true" />
             Adapters & roles
           </Button>

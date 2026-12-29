@@ -51,7 +51,7 @@ describe('colorScheme', () => {
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.classList.remove('dark')
     document.head.innerHTML =
-      '<meta name="theme-color" content="#141516"><meta name="color-scheme" content="dark light">'
+      '<meta name="theme-color" content="#010102"><meta name="color-scheme" content="dark light">'
   })
 
   it('defaults to dark when preference is absent or invalid', () => {
@@ -145,7 +145,7 @@ describe('colorScheme', () => {
     Object.assign(store, saved)
     window.matchMedia = vi.fn().mockReturnValue({ matches: systemDark })
     document.head.innerHTML =
-      '<meta name="theme-color" content="#141516"><meta name="color-scheme" content="dark light">'
+      '<meta name="theme-color" content="#010102"><meta name="color-scheme" content="dark light">'
     const script = indexHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1]
     expect(script).toBeTruthy()
     window.eval(script!)
@@ -153,7 +153,7 @@ describe('colorScheme', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(expected === 'dark')
     expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(expected)
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      expected === 'dark' ? '#141516' : '#ffffff',
+      expected === 'dark' ? '#010102' : '#f5f7fb',
     )
   })
 
@@ -174,7 +174,7 @@ describe('colorScheme', () => {
 
   it('updates browser surfaces when the preference changes', async () => {
     document.head.innerHTML =
-      '<meta name="theme-color" content="#141516"><meta name="color-scheme" content="dark light">'
+      '<meta name="theme-color" content="#010102"><meta name="color-scheme" content="dark light">'
     render(
       <ColorSchemeProvider>
         <TestConsumer />
@@ -182,7 +182,7 @@ describe('colorScheme', () => {
     )
     await userEvent.click(screen.getByText('Set Light'))
     expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe('light')
-    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#ffffff')
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#f5f7fb')
   })
 
   it('follows system changes in auto and cross-tab preference changes', () => {

@@ -112,7 +112,7 @@ func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.D
 		// offset > 4. (src.Offset > 4 takes the true-seek decodeResume path.)
 		count := 0
 		var runPos uint64 = 4 // running stream offset; the first event (FDE) is at 4
-		err := p.ParseFile(src.Path, 4, func(be *replication.BinlogEvent) error {
+		onEvent := func(be *replication.BinlogEvent) error {
 			select {
 			case <-ctx.Done():
 				return errStop
@@ -149,7 +149,14 @@ func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.D
 				return errStop
 			}
 			return nil
-		})
+		}
+		var err error
+		if src.File != nil {
+			// The verified prefix already includes the four magic bytes.
+			err = p.ParseReader(io.NewSectionReader(src.File, adapter.BinlogHeaderEnd, 1<<63-1-adapter.BinlogHeaderEnd), onEvent)
+		} else {
+			err = p.ParseFile(src.Path, adapter.BinlogHeaderEnd, onEvent)
+		}
 		if err != nil && !isStop(err) {
 			st.errCh <- err
 			return

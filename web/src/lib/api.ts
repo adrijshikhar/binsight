@@ -1,3 +1,5 @@
+import type { EvidenceRef } from './dashboard'
+
 import { parseExactJSON } from './format'
 import { apiUrl } from './apiUrl'
 import type {
@@ -8,6 +10,7 @@ import type {
   EventDetail,
   EventPage,
   FileMetrics,
+  FindingsResult,
   HexResult,
   Settings,
   Severity,
@@ -17,6 +20,13 @@ import type {
   TypeCount,
   EventRow,
 } from './types'
+
+function evidencePath(file: number, pos: number, ref?: EvidenceRef, suffix = '') {
+  const path = '/api/events/' + (ref?.file_id ?? file) + '/' + (ref?.offset ?? pos) + suffix
+  if (!ref) return path
+  const { index_generation, index_revision, event_id } = ref
+  return path + (suffix.includes('?') ? '&' : '?') + new URLSearchParams({ index_generation, index_revision, event_id })
+}
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(apiUrl(path))
@@ -67,14 +77,15 @@ export function eventQueryString(q: EventQuery): string {
 export const api = {
   files: () => get<BinlogFile[]>('/api/files'),
   events: (q: EventQuery) => get<EventPage>(`/api/events?${eventQueryString(q)}`),
-  detail: (file: number, pos: number) => getDetail(`/api/events/${file}/${pos}`),
-  hex: (file: number, pos: number, off = 0, len = 0) =>
-    get<HexResult>(`/api/events/${file}/${pos}/hex?off=${off}&len=${len}`),
-  diff: (file: number, pos: number) => get<DiffResult>(`/api/events/${file}/${pos}/diff`),
+  detail: (file: number, pos: number, ref?: EvidenceRef) => getDetail(evidencePath(file, pos, ref)),
+  hex: (file: number, pos: number, off = 0, len = 0, ref?: EvidenceRef) =>
+    get<HexResult>(evidencePath(file, pos, ref, `/hex?off=${off}&len=${len}`)),
+  diff: (file: number, pos: number, ref?: EvidenceRef) => get<DiffResult>(evidencePath(file, pos, ref, '/diff')),
   typeCounts: (file: number) => get<TypeCount[]>(`/api/files/${file}/type-counts`),
   metrics: (file: number) => get<FileMetrics>(`/api/files/${file}/metrics`),
   txns: (file: number) => get<Txn[]>(`/api/txns?file=${file}`),
   tables: (file: number) => get<TableStat[]>(`/api/tables?file=${file}`),
+  findings: (file: number) => get<FindingsResult>(`/api/anomalies?file=${file}&include_status=1`),
   anomalies: (file: number, severity?: Severity | '') =>
     get<Anomaly[]>(`/api/anomalies?file=${file}${severity ? `&severity=${severity}` : ''}`),
   detect: async (file: number): Promise<void> => {

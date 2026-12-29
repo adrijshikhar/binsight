@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"strconv"
 
 	"github.com/adrijshikhar/binsight/internal/adapter"
@@ -18,33 +20,88 @@ import (
 // errBadCoords flags a malformed {file}/{pos} path param (client error → 400).
 var errBadCoords = errors.New("bad coords")
 
-// eventCoords resolves {file}/{pos} path params to file + indexed event row.
-// Lookup errors are wrapped so callers can distinguish sql.ErrNoRows (404) from
-// other store errors (500); a bad path param wraps errBadCoords (400).
-func (srv *Server) eventCoords(r *http.Request) (*store.File, *store.EventRow, error) {
+type eventRead struct {
+	file   *store.File
+	row    *store.EventRow
+	source adapter.Source
+	ref    store.EvidenceRef
+}
+
+func (e *eventRead) close() {
+	if e.source.File != nil {
+		e.source.File.Close()
+	}
+}
+
+// eventCoords accepts legacy requests only when all guard parameters are
+// absent. Incomplete or malformed references must never fall back to the
+// legacy lookup.
+func (srv *Server) eventCoords(r *http.Request) (*eventRead, error) {
 	fid, err := strconv.ParseInt(r.PathValue("file"), 10, 64)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid file id: %w", errBadCoords)
+		return nil, fmt.Errorf("invalid file id: %w", errBadCoords)
 	}
 	pos, err := strconv.ParseInt(r.PathValue("pos"), 10, 64)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid pos: %w", errBadCoords)
+		return nil, fmt.Errorf("invalid pos: %w", errBadCoords)
 	}
-	f, err := srv.store.GetFile(fid)
+	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return nil, nil, fmt.Errorf("get file %d: %w", fid, err)
+		return nil, errBadCoords
 	}
-	ev, err := srv.store.GetEventAt(fid, pos)
+	if !query.Has("index_generation") && !query.Has("index_revision") && !query.Has("event_id") {
+		f, err := srv.store.GetFile(fid)
+		if err != nil {
+			return nil, fmt.Errorf("get file %d: %w", fid, err)
+		}
+		ev, err := srv.store.GetEventAt(fid, pos)
+		if err != nil {
+			return nil, fmt.Errorf("get event at file %d pos %d: %w", fid, pos, err)
+		}
+		return &eventRead{file: f, row: ev, source: adapter.Source{Path: f.Path}}, nil
+	}
+	rev, revErr := strconv.ParseInt(query.Get("index_revision"), 10, 64)
+	id, idErr := strconv.ParseInt(query.Get("event_id"), 10, 64)
+	if len(query["index_generation"]) != 1 || len(query["index_revision"]) != 1 || len(query["event_id"]) != 1 || revErr != nil || idErr != nil || rev <= 0 || id <= 0 {
+		return nil, store.ErrStaleEvidence
+	}
+	ref := store.EvidenceRef{IndexGeneration: query.Get("index_generation"), FileID: fid, IndexRevision: rev, EventID: id, Offset: pos}
+	f, ev, err := srv.store.ResolveEvidence(r.Context(), ref)
 	if err != nil {
-		return nil, nil, fmt.Errorf("get event at file %d pos %d: %w", fid, pos, err)
+		return nil, err
 	}
-	return f, ev, nil
+	reader, err := os.Open(f.Path)
+	if err != nil {
+		return nil, store.ErrStaleEvidence
+	}
+	if err := f.VerifyReader(reader); err != nil {
+		reader.Close()
+		return nil, store.ErrStaleEvidence
+	}
+	return &eventRead{file: f, row: ev, source: adapter.Source{Path: f.Path, File: reader}, ref: ref}, nil
 }
 
-// respondCoordsError maps an eventCoords error to the right HTTP status:
-// errBadCoords → 400, sql.ErrNoRows → 404, anything else → generic 500.
+// No SQLite transaction is held while a decoder runs. Recheck both the
+// still-open input and the current publication before writing the response.
+func (srv *Server) stillCurrent(w http.ResponseWriter, r *http.Request, e *eventRead) bool {
+	if e.source.File == nil {
+		return true
+	}
+	if err := e.file.VerifyReader(e.source.File); err != nil {
+		respondCoordsError(w, store.ErrStaleEvidence)
+		return false
+	}
+	if _, _, err := srv.store.ResolveEvidence(r.Context(), e.ref); err != nil {
+		respondCoordsError(w, err)
+		return false
+	}
+	return true
+}
+
 func respondCoordsError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, store.ErrStaleEvidence):
+		respondError(w, http.StatusConflict, "Event evidence has changed. Refresh the index and try again.")
 	case errors.Is(err, errBadCoords):
 		respondError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, sql.ErrNoRows):
@@ -55,24 +112,32 @@ func respondCoordsError(w http.ResponseWriter, err error) {
 }
 
 func (srv *Server) handleEventDetail(w http.ResponseWriter, r *http.Request) {
-	f, evRow, err := srv.eventCoords(r)
+	read, err := srv.eventCoords(r)
 	if err != nil {
 		respondCoordsError(w, err)
 		return
 	}
+	defer read.close()
+	f, evRow := read.file, read.row
 	dec := srv.reg.ForRole(adapter.RoleDetail)
 	if dec == nil {
 		respondError(w, http.StatusServiceUnavailable, "no detail adapter configured")
 		return
 	}
-	stream, err := dec.Decode(r.Context(), adapter.Source{Path: f.Path},
+	stream, err := dec.Decode(r.Context(), read.source,
 		adapter.DecodeOpts{AtPos: uint64(evRow.Pos)})
 	if err != nil {
+		if !srv.stillCurrent(w, r, read) {
+			return
+		}
 		respondInternal(w, "decode event", err)
 		return
 	}
 	defer stream.Close()
 	ev, err := stream.Next()
+	if err != nil && !srv.stillCurrent(w, r, read) {
+		return
+	}
 	if errors.Is(err, io.EOF) {
 		respondError(w, http.StatusNotFound, "adapter found no event at pos")
 		return
@@ -81,7 +146,14 @@ func (srv *Server) handleEventDetail(w http.ResponseWriter, r *http.Request) {
 		respondInternal(w, "decode event stream", err)
 		return
 	}
+	if read.source.File != nil && (ev == nil || ev.Header.Pos != uint64(evRow.Pos)) {
+		respondCoordsError(w, store.ErrStaleEvidence)
+		return
+	}
 	srv.enrichColumnNames(ev, f.ID, evRow)
+	if !srv.stillCurrent(w, r, read) {
+		return
+	}
 	respondJSON(w, http.StatusOK, ev)
 }
 
@@ -138,11 +210,13 @@ func schemaColumnNames(st *store.Store, fileID int64, db, table string, n int) [
 }
 
 func (srv *Server) handleEventHex(w http.ResponseWriter, r *http.Request) {
-	f, evRow, err := srv.eventCoords(r)
+	read, err := srv.eventCoords(r)
 	if err != nil {
 		respondCoordsError(w, err)
 		return
 	}
+	defer read.close()
+	f, evRow := read.file, read.row
 	off, err := parseInt64(r.URL.Query().Get("off"))
 	if err != nil {
 		respondError(w, http.StatusBadRequest, "invalid off")
@@ -153,7 +227,15 @@ func (srv *Server) handleEventHex(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid len")
 		return
 	}
-	res, err := hexsvc.ReadEvent(f.Path, evRow.Pos, evRow.Size, f.ChecksumAlgo, off, winLen)
+	var res *hexsvc.Result
+	if read.source.File != nil {
+		res, err = hexsvc.ReadEventFile(read.source.File, evRow.Pos, evRow.Size, f.ChecksumAlgo, off, winLen)
+	} else {
+		res, err = hexsvc.ReadEvent(f.Path, evRow.Pos, evRow.Size, f.ChecksumAlgo, off, winLen)
+	}
+	if !srv.stillCurrent(w, r, read) {
+		return
+	}
 	if err != nil {
 		respondInternal(w, "read event hex", err)
 		return
@@ -162,17 +244,21 @@ func (srv *Server) handleEventHex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (srv *Server) handleEventDiff(w http.ResponseWriter, r *http.Request) {
-	f, evRow, err := srv.eventCoords(r)
+	read, err := srv.eventCoords(r)
 	if err != nil {
 		respondCoordsError(w, err)
 		return
 	}
+	defer read.close()
 	set := srv.reg.DiffSet()
 	if len(set) == 0 {
 		respondError(w, http.StatusServiceUnavailable, "diff set empty")
 		return
 	}
-	res, err := diffsvc.Diff(r.Context(), set, f.Path, uint64(evRow.Pos))
+	res, err := diffsvc.DiffSource(r.Context(), set, read.source, uint64(read.row.Pos))
+	if !srv.stillCurrent(w, r, read) {
+		return
+	}
 	if err != nil {
 		respondInternal(w, "diff event", err)
 		return

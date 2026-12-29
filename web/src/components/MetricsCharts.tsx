@@ -1,6 +1,17 @@
 import { useState, type ReactElement } from 'react'
-import { Check } from 'lucide-react'
-import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, Label } from 'recharts'
+import { EyeOff } from 'lucide-react'
+import {
+  BarChart,
+  Bar,
+  Cell,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  ResponsiveContainer,
+  Label,
+  type BarShapeProps,
+} from 'recharts'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -8,6 +19,7 @@ import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Table, TableBody, TableRow, TableCell, TableHead, TableHeader } from '@/components/ui/table'
 import { fmtBytes } from '../lib/format'
 import type { Bucket, TypeBytes } from '../lib/types'
+import { kindToDataAttr } from './KindBadge'
 
 // Scheme-aware chrome: semantic CSS vars flip automatically between
 // light/dark. Recharts renders SVG, where `fill`/`stroke="var(--x)"` resolve
@@ -19,13 +31,21 @@ const GRID = BORDER
 const PANEL_H = 300 // chart height; panel ≈ 340 to match the Breakdown panels
 const TOP_TYPES = 8
 
-// Semantic colors for event types: WRITE green, UPDATE amber, DELETE rose, QUERY grape, others neutral.
-export function colorFor(type: string): string {
-  if (type.startsWith('WRITE_ROWS')) return 'var(--data-insert)'
-  if (type.startsWith('UPDATE_ROWS')) return 'var(--data-update)'
-  if (type.startsWith('DELETE_ROWS')) return 'var(--data-delete)'
-  if (type === 'QUERY') return 'var(--data-query)'
-  return 'var(--muted-foreground)'
+const chartRoles: Record<string, string> = { WRITE: 'insert', UPDATE: 'update', DELETE: 'delete', QUERY: 'query' }
+
+export function colorFor(type: string, part: 'fill' | 'edge' = 'fill'): string {
+  const role = chartRoles[kindToDataAttr(type)] ?? 'other'
+  return part === 'edge' ? `var(--chart-${role}-edge, none)` : `var(--chart-${role})`
+}
+
+// Draw the edge inside each segment so the stack height and narrow bars stay exact.
+export function EventBar({ x, y, width, height, fill, stroke }: BarShapeProps) {
+  return (
+    <>
+      <rect x={x} y={y} width={width} height={height} fill={fill} />
+      <rect className="chart-segment-edge" x={x} y={y} width={Math.min(1, width)} height={height} fill={stroke} />
+    </>
+  )
 }
 
 // bucket start ts is unix seconds; show wall-clock time.
@@ -179,7 +199,7 @@ export default function MetricsCharts({
         <Alert variant="error" role="alert" className="flex items-center justify-between">
           <span>Chart data unavailable: {error}</span>
           {onRetry && (
-            <Button variant="outline" className="ml-2" onClick={onRetry}>
+            <Button data-labeled variant="outline" className="ml-2" onClick={onRetry}>
               retry
             </Button>
           )}
@@ -311,7 +331,7 @@ export default function MetricsCharts({
               }}
             >
               {topTypes.map((entry) => (
-                <Cell key={entry.type_name} fill={colorFor(entry.type_name)} stroke={colorFor(entry.type_name)} />
+                <Cell key={entry.type_name} fill={colorFor(entry.type_name)} />
               ))}
             </Bar>
           </BarChart>
@@ -321,6 +341,7 @@ export default function MetricsCharts({
         {topTypes.map((item) => (
           <div key={item.type_name}>
             <Button
+              data-labeled
               variant="link"
               aria-label={`Open ${item.type_name} events`}
               onClick={() => onOpenType(item.type_name)}
@@ -337,13 +358,20 @@ export default function MetricsCharts({
           <div className="flex flex-wrap gap-2" aria-label="Visible chart series">
             {allTypes.map((type) => (
               <Button
+                data-labeled
                 key={type}
                 variant={hidden[type] ? 'outline' : 'secondary'}
                 aria-label={`${type} series`}
                 aria-pressed={!hidden[type]}
                 onClick={() => toggle(type)}
               >
-                {!hidden[type] && <Check aria-hidden="true" />}
+                <span className="grid size-4 place-items-center" aria-hidden="true">
+                  {hidden[type] ? (
+                    <EyeOff />
+                  ) : (
+                    <span className="activity-series-key" data-kind={kindToDataAttr(type)} />
+                  )}
+                </span>
                 {type}
               </Button>
             ))}
@@ -378,7 +406,9 @@ export default function MetricsCharts({
                     dataKey={ty}
                     name={ty}
                     stackId="a"
+                    shape={EventBar}
                     fill={colorFor(ty)}
+                    stroke={colorFor(ty, 'edge')}
                     hide={hidden[ty]}
                     maxBarSize={48}
                   />

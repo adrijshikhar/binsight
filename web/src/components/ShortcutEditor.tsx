@@ -82,6 +82,7 @@ export function ShortcutEditor({
               <div key={id} className="shortcut-editor-row">
                 <span>{label}</span>
                 <Button
+                  data-labeled
                   id={`record-shortcut-${id}`}
                   ref={focusedCommand === id ? focusTarget : undefined}
                   variant="outline"
@@ -141,6 +142,7 @@ export function ShortcutEditor({
         </section>
       ))}
       <Button
+        data-labeled
         variant="link"
         onClick={() => {
           onRecordingChange(null)

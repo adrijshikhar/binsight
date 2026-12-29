@@ -1,0 +1,68 @@
+.dashboard-rank-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 16px 8px;
+  min-height: 40px;
+}
+.dashboard-rank-heading h2 {
+  margin-right: auto;
+}
+.dashboard-ranks {
+  font: var(--type-data-meta);
+}
+.dashboard-ranks th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card);
+  height: 32px;
+  font: var(--type-body);
+}
+.dashboard-ranks :is(th, td) {
+  padding: 6px 8px;
+}
+.dashboard-ranks :is(th, td):first-child {
+  padding-left: 16px;
+}
+.dashboard-ranks :is(th, td):last-child {
+  padding-right: 16px;
+}
+.dashboard-ranks button {
+  color: var(--brand-foreground);
+  cursor: pointer;
+}
+.dashboard-ranks button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.dashboard-ranks button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.dashboard-ranks th i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 3px;
+}
+.dashboard-rank-bar {
+  display: flex;
+  height: 10px;
+  min-width: 52px;
+}
+.dashboard-activity :is(th, td) {
+  padding-inline: 5px;
+}
+.dashboard-activity td:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.dashboard-activity td button {
+  text-align: left;
+}
+.dashboard-activity th {
+  font-size: 12px;
+}

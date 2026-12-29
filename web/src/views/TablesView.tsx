@@ -78,7 +78,7 @@ export default function TablesView(props: {
             {tables.length > 0 && 'Table data may be out of date. '}
             {err}
           </span>
-          <Button variant="outline" className="ml-2" onClick={retry}>
+          <Button data-labeled variant="outline" className="ml-2" onClick={retry}>
             Retry
           </Button>
         </Alert>
@@ -93,7 +93,7 @@ export default function TablesView(props: {
             </EmptyDescription>
           </EmptyHeader>
           {props.onViewSchema && (
-            <Button variant="outline" onClick={props.onViewSchema}>
+            <Button data-labeled variant="outline" onClick={props.onViewSchema}>
               View schema
             </Button>
           )}
@@ -160,11 +160,15 @@ export default function TablesView(props: {
                       {types.length} column{types.length === 1 ? '' : 's'} from TABLE_MAP
                     </span>
                     {tableMap && props.onOpenEvent && (
-                      <Button variant="outline" onClick={() => props.onOpenEvent!(tableMap.pos)}>
+                      <Button data-labeled variant="outline" onClick={() => props.onOpenEvent!(tableMap.pos)}>
                         Open table map
                       </Button>
                     )}
-                    <Button variant="outline" onClick={() => props.onOpenTable(table.db_name, table.table_name)}>
+                    <Button
+                      data-labeled
+                      variant="outline"
+                      onClick={() => props.onOpenTable(table.db_name, table.table_name)}
+                    >
                       View table events
                     </Button>
                   </div>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { fmtBytes, transactionOrdinals } from '../lib/format'
-import { clickableRow } from '../lib/a11y'
+import { clickableRow, useRetryFocus } from '../lib/a11y'
 import MetricsCharts from '../components/MetricsCharts'
 import { LoadingBlock } from '../components/LoadingBlock'
 import { EventSequence, type SequenceSelection } from '../components/EventSequence'
@@ -110,6 +110,7 @@ export default function OverviewView({
       : !reindexing && file.state === 'error' && file.magic_ok
         ? file.error || 'The file could not be re-indexed.'
         : ''
+  const retryReindex = useRetryFocus(job?.phase === 'requesting', job?.error)
   const doReindex = async () => {
     if (reindexing || confirmFile !== file.id || pendingReindex.current.has(file.id)) return
     pendingReindex.current.add(file.id)
@@ -198,12 +199,13 @@ export default function OverviewView({
       : ''
   const mutationsTotal = counts.reduce((n, c) => n + (ROW_TYPES.has(c.type_name) ? c.rows_total : 0), 0)
 
-  const knownFindings = findingsState.status === 'ready' || findingsState.status === 'stale'
+  const knownFindings =
+    findingsState.status === 'partial' || findingsState.status === 'ready' || findingsState.status === 'stale'
   const orderedFindings = (knownFindings ? [...anomalies] : []).sort(
     (a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity),
   )
   const eventFindings = new Map(
-    [...orderedFindings]
+    (findingsState.status === 'stale' ? [] : [...orderedFindings])
       .reverse()
       .flatMap(({ event_pos, severity }) => (event_pos == null ? [] : [[event_pos, severity] as const])),
   )
@@ -229,22 +231,29 @@ export default function OverviewView({
           </p>
         </div>
         <Button
+          data-labeled
           variant="outline"
           onClick={(event) => requestReindex(event.currentTarget)}
+          ref={retryReindex}
+          aria-busy={reindexing}
           disabled={reindexing}
           aria-describedby={reindexErr ? 'overview-reindex-error' : undefined}
           title="Re-decode and re-index this file (rebuilds the event index, parsed schema, and anomalies)"
         >
-          <IconRefresh size={16} strokeWidth={1.8} />
-          {file.state === 'indexing'
-            ? 'Indexing...'
-            : job?.phase === 'requesting'
-              ? 'Scheduling...'
-              : scheduled
-                ? 'Re-index scheduled'
-                : reindexErr
-                  ? 'Retry re-index'
-                  : 'Re-index'}
+          <span data-width-label="Re-index scheduled" className="reindex-label">
+            <span>
+              <IconRefresh size={16} strokeWidth={1.8} />
+              {file.state === 'indexing'
+                ? 'Indexing...'
+                : job?.phase === 'requesting'
+                  ? 'Scheduling...'
+                  : scheduled
+                    ? 'Re-index scheduled'
+                    : reindexErr
+                      ? 'Retry re-index'
+                      : 'Re-index'}
+            </span>
+          </span>
         </Button>
       </div>
 
@@ -265,7 +274,7 @@ export default function OverviewView({
               <span className="overview-metadata data-text">
                 {[...new Set(orderedFindings.map((finding) => finding.detector))].join(' · ')}
               </span>
-              <Button variant="ghost" onClick={onShowAnomalies}>
+              <Button data-labeled variant="ghost" onClick={onShowAnomalies}>
                 View all
               </Button>
             </div>
@@ -278,20 +287,30 @@ export default function OverviewView({
             <span>No anomalies detected in this binlog.</span>
           </Alert>
         )}
-        {(findingsState.status === 'error' || findingsState.status === 'stale') && (
+        {(findingsState.status === 'error' ||
+          findingsState.status === 'stale' ||
+          findingsState.status === 'partial') && (
           <Alert variant={findingsState.status === 'error' ? 'error' : 'warning'} role="status">
             <TriangleAlert aria-hidden="true" />
             <AlertTitle>
-              {findingsState.status === 'error' ? 'Findings unavailable' : 'Previously loaded findings'}
+              {findingsState.status === 'partial'
+                ? anomalies.length
+                  ? `Partial results · ${anomalies.length}`
+                  : 'Partial results'
+                : findingsState.status === 'error'
+                  ? 'Findings unavailable'
+                  : 'Previously loaded findings'}
             </AlertTitle>
             <AlertDescription>
-              {findingsState.status === 'stale'
-                ? 'These findings may be out of date.'
-                : 'Could not read findings for this file.'}
+              {findingsState.status === 'stale' && 'These findings may be out of date. '}
+              {findingsState.error || (findingsState.status === 'error' && 'Could not read findings for this file.')}
+              {findingsState.updated_at && (
+                <time dateTime={findingsState.updated_at}> · {findingsState.updated_at}</time>
+              )}
             </AlertDescription>
             {onRetryFindings && (findingsState.status === 'error' || findingsState.error) && (
               <AlertAction>
-                <Button variant="outline" onClick={onRetryFindings}>
+                <Button data-labeled variant="outline" onClick={onRetryFindings}>
                   Retry
                 </Button>
               </AlertAction>
@@ -313,7 +332,11 @@ export default function OverviewView({
               {anomaly.message.replace(/^DDL alongside DML: /, '') || anomaly.detector}
             </span>
             {anomaly.event_pos != null && (
-              <Button variant={index === 0 ? 'default' : 'link'} onClick={() => onOpenEvent(anomaly.event_pos!)}>
+              <Button
+                data-labeled
+                variant={index === 0 ? 'default' : 'link'}
+                onClick={() => onOpenEvent(anomaly.event_pos!)}
+              >
                 {index === 0 ? 'Open event' : 'Event'} {anomaly.event_pos}
                 {index === 0 && <IconArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />}
               </Button>
@@ -362,7 +385,7 @@ export default function OverviewView({
               <AlertTitle>Row mutations unavailable</AlertTitle>
               <AlertDescription>{err}</AlertDescription>
               <AlertAction>
-                <Button variant="outline" onClick={() => setRetryKey((k) => k + 1)}>
+                <Button data-labeled variant="outline" onClick={() => setRetryKey((k) => k + 1)}>
                   Retry
                 </Button>
               </AlertAction>
@@ -447,7 +470,12 @@ export default function OverviewView({
             <EmptyDescription>The file may still be indexing or contain no parseable events.</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button variant="outline" onClick={(event) => requestReindex(event.currentTarget)} disabled={reindexing}>
+            <Button
+              data-labeled
+              variant="outline"
+              onClick={(event) => requestReindex(event.currentTarget)}
+              disabled={reindexing}
+            >
               re-index now
             </Button>
           </EmptyContent>

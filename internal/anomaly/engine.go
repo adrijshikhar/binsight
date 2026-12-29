@@ -1,7 +1,10 @@
 package anomaly
 
 import (
+	"encoding/json"
+	"errors"
 	"log"
+	"strings"
 
 	"github.com/adrijshikhar/binsight/internal/store"
 )
@@ -35,21 +38,64 @@ func DefaultEngine() *Engine {
 // Register adds a detector (used by tests and future code-registered rules).
 func (e *Engine) Register(d Detector) { e.detectors = append(e.detectors, d) }
 
-// Run clears prior anomalies for fileID, runs every detector, and bulk-inserts
-// the combined findings. A detector that errors is logged and skipped — one bad
-// rule must not block the rest (mirrors the indexer's per-file resilience).
+// Start reserves a publication while the caller still holds its configuration
+// lock. The slow detector pass must run after the caller releases that lock.
+func Start(s *store.Store, fileID int64, t Thresholds) (store.DetectionRun, error) {
+	return s.BeginDetection(fileID, t.Key())
+}
+
+func (t Thresholds) Key() string {
+	b, _ := json.Marshal(t) // fixed set of int64 fields
+	return string(b)
+}
+
+// Run preserves the original contract for callers that accept partial
+// results. Status-aware callers use RunPrepared to distinguish the outcomes.
 func (e *Engine) Run(s *store.Store, fileID int64, t Thresholds) error {
-	if err := s.ClearAnomalies(fileID); err != nil {
+	run, err := Start(s, fileID, t)
+	if err != nil {
 		return err
 	}
+	err = e.RunPrepared(s, run, t)
+	if errors.Is(err, ErrPartialDetection) {
+		return nil
+	}
+	return err
+}
+
+var ErrPartialDetection = errors.New("some detection rules failed")
+
+// RunPrepared stages all rule results outside the database. A failed rule
+// cannot clear prior results or make the other rules disappear mid-read.
+func (e *Engine) RunPrepared(s *store.Store, run store.DetectionRun, t Thresholds) error {
 	var all []*store.Anomaly
+	var failed []string
 	for _, d := range e.detectors {
-		found, err := d.Detect(s, fileID, t)
+		found, err := d.Detect(s, run.FileID, t)
 		if err != nil {
-			log.Printf("detector %s on file %d: %v", d.Name(), fileID, err)
+			log.Printf("detector %s on file %d: %v", d.Name(), run.FileID, err)
+			failed = append(failed, d.Name())
 			continue
 		}
 		all = append(all, found...)
 	}
-	return s.InsertAnomalies(all)
+	status, message := store.FindingsReady, ""
+	var failure error
+	if len(failed) > 0 {
+		message = "Detection failed for " + strings.Join(failed, ", ") + "."
+		if len(failed) == len(e.detectors) {
+			status, failure = store.FindingsError, errors.New(message)
+		} else {
+			status, failure = store.FindingsPartial, ErrPartialDetection
+		}
+	}
+	if err := s.PublishDetection(run, all, status, message); err != nil {
+		if errors.Is(err, store.ErrDetectionSuperseded) {
+			return err
+		}
+		// A failed replacement rolled back. Keep the previous rows and date
+		// while recording why there is no current result.
+		return errors.Join(err, s.PublishDetection(run, nil, store.FindingsError, "Could not save detection results."))
+	}
+	return failure
 }

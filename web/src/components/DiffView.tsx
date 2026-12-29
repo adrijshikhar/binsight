@@ -53,6 +53,7 @@ export function RowImages({
           <>
             {' · '}
             <Button
+              data-labeled
               ref={previousRef}
               variant="outline"
               aria-label="Previous row images"
@@ -66,6 +67,7 @@ export function RowImages({
             </Button>{' '}
             page {page + 1}/{pages}{' '}
             <Button
+              data-labeled
               ref={nextRef}
               variant="outline"
               aria-label="Next row images"
@@ -149,7 +151,7 @@ function RowGrid({
         {grouped && (
           <TableRow>
             <TableCell colSpan={3}>
-              <Button variant="ghost" aria-expanded={showNulls} onClick={() => setShowNulls(!showNulls)}>
+              <Button data-labeled variant="ghost" aria-expanded={showNulls} onClick={() => setShowNulls(!showNulls)}>
                 {showNulls ? 'Hide' : 'Show'} {nullIndices.length} columns with NULL values
               </Button>
             </TableCell>
@@ -421,13 +423,13 @@ function StructuredRows({ adapters, values, id }: { adapters: string[]; values: 
       ))}
       {count > 1 && (
         <RowNav>
-          <Button variant="outline" disabled={index === 0} onClick={() => changeRow(index - 1)}>
+          <Button data-labeled variant="outline" disabled={index === 0} onClick={() => changeRow(index - 1)}>
             Previous row
           </Button>
           <span>
             Row {index + 1} of {count}
           </span>
-          <Button variant="outline" disabled={index + 1 >= count} onClick={() => changeRow(index + 1)}>
+          <Button data-labeled variant="outline" disabled={index + 1 >= count} onClick={() => changeRow(index + 1)}>
             Next row
           </Button>
         </RowNav>
@@ -438,6 +440,7 @@ function StructuredRows({ adapters, values, id }: { adapters: string[]; values: 
             Fields {start + 1}–{end} of {fields}
           </span>
           <Button
+            data-labeled
             ref={previousFields}
             variant="outline"
             disabled={page === 0}
@@ -449,6 +452,7 @@ function StructuredRows({ adapters, values, id }: { adapters: string[]; values: 
             Previous fields
           </Button>
           <Button
+            data-labeled
             ref={nextFields}
             variant="outline"
             disabled={end === fields}
@@ -560,6 +564,7 @@ function DiffRow({ field, adapters }: { field: DiffResult['fields'][0]; adapters
         {structured ? (
           <TableCell colSpan={adapters.length}>
             <Button
+              data-labeled
               variant="ghost"
               aria-expanded={expanded}
               aria-controls={comparisonId}

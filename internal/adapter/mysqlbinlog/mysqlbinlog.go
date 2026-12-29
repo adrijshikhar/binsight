@@ -77,6 +77,10 @@ func (s *execStream) Close() error { return nil }
 // Decode buffers parsed events in memory (text for a 10MB binlog ≈ tens of
 // MB — acceptable; true line-streaming is a later optimization).
 func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.DecodeOpts) (adapter.EventStream, error) {
+	path, extraFiles, err := src.CommandFile()
+	if err != nil {
+		return nil, err
+	}
 	args := []string{"--base64-output=decode-rows", "-vv"}
 	if opts.AtPos != 0 {
 		// A row event can only be decoded with its preceding TABLE_MAP (which
@@ -90,8 +94,9 @@ func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.D
 	} else if src.Offset > 4 {
 		args = append(args, "--start-position="+strconv.FormatUint(src.Offset, 10))
 	}
-	args = append(args, src.Path)
+	args = append(args, path)
 	cmd := exec.CommandContext(ctx, a.bin, args...)
+	cmd.ExtraFiles = extraFiles
 	// mysqlbinlog prints event timestamps in its local timezone; force UTC so the
 	// parsed ts matches the raw UTC epoch go-mysql reads from the header (else
 	// every event's header.ts disagrees by the local TZ offset). parseTS reads

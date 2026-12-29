@@ -1,0 +1,69 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import DashboardView from './DashboardView'
+
+beforeEach(() => history.replaceState(null, '', '/?view=dashboard'))
+afterEach(() => vi.useRealTimers())
+
+describe('Dashboard investigation', () => {
+  it('starts paused and names the index refresh option even when the trigger is abbreviated', async () => {
+    const user = userEvent.setup()
+    render(<DashboardView files={[]} timezone="utc" onInspect={vi.fn()} />)
+    const mode = screen.getByRole('combobox', { name: /Auto-refresh: Paused/i })
+    await user.click(mode)
+    for (const label of ['Paused', 'On index update', '10s', '30s', '1m', '2m'])
+      expect(screen.getByRole('option', { name: label })).toBeTruthy()
+    await user.click(screen.getByRole('option', { name: 'On index update' }))
+    expect(screen.getByRole('combobox', { name: 'Auto-refresh: On index update' }).textContent).toContain('Index')
+  })
+})
+
+it('retains the displayed snapshot after a stale first pin and loads new evidence only on refresh', async () => {
+  const sample = {
+    start: 100,
+    end: 110,
+    query: 1,
+    insert: 0,
+    update: 0,
+    delete: 0,
+    other: 0,
+    total: 1,
+    covered: 1,
+    rates: {},
+    ddl: 0,
+    findings: 0,
+  }
+  let current = 'old'
+  const requests: Record<string, unknown>[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const request = JSON.parse(new URL(url, 'http://localhost').searchParams.get('request')!)
+      requests.push(request)
+      if (request.snapshot && request.snapshot !== current) return Response.json({ error: 'stale' }, { status: 409 })
+      return Response.json({
+        snapshot: current,
+        range: { start: 100, end: 110 },
+        sources: [{ name: current, id: 'a', file_id: '1', state: 'ready' }],
+        panels: [{ id: 'throughput', sources: ['a'], buckets: [sample], summary: sample }],
+      })
+    }),
+  )
+  try {
+    render(<DashboardView files={[]} timezone="utc" onInspect={vi.fn()} />)
+    const plot = await screen.findByRole('slider')
+    current = 'new'
+    act(() => plot.focus())
+    fireEvent.keyDown(plot, { key: 'Enter' })
+    await screen.findByText(/Newer data available/)
+    expect(requests[requests.length - 1]).toMatchObject({ snapshot: 'old', pin: { start: 100, end: 110 } })
+    expect(screen.getByTitle('old')).toBeTruthy()
+    expect(screen.queryByLabelText(/Clear pin/)).toBeNull()
+    fireEvent.click(within(screen.getByRole('alert')).getByText('Refresh now'))
+    await screen.findByTitle('new')
+    expect(screen.queryByTitle('old')).toBeNull()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

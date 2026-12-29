@@ -6,7 +6,7 @@ import { Skeleton } from './ui/skeleton'
 import { api } from '../lib/api'
 import type { EventPage, Severity, Txn } from '../lib/types'
 import { transactionOrdinals } from '../lib/format'
-import { colorFor } from './MetricsCharts'
+import { colorFor, EventBar } from './MetricsCharts'
 
 const NO_FINDINGS: ReadonlyMap<number, Severity> = new Map()
 
@@ -64,9 +64,9 @@ const SequenceChart = memo(function SequenceChart({
             axisLine={false}
             stroke="var(--muted-foreground)"
           />
-          <Bar dataKey="size" maxBarSize={14} minPointSize={1} isAnimationActive={false}>
+          <Bar dataKey="size" shape={EventBar} maxBarSize={14} minPointSize={1} isAnimationActive={false}>
             {events.map((event) => (
-              <Cell key={event.id} fill={colorFor(event.type_name)} />
+              <Cell key={event.id} fill={colorFor(event.type_name)} stroke={colorFor(event.type_name, 'edge')} />
             ))}
           </Bar>
         </BarChart>
@@ -274,6 +274,7 @@ export function EventSequence({
       <div role="alert">
         Could not load event sequence: {error}{' '}
         <Button
+          data-labeled
           ref={retryRef}
           variant="outline"
           onClick={() => {
@@ -411,7 +412,7 @@ export function EventSequence({
             </>
           )}
         </span>
-        <Button variant="outline" onClick={() => inspect(selected.pos)}>
+        <Button data-labeled variant="outline" onClick={() => inspect(selected.pos)}>
           Open event {selected.pos}
         </Button>
       </div>
@@ -422,6 +423,7 @@ export function EventSequence({
           </span>
           <span>
             <Button
+              data-labeled
               variant="outline"
               disabled={cursors.length === 1}
               onClick={() => {
@@ -432,6 +434,7 @@ export function EventSequence({
               Previous
             </Button>{' '}
             <Button
+              data-labeled
               variant="outline"
               disabled={!hasNext}
               onClick={() => {

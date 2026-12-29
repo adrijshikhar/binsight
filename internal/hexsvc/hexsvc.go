@@ -45,6 +45,18 @@ const WindowBytes = 4 * 1024
 // pos. It never loads more than one window into memory; the CRC (when checked)
 // is streamed over the whole event in chunks and only on the first window.
 func ReadEvent(path string, pos, size int64, checksumAlgo string, winStart, winLen int64) (*Result, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	return ReadEventFile(f, pos, size, checksumAlgo, winStart, winLen)
+}
+
+// ReadEventFile reads the descriptor verified by a guarded caller, without
+// reopening a path that could now point to a replacement.
+func ReadEventFile(f *os.File, pos, size int64, checksumAlgo string, winStart, winLen int64) (*Result, error) {
 	if size <= 0 || size > maxEventBytes {
 		return nil, fmt.Errorf("invalid event size %d", size)
 	}
@@ -60,12 +72,6 @@ func ReadEvent(path string, pos, size int64, checksumAlgo string, winStart, winL
 	if avail := size - winStart; winLen > avail {
 		winLen = avail
 	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 
 	buf := make([]byte, winLen)
 	if winLen > 0 {

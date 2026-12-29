@@ -124,11 +124,9 @@ func (s *Store) TableColumnCount(fileID int64, db, table string) (int, bool) {
 	return count, true
 }
 
-// InsertFKeys bulk-inserts foreign-key edges in one transaction (no-op on empty).
+// InsertFKeys is the last step in the schema fold. Publish readiness with the
+// foreign keys even if no CREATE statements or foreign keys were present.
 func (s *Store) InsertFKeys(fileID int64, fks []FKey) error {
-	if len(fks) == 0 {
-		return nil
-	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -147,6 +145,10 @@ func (s *Store) InsertFKeys(fileID int64, fks []FKey) error {
 			_ = tx.Rollback()
 			return err
 		}
+	}
+	if _, err = tx.Exec(`UPDATE files SET schema_ready=1, dashboard_version=dashboard_version+1 WHERE id=?`, fileID); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 	return tx.Commit()
 }
@@ -192,19 +194,23 @@ func (s *Store) ClearSchema(fileID int64) error {
 		_ = tx.Rollback()
 		return err
 	}
+	if _, err = tx.Exec(`UPDATE files SET schema_ready=0, dashboard_version=dashboard_version+1
+		WHERE id=? AND schema_ready=1`, fileID); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
 	return tx.Commit()
 }
 
-// SchemaBuilt reports whether the schema-build pass has run for a file (it has
-// persisted table_schemas or fkeys rows). Lets detect build the FK graph on the
-// first pass for files indexed before the schema pass existed, without
-// re-decoding DDL on every later detect.
+// SchemaBuilt checks publication, not the presence of an arbitrary table
+// while the schema is being populated. Unversioned callers may persist table
+// metadata directly without a full index pass.
 func (s *Store) SchemaBuilt(fileID int64) bool {
-	var n int
-	_ = s.DB.QueryRow(`SELECT
-		(SELECT COUNT(*) FROM table_schemas WHERE file_id=?) +
-		(SELECT COUNT(*) FROM fkeys WHERE file_id=?)`, fileID, fileID).Scan(&n)
-	return n > 0
+	var ready bool
+	_ = s.DB.QueryRow(`SELECT schema_ready OR
+		(index_revision=0 AND EXISTS(SELECT 1 FROM table_schemas WHERE file_id=files.id))
+		FROM files WHERE id=?`, fileID).Scan(&ready)
+	return ready
 }
 
 func boolToInt(b bool) int {

@@ -30,6 +30,12 @@ type File struct {
 	Error             string `json:"error"`
 	// IndexRevision advances only after a successful full rebuild.
 	IndexRevision int64 `json:"index_revision"`
+	// DashboardVersion advances on invalidation and publication, including
+	// appends that leave IndexRevision unchanged.
+	DashboardVersion int64  `json:"dashboard_version"`
+	SchemaReady      bool   `json:"schema_ready"`
+	PrefixSHA256     string `json:"-"`
+	FileIdentity     string `json:"-"`
 	// Enrichment fields — NOT columns. Populated by handleListFiles from
 	// AnomalyFileSummary; absent from fileCols/scanFile/UpsertFile.
 	AnomalyCount       int64  `json:"anomaly_count"`
@@ -41,45 +47,57 @@ type File struct {
 
 // FinishFullIndex atomically publishes a completed rebuild and its identity.
 func (s *Store) FinishFullIndex(f *File) error {
-	return s.upsertFile(f, true)
+	f.IndexedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	err := s.DB.QueryRow(`UPDATE files SET
+		size=?, magic_ok=?, format_version=?, server_version=?, checksum_algo=?,
+		indexed_by_adapter=?, adapter_version=?, last_indexed_offset=?,
+		indexed_at=?, state='ready', error='', prefix_sha256=?, file_identity=?,
+		index_revision=index_revision+1, dashboard_version=dashboard_version+1, schema_ready=0
+		WHERE id=? AND path=? AND index_revision=? AND state='indexing'
+		RETURNING index_revision,dashboard_version,schema_ready`,
+		f.Size, f.MagicOK, f.FormatVersion, f.ServerVersion, f.ChecksumAlgo,
+		f.IndexedByAdapter, f.AdapterVersion, f.LastIndexedOffset, f.IndexedAt,
+		f.PrefixSHA256, f.FileIdentity, f.ID, f.Path, f.IndexRevision).
+		Scan(&f.IndexRevision, &f.DashboardVersion, &f.SchemaReady)
+	if err == nil {
+		f.State, f.Error = FileStateReady, ""
+	}
+	return err
 }
 
 func (s *Store) UpsertFile(f *File) error {
-	return s.upsertFile(f, false)
-}
-
-func (s *Store) upsertFile(f *File, fullIndex bool) error {
 	f.IndexedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	delta := 0
-	if fullIndex {
-		delta = 1
-	}
 	return s.DB.QueryRow(`
 		INSERT INTO files (path,size,magic_ok,format_version,server_version,checksum_algo,
-			indexed_by_adapter,adapter_version,last_indexed_offset,indexed_at,state,error,index_revision)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+			indexed_by_adapter,adapter_version,last_indexed_offset,indexed_at,state,error)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(path) DO UPDATE SET
 			size=excluded.size, magic_ok=excluded.magic_ok,
 			format_version=excluded.format_version, server_version=excluded.server_version,
 			checksum_algo=excluded.checksum_algo, indexed_by_adapter=excluded.indexed_by_adapter,
 			adapter_version=excluded.adapter_version, last_indexed_offset=excluded.last_indexed_offset,
 			indexed_at=excluded.indexed_at, state=excluded.state, error=excluded.error,
-			index_revision=files.index_revision+excluded.index_revision
-		RETURNING id,index_revision`,
+			dashboard_version=files.dashboard_version + (files.state<>excluded.state OR
+				files.last_indexed_offset<>excluded.last_indexed_offset OR files.size<>excluded.size OR
+				files.error<>excluded.error)
+		RETURNING id,index_revision,dashboard_version,schema_ready,prefix_sha256,file_identity`,
 		f.Path, f.Size, f.MagicOK, f.FormatVersion, f.ServerVersion, f.ChecksumAlgo,
-		f.IndexedByAdapter, f.AdapterVersion, f.LastIndexedOffset, f.IndexedAt, f.State, f.Error, delta).Scan(&f.ID, &f.IndexRevision)
+		f.IndexedByAdapter, f.AdapterVersion, f.LastIndexedOffset, f.IndexedAt, f.State, f.Error).
+		Scan(&f.ID, &f.IndexRevision, &f.DashboardVersion, &f.SchemaReady, &f.PrefixSHA256, &f.FileIdentity)
 }
 
 func scanFile(row interface{ Scan(...any) error }) (*File, error) {
 	var f File
 	err := row.Scan(&f.ID, &f.Path, &f.Size, &f.MagicOK, &f.FormatVersion, &f.ServerVersion,
 		&f.ChecksumAlgo, &f.IndexedByAdapter, &f.AdapterVersion, &f.LastIndexedOffset,
-		&f.IndexedAt, &f.State, &f.Error, &f.IndexRevision)
+		&f.IndexedAt, &f.State, &f.Error, &f.IndexRevision,
+		&f.DashboardVersion, &f.SchemaReady, &f.PrefixSHA256, &f.FileIdentity)
 	return &f, err
 }
 
 const fileCols = `id,path,size,magic_ok,format_version,server_version,checksum_algo,
-	indexed_by_adapter,adapter_version,last_indexed_offset,indexed_at,state,error,index_revision`
+	indexed_by_adapter,adapter_version,last_indexed_offset,indexed_at,state,error,index_revision,
+	dashboard_version,schema_ready,prefix_sha256,file_identity`
 
 func (s *Store) GetFile(id int64) (*File, error) {
 	return scanFile(s.DB.QueryRow(`SELECT `+fileCols+` FROM files WHERE id=?`, id))
@@ -107,7 +125,7 @@ func (s *Store) ListFiles() ([]*File, error) {
 }
 
 // ClearFileIndex deletes all indexed data for a file (re-index, adapter switch).
-// All four deletes run inside a single transaction so partial clears cannot occur.
+// Invalidate the prior publication in the same transaction as the deletes.
 func (s *Store) ClearFileIndex(fileID int64) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -119,6 +137,9 @@ func (s *Store) ClearFileIndex(fileID int64) error {
 		}
 	}()
 	for _, q := range []string{
+		`UPDATE files SET state='indexing', last_indexed_offset=0, prefix_sha256='',
+			file_identity='', schema_ready=0, dashboard_version=dashboard_version+(state<>'indexing')
+			WHERE id=?`,
 		`DELETE FROM events WHERE file_id=?`,
 		`DELETE FROM txns WHERE file_id=?`,
 		`DELETE FROM tables WHERE file_id=?`,
@@ -223,6 +244,16 @@ func (s *Store) DedupeFiles() (int, error) {
 // idempotently. Events and decode_errors are keyed by pos, txns by start_pos.
 // Runs in one transaction.
 func (s *Store) DeleteIndexedFrom(fileID, pos int64) error {
+	return s.deleteIndexedFrom(fileID, pos, nil)
+}
+
+// BeginAppend rejects a stale attempt before its DELETE can remove a newer
+// committed tail. Invalidation and deletion must be in the same transaction.
+func (s *Store) BeginAppend(f *File) error {
+	return s.deleteIndexedFrom(f.ID, f.LastIndexedOffset, f)
+}
+
+func (s *Store) deleteIndexedFrom(fileID, pos int64, expected *File) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -232,6 +263,20 @@ func (s *Store) DeleteIndexedFrom(fileID, pos int64) error {
 			_ = tx.Rollback()
 		}
 	}()
+	// Batches are durable before FinalizeAppend. Readers must never see an
+	// old ready version while the corresponding tail is being replaced.
+	query := `UPDATE files SET state='indexing',
+		dashboard_version=dashboard_version+(state<>'indexing') WHERE id=?`
+	args := []any{fileID}
+	if expected != nil {
+		query += ` AND index_revision=? AND last_indexed_offset=? AND state IN ('ready','indexing')`
+		args = append(args, expected.IndexRevision, pos)
+	}
+	var version int64
+	var schemaReady bool
+	if err = tx.QueryRow(query+` RETURNING dashboard_version,schema_ready`, args...).Scan(&version, &schemaReady); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM events WHERE file_id=? AND pos>=?`,
 		`DELETE FROM txns WHERE file_id=? AND start_pos>=?`,
@@ -241,7 +286,15 @@ func (s *Store) DeleteIndexedFrom(fileID, pos int64) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if expected != nil {
+		expected.State = FileStateIndexing
+		expected.DashboardVersion = version
+		expected.SchemaReady = schemaReady
+	}
+	return nil
 }
 
 // FinalizeAppend atomically applies an append pass's per-table stat DELTAS
@@ -284,10 +337,20 @@ func (s *Store) FinalizeAppend(f *File, deltas []*TableStat) error {
 		}
 	}
 	f.IndexedAt = time.Now().UTC().Format(time.RFC3339Nano) // same format as UpsertFile
-	if _, err = tx.Exec(`UPDATE files SET size=?, last_indexed_offset=?, state=?,
-		error='', indexed_at=? WHERE id=?`,
-		f.Size, f.LastIndexedOffset, f.State, f.IndexedAt, f.ID); err != nil {
+	var version int64
+	if err = tx.QueryRow(`UPDATE files SET size=?, last_indexed_offset=?, state='ready',
+		error='', indexed_at=?, prefix_sha256=?, file_identity=?, schema_ready=?,
+		dashboard_version=dashboard_version+1
+		WHERE id=? AND index_revision=? AND state='indexing'
+		RETURNING dashboard_version`,
+		f.Size, f.LastIndexedOffset, f.IndexedAt, f.PrefixSHA256, f.FileIdentity,
+		f.SchemaReady, f.ID, f.IndexRevision).Scan(&version); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	f.DashboardVersion = version
+	f.State, f.Error = FileStateReady, ""
+	return nil
 }

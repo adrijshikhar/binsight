@@ -169,17 +169,13 @@ func (s *Store) QueryEvents(f EventFilter) (*EventPage, error) {
 		}
 	}
 
-	const cols = `id,file_id,pos,end_pos,size,ts,type_code,type_name,server_id,flags,
-		COALESCE(txn_id,0),COALESCE(table_id,0),COALESCE(db_name,''),COALESCE(table_name,''),
-		rows_count,summary,decode_confidence`
-
 	if f.Tail > 0 {
 		n := f.Tail
 		if n > 1000 {
 			n = 1000
 		}
 		// Newest N by pos, then reversed to ascending for display. No cursor.
-		q := fmt.Sprintf(`SELECT %s FROM events WHERE %s ORDER BY pos DESC LIMIT ?`, cols, where)
+		q := fmt.Sprintf(`SELECT %s FROM events WHERE %s ORDER BY pos DESC LIMIT ?`, eventCols, where)
 		rows, err := s.DB.Query(q, append(args, n)...)
 		if err != nil {
 			return nil, err
@@ -205,7 +201,7 @@ func (s *Store) QueryEvents(f EventFilter) (*EventPage, error) {
 	}
 
 	q := fmt.Sprintf(`SELECT %s
-		FROM events WHERE %s AND pos > ? ORDER BY pos LIMIT ?`, cols, where)
+		FROM events WHERE %s AND pos > ? ORDER BY pos LIMIT ?`, eventCols, where)
 	rows, err := s.DB.Query(q, append(args, f.Cursor, f.Limit)...)
 	if err != nil {
 		return nil, err
@@ -240,12 +236,13 @@ func scanEventRow(rows interface{ Scan(...any) error }) (*EventRow, error) {
 	return &e, nil
 }
 
+const eventCols = `id,file_id,pos,end_pos,size,ts,type_code,type_name,server_id,flags,
+		COALESCE(txn_id,0),COALESCE(table_id,0),COALESCE(db_name,''),COALESCE(table_name,''),
+		rows_count,summary,decode_confidence`
+
 // GetEventAt returns the index row at an exact position (detail/hex/diff need size+type).
 func (s *Store) GetEventAt(fileID, pos int64) (*EventRow, error) {
-	row := s.DB.QueryRow(`SELECT id,file_id,pos,end_pos,size,ts,type_code,type_name,server_id,flags,
-		COALESCE(txn_id,0),COALESCE(table_id,0),COALESCE(db_name,''),COALESCE(table_name,''),
-		rows_count,summary,decode_confidence
-		FROM events WHERE file_id=? AND pos=?`, fileID, pos)
+	row := s.DB.QueryRow(`SELECT `+eventCols+` FROM events WHERE file_id=? AND pos=?`, fileID, pos)
 	return scanEventRow(row)
 }
 

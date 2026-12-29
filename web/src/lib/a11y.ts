@@ -1,4 +1,16 @@
-import type React from 'react'
+import { useLayoutEffect, useRef } from 'react'
+
+export function useRetryFocus(pending: boolean, error: string | undefined) {
+  const retry = useRef<HTMLButtonElement>(null)
+  const wasPending = useRef(false)
+  useLayoutEffect(() => {
+    if (wasPending.current && !pending && error && document.activeElement === document.body) {
+      retry.current?.focus()
+    }
+    wasPending.current = pending
+  }, [pending, error])
+  return retry
+}
 
 /**
  * Returns props that make a <tr> keyboard-activatable WITHOUT adding

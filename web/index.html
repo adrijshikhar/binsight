@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#141516" />
+    <meta name="theme-color" content="#010102" />
     <script>
       ;(() => {
         let preference = 'dark'
@@ -33,7 +33,7 @@
         root.dataset.workspaceDensity = density
         root.classList.toggle('dark', resolved === 'dark')
         document.querySelector('meta[name="color-scheme"]').content = resolved
-        document.querySelector('meta[name="theme-color"]').content = resolved === 'dark' ? '#141516' : '#ffffff'
+        document.querySelector('meta[name="theme-color"]').content = resolved === 'dark' ? '#010102' : '#f5f7fb'
       })()
     </script>
     <link rel="icon" href="data:," />

@@ -5,6 +5,8 @@ package adapter
 
 import (
 	"context"
+	"io"
+	"os"
 
 	"github.com/adrijshikhar/binsight/internal/schema"
 )
@@ -26,10 +28,26 @@ type Capabilities struct {
 // Source identifies the binlog input a decoder should read.
 type Source struct {
 	Path string
+	// File pins a verified descriptor during guarded single-event reads.
+	// The caller owns it and decoders must not reopen Path when it is set.
+	File *os.File
 	// Offset, when >4, asks the decoder to resume decoding AT this byte offset,
 	// which MUST be an event boundary where no transaction is open (a committed
 	// boundary) — callers gate on Capabilities.ResumeDecode. 0 = from start.
 	Offset uint64
+}
+
+// CommandFile passes a pinned input as the first ExtraFiles descriptor to
+// external adapters. Each decoder starts at byte zero, including on systems
+// where opening /dev/fd duplicates the shared file position.
+func (s Source) CommandFile() (string, []*os.File, error) {
+	if s.File == nil {
+		return s.Path, nil, nil
+	}
+	if _, err := s.File.Seek(0, io.SeekStart); err != nil {
+		return "", nil, err
+	}
+	return "/dev/fd/3", []*os.File{s.File}, nil
 }
 
 // DecodeOpts bounds a decode run (event count limit or single-event lookup).

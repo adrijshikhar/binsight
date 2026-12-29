@@ -1,6 +1,10 @@
 package store
 
 const migration = `
+CREATE TABLE IF NOT EXISTS index_metadata (
+  id INTEGER PRIMARY KEY CHECK (id=1),
+  index_generation TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS files (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   path TEXT NOT NULL UNIQUE,
@@ -14,6 +18,10 @@ CREATE TABLE IF NOT EXISTS files (
   last_indexed_offset INTEGER NOT NULL DEFAULT 0,
   indexed_at TEXT NOT NULL DEFAULT '',
   index_revision INTEGER NOT NULL DEFAULT 0,
+  dashboard_version INTEGER NOT NULL DEFAULT 1,
+  schema_ready INTEGER NOT NULL DEFAULT 0,
+  prefix_sha256 TEXT NOT NULL DEFAULT '',
+  file_identity TEXT NOT NULL DEFAULT '',
   state TEXT NOT NULL DEFAULT 'indexing',
   error TEXT NOT NULL DEFAULT ''
 );

@@ -31,6 +31,9 @@ import { useColorScheme } from './lib/colorScheme'
 import { useMediaQuery } from './lib/useMediaQuery'
 import { transactionOrdinals } from './lib/format'
 import { formatShortcut, getShortcutCommand, useShortcutBindings, type ShortcutId } from './lib/shortcuts'
+import DashboardView, { type DashboardSession } from './views/DashboardView'
+import DashboardInspector from './components/DashboardInspector'
+import type { EvidenceRef } from './lib/dashboard'
 import EventsView from './views/EventsView'
 import OverviewView from './views/OverviewView'
 import type { SequenceSelection } from './components/EventSequence'
@@ -45,6 +48,7 @@ import Drawer from './components/Drawer'
 
 function normalizeTab(tab: string | undefined): WorkspaceView {
   switch (tab) {
+    case 'dashboard':
     case 'events':
     case 'txns':
     case 'tables':
@@ -214,6 +218,13 @@ export default function App() {
   const [filesLoaded, setFilesLoaded] = useState(false)
   const [rescanState, setRescanState] = useState<'idle' | 'pending' | 'scheduled' | 'failed'>('idle')
   const [fileId, setFileId] = useState(initialUrl.file ?? 0)
+  const dashboardSession = useRef<DashboardSession | undefined>(undefined)
+  const dashboardGuard = useRef<((navigate: () => void) => void) | undefined>(undefined)
+  const [evidence, setEvidence] = useState<EvidenceRef>()
+  const inspect = (target: EvidenceRef) => {
+    history.pushState({ ...history.state, binsightEvidence: target }, '')
+    setEvidence(target)
+  }
   const [tab, setTab] = useState<WorkspaceView>(initialUrl.event ? 'events' : normalizeTab(initialUrl.tab))
   const [filters, setFilters] = useState(() => readFilters(initialUrl))
   const [txnIds, setTxnIds] = useState(() => readTxnIds(initialUrl))
@@ -258,7 +269,9 @@ export default function App() {
   const [sidebar, setSidebar] = useState(loadPrefs)
   const [splitRailExpanded, setSplitRailExpanded] = useState(false)
   const narrowWindow = useMediaQuery('(max-width: 1319px)')
-  const autoCollapseRail = tab === 'events' && narrowWindow && !sidebar.collapsed
+  const dashboardNarrow = useMediaQuery('(max-width: 1199px)')
+  const autoCollapseRail =
+    ((tab === 'events' && narrowWindow) || (tab === 'dashboard' && dashboardNarrow)) && !sidebar.collapsed
   const railCollapsed = sidebar.collapsed || (autoCollapseRail && !splitRailExpanded)
   const [drawerWidth, setDrawerWidth] = useState(loadDrawerWidth)
   const [workspaceWidth, setWorkspaceWidth] = useState(() => window.innerWidth)
@@ -494,7 +507,10 @@ export default function App() {
             setIndexingFile(fileId)
           }
           // Read file revisions before letting Events or transaction lookups refresh.
-          if (message.type === 'index_done') {
+          if (message.type.startsWith('anomalies_') && fileId === fileIdRef.current) {
+            clearTimeout(timer)
+            refreshFiles()
+          } else if (message.type === 'index_done') {
             if (fileId === fileIdRef.current) pendingIndexEvent.current = indexEvent
           } else {
             setLastIndexEvent(indexEvent)
@@ -523,25 +539,19 @@ export default function App() {
     }
   }, [refreshFiles])
 
-  const lastIndexDone =
-    lastIndexEvent?.file_id === fileId &&
-    (lastIndexEvent.type === 'index_done' ||
-      lastIndexEvent.type === 'reconnected' ||
-      lastIndexEvent.type === 'anomalies_done')
-      ? lastIndexEvent.seq
-      : 0
-  // Ignore global index messages so other files' updates don't fetch this file.
-  const [indexRevision, setIndexRevision] = useState(0)
-  useEffect(() => {
-    if (lastIndexDone) setIndexRevision(lastIndexDone)
-  }, [lastIndexDone])
   const indexDataRevision = completedIndex?.file_id === fileId ? completedIndex.seq : 0
   const txnFiltersBlocked = txnIds.length > 0 && txnFilterRevision.current < rebuiltRevision
   const {
     findings: anomalies,
     state: findingsState,
     retry: retryFindings,
-  } = useFindings(fileId, indexRevision, rebuiltRevision * 2 + (rebuilding ? 1 : 0), !rebuilding)
+  } = useFindings(
+    fileId,
+    indexDataRevision,
+    rebuiltRevision * 2 + (rebuilding ? 1 : 0),
+    !!file && !rebuilding,
+    file?.findings_version,
+  )
   useEffect(() => {
     if (rebuilding) {
       setTxnSnapshot(undefined)
@@ -657,7 +667,7 @@ export default function App() {
       for (const id of txnIds) usedIds.add(id)
       historicalTxnFilters.current.set(fileId, usedIds)
     }
-    if (action === 'pop') return
+    if (action === 'pop' || tab === 'dashboard') return
     if (action === 'replace') writeUrlState(urlState)
     else pushUrlState(urlState)
     window.history.replaceState(
@@ -673,6 +683,19 @@ export default function App() {
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
       const snapshot = readUrlState()
+      if (dashboardGuard.current && snapshot.tab !== 'dashboard') {
+        history.pushState({ dashboardScope: dashboardSession.current?.request }, '', '?view=dashboard')
+        dashboardGuard.current(() => history.back())
+        return
+      }
+      setEvidence(snapshot.tab === 'dashboard' ? event.state?.binsightEvidence : undefined)
+      if (snapshot.tab === 'dashboard') {
+        historyAction.current = 'push'
+        setTab('dashboard')
+        setEventPos(undefined)
+        setSelection(null)
+        return
+      }
       historyAction.current = 'pop'
       const id = snapshot.file ?? 0
       eventViewRef.current = readEventViewState(event.state?.binsightEvents, id)
@@ -742,6 +765,7 @@ export default function App() {
   const { txnSeverity, posSeverity } = useMemo(() => {
     const txnSeverity = new Map<number, Severity>()
     const posSeverity = new Map<number, Severity>()
+    if (findingsState.status === 'stale') return { txnSeverity, posSeverity }
     for (const anomaly of anomalies) {
       const eventPosition = anomaly.event_pos
       const txnId =
@@ -755,7 +779,7 @@ export default function App() {
       if (anomaly.event_pos) strongestSeverity(posSeverity, anomaly.event_pos, anomaly.severity)
     }
     return { txnSeverity, posSeverity }
-  }, [anomalies, fileId, transactions])
+  }, [anomalies, fileId, transactions, findingsState.status])
   const ordinals = useMemo(() => transactionOrdinals(transactions, fileId), [transactions, fileId])
 
   const closeDrawer = useCallback(() => {
@@ -842,14 +866,20 @@ export default function App() {
     }
     setFilters(next)
   }
-  const chooseTab = (view: WorkspaceView) => {
-    if (tab === 'events' && view !== 'events') {
-      request.current += 1
-      setSelection(null)
-      setEventPos(undefined)
-    }
-    setTab(view)
+  const navigate = (go: () => void) => {
+    if (tab === 'dashboard' && dashboardGuard.current) dashboardGuard.current(go)
+    else go()
   }
+  const chooseTab = (view: WorkspaceView) =>
+    navigate(() => {
+      if (view === 'dashboard' && tab !== 'dashboard') history.pushState(null, '', '?view=dashboard')
+      if (tab === 'events' && view !== 'events') {
+        request.current += 1
+        setSelection(null)
+        setEventPos(undefined)
+      }
+      setTab(view)
+    })
   useEffect(() => {
     if (!focusInspector.current || tab !== 'events' || !selected) return
     focusInspector.current = false
@@ -993,7 +1023,7 @@ export default function App() {
         }
         onInspectorChange={(value) => saveEventView({ inspector: value })}
         transactionOrdinal={inspectorEvent.txn_id ? ordinals.get(inspectorEvent.txn_id) : undefined}
-        findings={anomalies.filter(
+        findings={(findingsState.status === 'stale' ? [] : anomalies).filter(
           (anomaly) =>
             anomaly.event_pos === inspectorEvent.pos ||
             (anomaly.event_pos == null && inspectorEvent.txn_id != null && anomaly.txn_id === inspectorEvent.txn_id),
@@ -1097,7 +1127,10 @@ export default function App() {
               }
             }}
             onSelect={(id) => {
-              if (id !== fileId) changeFile(id, true)
+              navigate(() => {
+                if (id !== fileId) changeFile(id, true)
+                if (tab === 'dashboard') setTab('overview')
+              })
             }}
             onSettings={() => {
               setSettingsReturnFocus(document.activeElement instanceof HTMLElement ? document.activeElement : null)
@@ -1181,7 +1214,31 @@ export default function App() {
               </AlertDescription>
             </Alert>
           )}
-          {noFile ? (
+          {tab === 'dashboard' ? (
+            <>
+              <DashboardView
+                files={files}
+                timezone={timezone}
+                connection={connection}
+                header={contextActions}
+                onInspect={inspect}
+                session={dashboardSession}
+                guard={dashboardGuard}
+              />
+              {evidence && (
+                <DashboardInspector
+                  key={evidence.event_id}
+                  target={evidence}
+                  timezone={timezone}
+                  fileName={files
+                    .find((f) => String(f.id) === evidence.file_id)
+                    ?.path.split('/')
+                    .pop()}
+                  close={() => history.back()}
+                />
+              )}
+            </>
+          ) : noFile ? (
             <>
               <header className="workspace-context">
                 {contextFile}
@@ -1323,6 +1380,7 @@ export default function App() {
                     findings={anomalies}
                     findingsState={findingsState}
                     onRetryFindings={retryFindings}
+                    onDetectionFinished={file?.findings_version ? refreshFiles : retryFindings}
                     transactionOrdinals={ordinals}
                     onOpenTxn={openTxn}
                     onOpenEvent={openEvent}

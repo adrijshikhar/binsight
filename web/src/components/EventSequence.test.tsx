@@ -26,7 +26,10 @@ it('does not offer a next page for exactly 500 records', async () => {
   render(<EventSequence fileId={1} onOpenEvent={vi.fn()} />)
   await screen.findByRole('slider', { name: 'Event sequence' })
   expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
-  expect(document.querySelectorAll('.event-sequence-recharts .recharts-bar-rectangle')).toHaveLength(500)
+  const bars = document.querySelectorAll('.event-sequence-recharts .recharts-bar-rectangle')
+  expect(bars).toHaveLength(500)
+  const [bar, edge] = bars[0].querySelectorAll('rect')
+  expect(Number(edge.getAttribute('width'))).toBeLessThanOrEqual(Number(bar.getAttribute('width')))
 })
 
 it('disables next on the second full page of exactly 1000 records', async () => {
@@ -110,6 +113,11 @@ it('keeps tied timestamps in file order and opens the selected real event', asyn
   const chart = await screen.findByRole('slider', { name: 'Event sequence' })
   expect(document.querySelector('.event-sequence-recharts .recharts-yAxis')).toBeTruthy()
   expect(document.querySelectorAll('.event-sequence-recharts .recharts-bar-rectangle')).toHaveLength(2)
+  const [bar, edge] = document.querySelectorAll('.event-sequence-recharts .recharts-bar-rectangle rect')
+  expect(bar.getAttribute('fill')).toBe('var(--chart-query)')
+  expect(edge.getAttribute('fill')).toBe('var(--chart-query-edge, none)')
+  expect(edge.getAttribute('width')).toBe('1')
+  for (const key of ['x', 'y', 'height']) expect(edge.getAttribute(key)).toBe(bar.getAttribute(key))
   expect(screen.getByText('Offset')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
   fireEvent.keyDown(chart, { key: 'ArrowRight' })

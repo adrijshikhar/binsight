@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -159,6 +160,7 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 		if err != nil { // not seen before
 			f = &store.File{Path: d.Path}
 		}
+		shrank := d.Size < f.Size
 		f.Size = d.Size
 		f.MagicOK = d.MagicOK
 		if !d.MagicOK {
@@ -168,12 +170,16 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 			failRequest(f.ID, "File is not a valid binlog")
 			continue
 		}
-		// Size-equality is the change signal: a file REPLACED with different
-		// content of the exact same size is not detected (acceptable — binlogs
-		// are append-only in practice; a manual re-index covers the edge).
 		requestedDecoder, explicit := pending[f.ID]
-		if !explicit && f.State == store.FileStateReady && f.LastIndexedOffset == d.Size {
-			continue // A new default applies to new files and explicit rebuilds.
+		// Equal length alone does not establish identity. Growing files are
+		// checked in IndexAppend before the decoder touches the new bytes.
+		if !explicit && !shrank && f.State == store.FileStateReady && f.LastIndexedOffset == d.Size && f.VerifyPrefix() == nil {
+			// An interrupted schema/detection pass can leave a published event
+			// index. Recover those phases without rebuilding its event IDs.
+			if err := srv.detectIfMissing(f.ID); err != nil {
+				log.Printf("recover detection for file %d: %v", f.ID, err)
+			}
+			continue
 		}
 		// Preserve the existing prefix with its original decoder when a ready
 		// file grows, even if the configured default has since changed.
@@ -186,7 +192,7 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 			}
 		}
 		canAppend := false
-		if !explicit && f.State == store.FileStateReady && f.LastIndexedOffset > adapter.BinlogHeaderEnd && d.Size > f.LastIndexedOffset {
+		if !explicit && !shrank && f.State == store.FileStateReady && f.LastIndexedOffset > adapter.BinlogHeaderEnd && d.Size > f.LastIndexedOffset {
 			if previous := srv.reg.Get(f.IndexedByAdapter); previous != nil && previous.Capabilities().ResumeDecode {
 				dec = previous
 				canAppend = true
@@ -280,22 +286,54 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 func (srv *Server) detect(fileID int64) error {
 	srv.detectMu.Lock()
 	defer srv.detectMu.Unlock()
-	// The cascade_risk detector reads the parsed FK graph. ScanAndIndex builds it,
-	// but a manual/settings-triggered detect (or a file indexed before the schema
-	// pass existed) may not have it yet — build it once so cascade isn't a silent
-	// false negative. SchemaBuilt gates this so later detects don't re-decode DDL.
+	return srv.detectLocked(fileID)
+}
+
+func (srv *Server) detectIfMissing(fileID int64) error {
+	srv.detectMu.Lock()
+	defer srv.detectMu.Unlock()
+	srv.cfgMu.RLock()
+	key := srv.cfg.Anomaly.Key()
+	srv.cfgMu.RUnlock()
+	missing, err := srv.store.DetectionMissing(fileID, key)
+	if err != nil || !missing {
+		return err
+	}
+	return srv.detectLocked(fileID)
+}
+
+func (srv *Server) detectLocked(fileID int64) error {
+	// A missing schema makes cascade detection unreliable. Report the
+	// failure through the same versioned channel as a failed rule.
+	var schemaErr error
+	f, err := srv.store.GetFile(fileID)
+	if err != nil {
+		return err
+	}
+	if f.State != store.FileStateReady {
+		return store.ErrDetectionSuperseded
+	}
 	if !srv.store.SchemaBuilt(fileID) {
-		if f, err := srv.store.GetFile(fileID); err == nil && f != nil {
-			if berr := srv.buildSchema(fileID, f.Path); berr != nil {
-				log.Printf("detect: schema build for file %d: %v", fileID, berr)
-			}
-		}
+		schemaErr = srv.buildSchema(fileID, f.Path)
 	}
 	srv.cfgMu.RLock()
 	thr := srv.cfg.Anomaly
+	run, err := anomaly.Start(srv.store, fileID, thr)
 	srv.cfgMu.RUnlock()
-	if err := srv.eng.Run(srv.store, fileID, thr); err != nil {
-		log.Printf("detect file %d: %v", fileID, err)
+	if err != nil {
+		return err
+	}
+	srv.broadcast(fmt.Sprintf(`{"type":"anomalies_loading","file_id":%d}`, fileID))
+	if schemaErr != nil {
+		err = errors.Join(schemaErr, srv.store.PublishDetection(run, nil, store.FindingsError, "Could not read the schema for detection."))
+	} else {
+		err = srv.eng.RunPrepared(srv.store, run, thr)
+	}
+	if err != nil {
+		if !errors.Is(err, store.ErrDetectionSuperseded) {
+			log.Printf("detect file %d: %v", fileID, err)
+			srv.broadcast(fmt.Sprintf(`{"type":"anomalies_error","file_id":%d}`, fileID))
+		}
 		return err
 	}
 	srv.broadcast(fmt.Sprintf(`{"type":"anomalies_done","file_id":%d}`, fileID))
@@ -527,6 +565,9 @@ func (srv *Server) HandlerWithOptions(opts Options) (http.Handler, error) {
 			UIMode  string `json:"ui_mode"`
 		}{Status: "ok", Version: opts.Version, UIMode: uiMode})
 	})
+	mux.HandleFunc("GET /api/dashboard", srv.handleDashboard)
+	mux.HandleFunc("GET /api/dashboards", srv.handleLayouts)
+	mux.HandleFunc("PUT /api/dashboards", srv.handleLayouts)
 	mux.HandleFunc("GET /api/files", srv.handleListFiles)
 	mux.HandleFunc("POST /api/files/{id}/reindex", srv.handleReindex)
 	mux.HandleFunc("POST /api/files/{id}/detect", srv.handleDetect)
@@ -597,6 +638,6 @@ func logRequests(next http.Handler) http.Handler {
 		if rec.status == 0 {
 			rec.status = http.StatusOK
 		}
-		log.Printf("%s %s %d %dB %s", req.Method, req.URL.RequestURI(), rec.status, rec.bytes, time.Since(start).Round(time.Millisecond))
+		log.Printf("%s %s %d %dB %s", req.Method, req.URL.EscapedPath(), rec.status, rec.bytes, time.Since(start).Round(time.Millisecond))
 	})
 }

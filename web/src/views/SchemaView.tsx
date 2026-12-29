@@ -113,7 +113,7 @@ export default function SchemaView({
         <Alert variant="error" role="alert" className="mb-0">
           {events.length > 0 && 'Schema data may be out of date. '}
           {err}{' '}
-          <Button variant="outline" onClick={retry}>
+          <Button data-labeled variant="outline" onClick={retry}>
             Retry
           </Button>
         </Alert>
@@ -126,7 +126,7 @@ export default function SchemaView({
             <EmptyTitle>No DDL statements in this file.</EmptyTitle>
           </EmptyHeader>
           {onViewEvents && (
-            <Button variant="outline" onClick={onViewEvents}>
+            <Button data-labeled variant="outline" onClick={onViewEvents}>
               View events
             </Button>
           )}

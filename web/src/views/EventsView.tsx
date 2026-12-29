@@ -1,3 +1,4 @@
+import { FindingsAlert } from '../components/FindingsAlert'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Virtualizer } from '@tanstack/react-virtual'
 import {
@@ -714,7 +715,7 @@ export default function EventsView(props: EventsViewProps) {
       </EmptyHeader>
       <EmptyContent>
         {props.onMissingResultsHelp && (
-          <Button variant="ghost" onClick={props.onMissingResultsHelp}>
+          <Button data-labeled variant="ghost" onClick={props.onMissingResultsHelp}>
             Help with missing results
           </Button>
         )}
@@ -774,27 +775,17 @@ export default function EventsView(props: EventsViewProps) {
                 {sortKey === 'pos' ? 'Position' : sortKey === 'ts' ? 'Time' : sortKey === 'rows' ? 'Rows' : 'Size'} ·{' '}
                 {sorting[0].desc ? 'descending' : 'ascending'}
               </span>
-              <Button variant="ghost" onClick={() => updateSorting([])}>
+              <Button data-labeled variant="ghost" onClick={() => updateSorting([])}>
                 Restore file order
               </Button>
             </div>
           )}
-          {props.findingsState && props.findingsState.status !== 'ready' && (
-            <Alert role="status" className="events-findings-alert">
-              <span>
-                {props.findingsState.status === 'loading'
-                  ? 'Loading findings...'
-                  : props.findingsState.status === 'stale'
-                    ? 'Previously loaded findings may be out of date.'
-                    : 'Findings unavailable. Event warnings cannot be verified.'}
-              </span>
-              {props.findingsState.error && (
-                <Button variant="outline" onClick={props.onRetryFindings}>
-                  Retry findings
-                </Button>
-              )}
-            </Alert>
-          )}
+          <FindingsAlert
+            state={props.findingsState}
+            onRetry={props.onRetryFindings}
+            unavailable="Findings unavailable. Event warnings cannot be verified."
+            className="events-findings-alert"
+          />
           {props.txnFilterRecovery && (
             <Alert
               role={props.txnFilterRecovery === 'error' ? 'alert' : 'status'}
@@ -807,7 +798,7 @@ export default function EventsView(props: EventsViewProps) {
                   : 'Verifying transaction filters for the rebuilt file...'}
               </span>
               {props.txnFilterRecovery === 'error' && (
-                <Button variant="outline" onClick={props.onRetryTxnFilters}>
+                <Button data-labeled variant="outline" onClick={props.onRetryTxnFilters}>
                   Retry transaction filters
                 </Button>
               )}
@@ -816,11 +807,11 @@ export default function EventsView(props: EventsViewProps) {
           {err && !props.txnFilterRecovery && (
             <Alert variant="error" className="flex items-center justify-between">
               <span>{err}</span>
-              <Button variant="outline" onClick={() => load(0, false, events.length > 0)}>
+              <Button data-labeled variant="outline" onClick={() => load(0, false, events.length > 0)}>
                 Retry
               </Button>
               {props.onMissingResultsHelp && (
-                <Button variant="ghost" onClick={props.onMissingResultsHelp}>
+                <Button data-labeled variant="ghost" onClick={props.onMissingResultsHelp}>
                   Help with missing results
                 </Button>
               )}
@@ -865,12 +856,13 @@ export default function EventsView(props: EventsViewProps) {
             </span>
           )}
           {!props.txnFilterRecovery && windowed && (
-            <Button variant="ghost" onClick={() => load(0, false, false, false)}>
+            <Button data-labeled variant="ghost" onClick={() => load(0, false, false, false)}>
               First page
             </Button>
           )}
           {!props.txnFilterRecovery && !loading && !live && nextCursor > 0 && (
             <Button
+              data-labeled
               variant="ghost"
               onClick={() => load(nextCursor, true)}
               disabled={appendLoading}
@@ -897,12 +889,14 @@ export default function EventsView(props: EventsViewProps) {
               </span>
             )}
             {!props.inspector &&
-              props.findingsState?.status !== 'error' &&
-              props.findingsState?.status !== 'loading' &&
+              (!props.findingsState ||
+                props.findingsState.status === 'ready' ||
+                props.findingsState.status === 'partial') &&
               !!props.anomalyCount &&
               props.onShowAnomalies && (
-                <Button variant="ghost" onClick={props.onShowAnomalies}>
+                <Button data-labeled variant="ghost" onClick={props.onShowAnomalies}>
                   <Warning aria-hidden="true" />
+                  {props.findingsState?.status === 'partial' && 'Partial · '}
                   {props.anomalyCount} {props.anomalyCount === 1 ? 'anomaly' : 'anomalies'}
                 </Button>
               )}

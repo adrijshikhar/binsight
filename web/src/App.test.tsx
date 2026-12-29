@@ -49,7 +49,8 @@ vi.mock('./lib/api', () => ({
     metrics: vi.fn(() => Promise.resolve(null)),
     tables: vi.fn(() => Promise.resolve([])),
     txns: vi.fn(() => Promise.resolve([])),
-    anomalies: vi.fn(() => Promise.resolve([])),
+    detect: vi.fn(() => Promise.resolve()),
+    findings: vi.fn(() => Promise.resolve({ status: 'ready', version: 'v1', values: [] })),
     detail: vi.fn(() => Promise.resolve({ header: {}, decoded: {} })),
     diff: vi.fn(() => Promise.resolve({ adapters: [], fields: [], errors: {}, timing_ms: {}, disagreement_count: 0 })),
     streamStatus: vi.fn(() =>
@@ -117,12 +118,73 @@ describe('App - AppShell + tab routing', () => {
   })
 
   it('shares an unavailable findings state and recovers without claiming the file is clean', async () => {
-    vi.mocked(api.anomalies).mockRejectedValueOnce(new Error('Findings service unavailable'))
+    vi.mocked(api.findings).mockRejectedValueOnce(new Error('Findings service unavailable'))
     window.history.replaceState(null, '', '/?file=1&tab=anomalies')
     await renderApp()
     expect(await screen.findByText('Findings unavailable')).toBeTruthy()
     expect(screen.queryByText('No anomalies detected for this file.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Retry findings' }))
+    expect(await screen.findByText('No anomalies detected for this file.')).toBeTruthy()
+  })
+
+  it('recovers a missed detection failure on reconnect and keeps prior results dated', async () => {
+    window.history.replaceState(null, '', '/?file=1&tab=anomalies')
+    const file = { id: 1, path: '/data/mysql-bin.000001', state: 'ready', size: 80, magic_ok: true } as BinlogFile
+    vi.mocked(api.files)
+      .mockResolvedValueOnce([{ ...file, findings_version: 'v1' }])
+      .mockResolvedValue([{ ...file, findings_version: 'v2', findings_status: 'stale' }])
+    const finding = {
+      id: 7,
+      file_id: 1,
+      detector: 'schema_churn',
+      severity: 'high' as const,
+      event_pos: 5212,
+      metric: 0,
+      threshold: 0,
+      message: 'DDL',
+      detail_json: '{}',
+    }
+    const updated_at = '2026-12-28T11:25:00Z'
+    vi.mocked(api.findings)
+      .mockResolvedValueOnce({ status: 'ready', version: 'v1', values: [finding], updated_at })
+      .mockResolvedValueOnce({
+        status: 'stale',
+        version: 'v2',
+        values: [finding],
+        updated_at,
+        error: 'Detector failed',
+      })
+    await renderApp()
+    expect(await screen.findByText(/1 finding/)).toBeTruthy()
+    await act(async () => {
+      MockEventSource.active.onerror?.(new Event('error'))
+      MockEventSource.active.onopen?.()
+    })
+    expect(await screen.findByText('Out of date')).toBeTruthy()
+    expect(screen.getByText(/Detector failed/)).toBeTruthy()
+    expect(screen.getByText(/2026-12-28/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '@ 5212' })).toBeTruthy()
+    expect(screen.queryByText(/1 finding|No anomalies detected/)).toBeNull()
+  })
+
+  it('refreshes after a failed detection and its retry even without stream messages', async () => {
+    window.history.replaceState(null, '', '/?file=1&tab=anomalies')
+    const file = { id: 1, path: '/data/mysql-bin.000001', state: 'ready', size: 80, magic_ok: true } as BinlogFile
+    vi.mocked(api.files)
+      .mockResolvedValueOnce([{ ...file, findings_version: 'v1' }])
+      .mockResolvedValueOnce([{ ...file, findings_version: 'v2' }])
+      .mockResolvedValue([{ ...file, findings_version: 'v3' }])
+    vi.mocked(api.detect).mockRejectedValueOnce(new Error('Detection failed'))
+    vi.mocked(api.findings)
+      .mockResolvedValueOnce({ status: 'ready', version: 'v1', values: [] })
+      .mockResolvedValueOnce({ status: 'error', version: 'v2', values: [], error: 'Detector crashed' })
+      .mockResolvedValueOnce({ status: 'ready', version: 'v3', values: [] })
+    await renderApp()
+    expect(await screen.findByText('No anomalies detected for this file.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Run detection' }))
+    expect(await screen.findByText('Findings unavailable')).toBeTruthy()
+    expect(screen.queryByText(/No anomalies detected|0 findings/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry detection' }))
     expect(await screen.findByText('No anomalies detected for this file.')).toBeTruthy()
   })
 
@@ -301,12 +363,13 @@ describe('App - AppShell + tab routing', () => {
     expect(txns).toHaveBeenCalledTimes(5)
   })
 
-  it('renders the 6 data tabs', async () => {
+  it('renders all seven data views', async () => {
     await renderApp()
     const rail = screen.getByRole('navigation', { name: 'Views' })
     const tabs = within(rail).getAllByRole('link')
-    expect(tabs).toHaveLength(6)
+    expect(tabs).toHaveLength(7)
     const labels = tabs.map((t) => t.textContent)
+    expect(labels).toContain('Dashboards')
     expect(labels).toContain('Overview')
     expect(labels).toContain('Events')
     expect(labels).toContain('Transactions')
@@ -353,30 +416,34 @@ describe('App - AppShell + tab routing', () => {
   })
 
   it('restores the originating findings severity after opening an event and going Back', async () => {
-    vi.mocked(api.anomalies).mockResolvedValueOnce([
-      {
-        id: 7,
-        file_id: 1,
-        detector: 'schema_churn',
-        severity: 'high',
-        event_pos: 5212,
-        metric: 0,
-        threshold: 0,
-        message: 'DDL',
-        detail_json: '{}',
-      },
-      {
-        id: 8,
-        file_id: 1,
-        detector: 'schema_churn',
-        severity: 'low',
-        event_pos: 234,
-        metric: 0,
-        threshold: 0,
-        message: 'Other',
-        detail_json: '{}',
-      },
-    ])
+    vi.mocked(api.findings).mockResolvedValueOnce({
+      status: 'ready',
+      version: 'v1',
+      values: [
+        {
+          id: 7,
+          file_id: 1,
+          detector: 'schema_churn',
+          severity: 'high',
+          event_pos: 5212,
+          metric: 0,
+          threshold: 0,
+          message: 'DDL',
+          detail_json: '{}',
+        },
+        {
+          id: 8,
+          file_id: 1,
+          detector: 'schema_churn',
+          severity: 'low',
+          event_pos: 234,
+          metric: 0,
+          threshold: 0,
+          message: 'Other',
+          detail_json: '{}',
+        },
+      ],
+    })
     window.history.replaceState(null, '', '/?file=1&tab=anomalies&severity=high')
     await renderApp()
     expect(await screen.findByRole('button', { name: '@ 5212' })).toBeTruthy()
@@ -404,19 +471,23 @@ describe('App - AppShell + tab routing', () => {
       summary: '',
     }
     vi.mocked(api.events).mockResolvedValue({ events: [event] as never, next_cursor: 0, total: 1 })
-    vi.mocked(api.anomalies).mockResolvedValueOnce([
-      {
-        id: 7,
-        file_id: 1,
-        detector: 'schema_churn',
-        severity: 'high',
-        event_pos: 5212,
-        metric: 0,
-        threshold: 0,
-        message: 'DDL',
-        detail_json: '{}',
-      },
-    ])
+    vi.mocked(api.findings).mockResolvedValueOnce({
+      status: 'ready',
+      version: 'v1',
+      values: [
+        {
+          id: 7,
+          file_id: 1,
+          detector: 'schema_churn',
+          severity: 'high',
+          event_pos: 5212,
+          metric: 0,
+          threshold: 0,
+          message: 'DDL',
+          detail_json: '{}',
+        },
+      ],
+    })
     try {
       history.replaceState(null, '', '/?file=1&tab=anomalies&severity=high')
       await renderApp()

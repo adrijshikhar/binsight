@@ -1,3 +1,4 @@
+import type { EvidenceRef } from '../lib/dashboard'
 import { useEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { ChevronUp, ChevronDown, XIcon } from 'lucide-react'
@@ -22,6 +23,8 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCap
 type Tab = 'details' | 'diff' | 'hex' | 'json'
 
 export interface DrawerProps {
+  evidence?: EvidenceRef
+  initialDetail?: EventDetail
   fileId: number
   event: EventRow
   width?: number | string
@@ -46,6 +49,8 @@ export interface DrawerProps {
  * Retains Binsight resizing and lazy-loaded forensic views.
  */
 export default function Drawer({
+  evidence,
+  initialDetail,
   fileId,
   event,
   width,
@@ -103,7 +108,7 @@ export default function Drawer({
         cancelled = true
       }
     }
-    if (count)
+    if (count && !evidence)
       lookupColumnNames(fileId, event, count)
         .then((result) => {
           if (!cancelled) setColumnNames(result?.names ?? [])
@@ -126,7 +131,7 @@ export default function Drawer({
     setDetail(null)
     clearErr('details')
     api
-      .detail(fileId, event.pos)
+      .detail(fileId, event.pos, ...(evidence ? ([evidence] as const) : ([] as const)))
       .then((d) => {
         if (request === detailRequest.current) setDetail({ fileId, pos: event.pos, value: d })
       })
@@ -143,7 +148,7 @@ export default function Drawer({
     diffPending.current = true
     clearErr('diff')
     api
-      .diff(fileId, event.pos)
+      .diff(fileId, event.pos, ...(evidence ? ([evidence] as const) : ([] as const)))
       .then((d) => {
         if (request === diffRequest.current) setDiff({ fileId, pos: event.pos, value: d })
       })
@@ -168,13 +173,17 @@ export default function Drawer({
     diffPending.current = false
     setDiff(null)
     setTabErr({})
+    if (initialDetail && evidence) {
+      setDetail({ fileId, pos: event.pos, value: initialDetail })
+      return
+    }
     const cleanup = fetchDetail()
     return () => {
       cleanup()
       diffRequest.current++
       diffPending.current = false
     }
-  }, [fileId, event.pos]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fileId, event.pos, initialDetail, evidence]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Lazy-fetch the diff pane the first time it is opened.
   useEffect(() => {
@@ -318,6 +327,7 @@ export default function Drawer({
         <Alert variant="error" className="flex items-center justify-between">
           <span>{err}</span>
           <Button
+            data-labeled
             variant="outline"
             onClick={() => {
               inspectorRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
@@ -384,7 +394,7 @@ export default function Drawer({
           ))}
           {!tabErr.details && <DetailsTab detail={detail} columnNames={columnNames} onViewHex={() => openTab('hex')} />}
           {diff && diff.disagreement_count > 0 && (
-            <Button variant="outline" onClick={() => openTab('diff')}>
+            <Button data-labeled variant="outline" onClick={() => openTab('diff')}>
               {diff.disagreement_count} difference{diff.disagreement_count === 1 ? '' : 's'} · View diff
             </Button>
           )}
@@ -410,6 +420,7 @@ export default function Drawer({
 
         <TabsPanel value="hex" className="min-h-0 flex-1 overflow-hidden p-4">
           <HexView
+            evidence={evidence}
             fileId={fileId}
             pos={event.pos}
             initialOffset={
@@ -503,7 +514,7 @@ function DetailsTab({
       ) : (
         <div>
           No decoded query.{' '}
-          <Button variant="outline" onClick={onViewHex}>
+          <Button data-labeled variant="outline" onClick={onViewHex}>
             View Hex
           </Button>
         </div>
@@ -520,7 +531,7 @@ function DetailsTab({
       ) : (
         <div>
           No decoded payload.{' '}
-          <Button variant="outline" onClick={onViewHex}>
+          <Button data-labeled variant="outline" onClick={onViewHex}>
             View Hex
           </Button>
         </div>
@@ -529,7 +540,7 @@ function DetailsTab({
       return (
         <div>
           No decoded payload for {type}.{' '}
-          <Button variant="outline" onClick={onViewHex}>
+          <Button data-labeled variant="outline" onClick={onViewHex}>
             View Hex
           </Button>
         </div>

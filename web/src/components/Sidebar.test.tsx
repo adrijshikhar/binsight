@@ -101,6 +101,23 @@ describe('Sidebar - expanded', () => {
     expect(screen.getByText('3')).toBeTruthy()
   })
 
+  it('labels partial counts and suppresses stale or unavailable counts', () => {
+    const props = { ...defaultProps(), activeId: 1, onViewChange: vi.fn(), findingsCount: 3 }
+    const { rerender } = wrap(<Sidebar {...props} findingsState={{ status: 'partial' }} />)
+    expect(screen.getByText('Partial · 3')).toBeTruthy()
+    for (const [status, label] of [
+      ['stale', 'Out of date'],
+      ['error', 'Unavailable'],
+      ['loading', 'Checking…'],
+    ] as const) {
+      rerender(<Sidebar {...props} findingsState={{ status }} />)
+      expect(screen.getByText(label)).toBeTruthy()
+      expect(screen.queryByText(/3/)).toBeNull()
+    }
+    rerender(<Sidebar {...props} findingsState={{ status: 'partial' }} findingsCount={0} />)
+    expect(screen.getByText('Partial')).toBeTruthy()
+  })
+
   it('shows remote badge for a remote file', async () => {
     const props = defaultProps()
     props.files = [{ ...baseFile, remote: true }]

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -22,15 +24,28 @@ func (srv *Server) handleAnomalies(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid severity filter")
 		return
 	}
-	anoms, err := srv.store.ListAnomalies(fid, sev)
+	result, err := srv.store.ReadFindings(r.Context(), fid, sev)
+	if errors.Is(err, sql.ErrNoRows) {
+		respondError(w, http.StatusNotFound, "file not found")
+		return
+	}
 	if err != nil {
 		respondInternal(w, "list anomalies", err)
 		return
 	}
-	if anoms == nil {
-		anoms = []*store.Anomaly{}
+	if r.URL.Query().Get("include_status") == "1" {
+		respondJSON(w, http.StatusOK, result)
+		return
 	}
-	respondJSON(w, http.StatusOK, anoms)
+	if result.Status != store.FindingsReady {
+		message := result.Error
+		if message == "" {
+			message = "Detection results are not current."
+		}
+		respondError(w, http.StatusServiceUnavailable, message)
+		return
+	}
+	respondJSON(w, http.StatusOK, result.Values)
 }
 
 func (srv *Server) handleDetect(w http.ResponseWriter, r *http.Request) {

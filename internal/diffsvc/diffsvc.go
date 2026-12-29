@@ -40,6 +40,11 @@ type Result struct {
 
 // Diff decodes the event at pos with every decoder and aligns the layers.
 func Diff(ctx context.Context, decoders []adapter.Decoder, path string, pos uint64) (*Result, error) {
+	return DiffSource(ctx, decoders, adapter.Source{Path: path}, pos)
+}
+
+// DiffSource keeps all adapters on the same input, including for pinned reads.
+func DiffSource(ctx context.Context, decoders []adapter.Decoder, source adapter.Source, pos uint64) (*Result, error) {
 	res := &Result{
 		Pos: pos, TimingMS: map[string]int64{}, Errors: map[string]string{},
 	}
@@ -47,7 +52,7 @@ func Diff(ctx context.Context, decoders []adapter.Decoder, path string, pos uint
 	for _, d := range decoders {
 		res.Adapters = append(res.Adapters, d.Name())
 		start := time.Now()
-		ev, err := decodeOne(ctx, d, path, pos)
+		ev, err := decodeOne(ctx, d, source, pos)
 		res.TimingMS[d.Name()] = time.Since(start).Milliseconds()
 		if err != nil {
 			res.Errors[d.Name()] = err.Error()
@@ -141,8 +146,8 @@ func Diff(ctx context.Context, decoders []adapter.Decoder, path string, pos uint
 // compares equal. The UI re-beautifies CREATE/ALTER for display.
 func normalizeSQL(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-func decodeOne(ctx context.Context, d adapter.Decoder, path string, pos uint64) (*schema.Event, error) {
-	stream, err := d.Decode(ctx, adapter.Source{Path: path}, adapter.DecodeOpts{AtPos: pos})
+func decodeOne(ctx context.Context, d adapter.Decoder, source adapter.Source, pos uint64) (*schema.Event, error) {
+	stream, err := d.Decode(ctx, source, adapter.DecodeOpts{AtPos: pos})
 	if err != nil {
 		return nil, err
 	}

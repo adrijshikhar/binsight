@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import OverviewView from './OverviewView'
 import * as apiModule from '../lib/api'
@@ -75,6 +75,37 @@ describe('OverviewView', () => {
     expect(screen.getByText('mysql-bin.000001')).toBeTruthy()
   })
 
+  it('returns focus to Retry re-index after a failed request and confirms before retrying', async () => {
+    const user = userEvent.setup()
+    let fail!: (error: Error) => void
+    const rebuild = vi
+      .spyOn(apiModule.api, 'reindex')
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject
+        }),
+      )
+      .mockResolvedValue(undefined)
+    wrap(<OverviewView {...makeProps()} />)
+    screen.getByRole('button', { name: 'Re-index' }).focus()
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog')
+    within(dialog).getByRole('button', { name: 'Re-index' }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Scheduling...', busy: true }).disabled).toBe(true)
+    expect(rebuild).toHaveBeenCalledOnce()
+    await act(async () => fail(new Error('Offline')))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retry re-index' }))
+    await user.keyboard('{Enter}')
+    const retry = await screen.findByRole('dialog')
+    expect(rebuild).toHaveBeenCalledOnce()
+    within(retry).getByRole('button', { name: 'Re-index' }).focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: 'Re-index scheduled' })).toBeTruthy()
+    expect(rebuild).toHaveBeenCalledTimes(2)
+  })
+
   it('shows re-index button', () => {
     wrap(<OverviewView {...makeProps()} />)
     expect(screen.getByRole('button', { name: /re-index/i })).toBeTruthy()
@@ -111,6 +142,7 @@ describe('OverviewView', () => {
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Re-index' }))
     const pending = (await screen.findByRole('button', { name: 'Re-index scheduled' })) as HTMLButtonElement
     expect(pending.disabled).toBe(true)
+    expect(pending.getAttribute('aria-busy')).toBe('true')
     await user.click(pending)
     expect(rebuild).toHaveBeenCalledOnce()
     view.rerender(<OverviewView {...props} indexRevision={2} />)
@@ -321,7 +353,17 @@ describe('OverviewView', () => {
     const unavailable = screen.getByText('Findings unavailable')
     await user.click(within(unavailable.closest('section')!).getByRole('button', { name: 'Retry' }))
     expect(retry).toHaveBeenCalledOnce()
-    rerender(<OverviewView {...props} anomalies={[anomaly]} findingsState={{ status: 'stale', error: 'offline' }} />)
+    rerender(<OverviewView {...props} anomalies={[anomaly]} findingsState={{ status: 'partial' }} />)
+    expect(screen.getByText('Partial results · 1')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Anomalies 1' })).toBeNull()
+    rerender(
+      <OverviewView
+        {...props}
+        anomalies={[anomaly]}
+        findingsState={{ status: 'stale', error: 'offline', updated_at: '2026-12-28T11:25:00Z' }}
+      />,
+    )
+    expect(screen.getByText(/2026-12-28/)).toBeTruthy()
     expect(screen.getByText('Previously loaded findings')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Open event 5212' })).toBeTruthy()
     rerender(<OverviewView {...props} findingsState={{ status: 'ready' }} />)

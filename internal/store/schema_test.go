@@ -166,3 +166,37 @@ func TestClearSchema(t *testing.T) {
 		t.Errorf("orphan columns left after clear: %d", n)
 	}
 }
+
+func TestSchemaReadinessRequiresCompletePublication(t *testing.T) {
+	s := newTestStore(t)
+	f := &File{Path: "log", State: FileStateIndexing}
+	if err := s.UpsertFile(f); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishFullIndex(f); err != nil {
+		t.Fatal(err)
+	}
+	check := func(ready bool, previous int64) int64 {
+		t.Helper()
+		current, err := s.GetFile(f.ID)
+		if err != nil || current.SchemaReady != ready || s.SchemaBuilt(f.ID) != ready || current.DashboardVersion <= previous {
+			t.Fatalf("schema readiness %v: %+v, %v", ready, current, err)
+		}
+		return current.DashboardVersion
+	}
+	if err := s.InsertFKeys(f.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	version := check(true, f.DashboardVersion)
+	if err := s.ClearSchema(f.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertTableSchema(f.ID, "shop", "orders", nil, "full"); err != nil {
+		t.Fatal(err)
+	}
+	version = check(false, version)
+	if err := s.InsertFKeys(f.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(true, version)
+}

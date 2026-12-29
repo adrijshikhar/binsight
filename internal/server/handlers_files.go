@@ -12,29 +12,15 @@ import (
 )
 
 func (srv *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
-	files, err := srv.store.ListFiles()
+	files, err := srv.store.FilesWithFindings(r.Context())
 	if err != nil {
 		respondInternal(w, "list files", err)
 		return
-	}
-	if files == nil {
-		files = []*store.File{}
 	}
 	requests, err := srv.store.ReindexRequests()
 	if err != nil {
 		respondInternal(w, "reindex requests", err)
 		return
-	}
-	summary, err := srv.store.AnomalyFileSummary()
-	if err != nil {
-		respondInternal(w, "anomaly file summary", err)
-		return
-	}
-	for _, f := range files {
-		if s, ok := summary[f.ID]; ok {
-			f.AnomalyCount = s.Count
-			f.AnomalyMaxSeverity = s.MaxSeverity
-		}
 	}
 	for _, f := range files {
 		if request, queued := requests[f.ID]; queued && f.State != store.FileStateStale && f.MagicOK {
