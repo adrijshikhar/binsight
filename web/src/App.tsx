@@ -512,6 +512,7 @@ export default function App() {
             refreshFiles()
           } else if (message.type === 'index_done') {
             if (fileId === fileIdRef.current) pendingIndexEvent.current = indexEvent
+            else setLastIndexEvent(indexEvent)
           } else {
             setLastIndexEvent(indexEvent)
           }

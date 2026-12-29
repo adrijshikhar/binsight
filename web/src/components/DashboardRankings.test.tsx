@@ -140,6 +140,6 @@ it('keeps untimed warnings separate and opens the precise linked event', async (
   )
   expect(screen.getByText('2 untimed findings excluded')).toBeTruthy()
   expect(screen.getByText('1')).toBeTruthy()
-  await userEvent.click(screen.getByText('Position 5212'))
+  await userEvent.click(screen.getByRole('button', { name: 'Position 5212' }))
   expect(onInspect).toHaveBeenCalledWith(ref)
 })

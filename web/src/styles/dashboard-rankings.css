@@ -66,3 +66,42 @@
 .dashboard-activity th {
   font-size: 12px;
 }
+.dashboard-rank-heading {
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.dashboard-rank-heading .db-origin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  margin-left: 16px;
+  color: var(--foreground-secondary);
+  font: var(--type-data-meta);
+}
+.db-origin span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.db-origin svg {
+  flex: none;
+}
+.dashboard-rank-heading button[data-slot='button']:last-child {
+  margin-left: auto;
+  color: var(--brand-foreground);
+}
+.dashboard-ranks.anomaly-table :is(th, td):nth-child(4) {
+  width: auto;
+}
+.dashboard-ranks.anomaly-table td {
+  height: 32px;
+  padding-block: 4px;
+}
+.dashboard-ranks.anomaly-table tbody tr:is(:hover, :focus-within) {
+  background: var(--selection);
+}
+.dashboard-ranks.anomaly-table tbody tr:has([data-severity='high']) {
+  box-shadow: inset 3px 0 var(--data-delete);
+}

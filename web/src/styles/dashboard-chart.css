@@ -46,7 +46,7 @@
 .dashboard-chart-plot {
   min-width: 0;
   position: relative;
-  margin: 18px 38px 26px 54px;
+  margin: 14px 32px 24px 46px;
   cursor: crosshair;
 }
 .dashboard-chart-plot:focus-visible {
@@ -199,10 +199,14 @@
 }
 @media (max-height: 800px) {
   .dashboard-chart-body {
-    min-height: 124px;
+    min-height: 116px;
+    padding-bottom: 8px;
   }
   .dashboard-chart-summary {
     gap: 0;
-    line-height: 17px;
+    line-height: 16px;
   }
+}
+.dashboard-chart-keys .dashboard-chart-finding {
+  fill: none;
 }

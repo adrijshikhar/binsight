@@ -288,7 +288,10 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                 <SourceChoices
                   sources={sources}
                   chosen={chosen}
-                  apply={(ids) => change({ ...definition, range: undefined, sources: ids })}
+                  apply={(ids) => {
+                    if (!ids && !chosen.length) setMenu('')
+                    else change({ ...definition, range: undefined, sources: ids })
+                  }}
                 />,
               )}
               {popup(

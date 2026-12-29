@@ -179,9 +179,9 @@ func (p *DashboardPanel) findings(ctx context.Context, tx *sql.Tx, f dashboardFi
 		where = ` AND (e.id IS NOT NULL AND (1` + where + `) OR e.id IS NULL AND EXISTS(SELECT 1 FROM events e WHERE e.file_id=t.file_id AND e.txn_id=t.id` + where + `))`
 		args = append(args, args[3:]...)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.severity,a.message,a.detector,coalesce(nullif(e.ts,0),t.commit_ts,0),coalesce(t.id,0),coalesce(e.id,0),coalesce(e.pos,0)
+	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.severity,CASE WHEN a.detector='schema_churn' THEN coalesce(nullif(e.summary,''),a.message) ELSE a.message END,a.detector,coalesce(nullif(e.ts,0),t.commit_ts,0),coalesce(t.id,0),coalesce(e.id,0),coalesce(e.pos,0)
  FROM anomalies a LEFT JOIN events e ON e.id=(SELECT min(x.id) FROM events x WHERE x.file_id=a.file_id AND x.pos=a.event_pos AND x.pos+x.size<=?)
- LEFT JOIN txns t ON t.id=a.txn_id AND t.file_id=a.file_id AND t.status='committed' AND t.end_pos<=?
+ LEFT JOIN txns t ON t.id=coalesce(nullif(a.txn_id,0),e.txn_id) AND t.file_id=a.file_id AND t.status='committed' AND t.end_pos<=?
  WHERE a.file_id=?`+where+` ORDER BY a.id`, args...)
 	if err != nil {
 		return err

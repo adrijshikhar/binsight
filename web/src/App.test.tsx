@@ -713,19 +713,17 @@ describe('App - AppShell + tab routing', () => {
     expect(screen.getByRole('link', { name: 'Overview' }).getAttribute('aria-current')).toBeNull()
   })
 
-  it('clicking each tab updates aria-selected correctly', async () => {
+  it('selects only the active view and opens Overview through a dashboard source', async () => {
     await renderApp()
-    const tabs = within(screen.getByRole('navigation', { name: 'Views' })).getAllByRole('link')
-    for (const tab of tabs) {
+    const nav = within(screen.getByRole('navigation', { name: 'Views' }))
+    for (const name of ['Overview', 'Events', 'Transactions', 'Tables', 'Anomalies', 'Schema / DDL', 'Dashboards']) {
+      const tab = nav.getByRole('link', { name })
       fireEvent.click(tab)
-      expect(tab.getAttribute('aria-current')).toBe('page')
-      // All others should be false
-      for (const other of tabs) {
-        if (other !== tab) {
-          expect(other.getAttribute('aria-current')).toBeNull()
-        }
-      }
+      expect(nav.getAllByRole('link', { current: 'page' })).toEqual([tab])
     }
+    expect(nav.queryByRole('link', { name: 'Overview' })).toBeNull()
+    fireEvent.click(within(screen.getByLabelText('Binlog files')).getAllByRole('button')[0])
+    expect(nav.getByRole('link', { current: 'page' }).textContent).toContain('Overview')
   })
 
   it('renders the brand text in the header', async () => {

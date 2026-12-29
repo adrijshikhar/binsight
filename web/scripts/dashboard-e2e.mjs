@@ -18,7 +18,7 @@ try {
   server = spawn(
     '../bin/binsight',
     ['serve', '--bind', '127.0.0.1', '--port', port, '--data-dir', join(dir, 'data'), join(dir, 'files')],
-    { stdio: ['ignore', 'inherit', 'pipe'] },
+    { env: { ...process.env, BINSIGHT_WATCH: 'true' }, stdio: ['ignore', 'inherit', 'pipe'] },
   )
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(Error('Server did not start')), 15000)
@@ -100,6 +100,16 @@ try {
       await button('Reset').click()
       await button('Pin interval').click()
       await page.locator('.db-pin').waitFor()
+      const anomaly = page.getByRole('table', { name: 'Anomalies' })
+      const row = anomaly.getByRole('row').filter({ hasText: 'TRUNCATE TABLE types_all' })
+      await row.getByRole('cell', { name: '10', exact: true }).waitFor()
+      await button('View all 4').click()
+      assert.equal(await anomaly.locator('tbody tr').count(), 4)
+      await button('Show less').click()
+      assert.equal(await anomaly.locator('tbody tr').count(), 2)
+      await button('More actions for Events by type').click()
+      await page.getByRole('menuitem', { name: 'Zoom to interval' }).waitFor()
+      await page.keyboard.press('Escape')
       await button('Position 5212').click()
       await page
         .getByText(/TRUNCATE TABLE types_all/)
@@ -111,6 +121,15 @@ try {
       await page.goBack()
       await page.locator('.db-pin').waitFor()
       await button('Edit dashboard').click()
+      await button('Add panel').click()
+      await page.locator('.db-grid article').nth(5).waitFor()
+      await button('Undo').click()
+      await page.locator('.db-grid article').nth(5).waitFor({ state: 'detached' })
+      await page.getByLabel('Dashboard name').fill('Discard me')
+      await button('Discard draft').click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Discard draft' }).click()
+      await button('Edit dashboard').click()
+      assert.equal(await page.getByLabel('Dashboard name').inputValue(), 'Investigation')
       const name = theme + ' ' + density
       await page.getByLabel('Dashboard name').fill(name)
       await button('Save dashboard').click()
@@ -123,6 +142,46 @@ try {
       console.log('Passed', name)
       await page.close()
     }
+  const live = await browser.newPage()
+  live.setDefaultTimeout(12000)
+  await live.goto(origin + '/?view=dashboard')
+  const button = (name) => live.getByRole('button', { name, exact: true }).first()
+  await button('All sources (1)').waitFor()
+  await live.getByRole('combobox', { name: /Auto-refresh/ }).click()
+  await live.getByRole('option', { name: 'On index update' }).click()
+  await copyFile('../samples/' + sample, join(dir, 'files', 'second.binlog'))
+  await button('All sources (2)').click()
+  const picker = live.getByRole('dialog', { name: 'Sources' })
+  assert.equal(await picker.locator('[aria-checked=true]').count(), 2)
+  await picker.getByText('second.binlog').click()
+  await button('Apply').click()
+  await button(sample).waitFor()
+  await live
+    .locator('.db-grid article')
+    .first()
+    .getByText(/43 events/)
+    .waitFor()
+  await button(sample).click()
+  await button('Select all').click()
+  await button('Apply').click()
+  await button('All sources (2)').waitFor()
+  await live
+    .locator('.db-grid article')
+    .first()
+    .getByText(/86 events/)
+    .waitFor()
+  await button('Pin interval').click()
+  await live.locator('.db-pin').waitFor()
+  await copyFile('../samples/' + sample, join(dir, 'files', 'third.binlog'))
+  await live
+    .getByText(/Newer data available/)
+    .first()
+    .waitFor()
+  assert.ok(await button('All sources (2)').isVisible())
+  await live.getByRole('alert').getByText('Refresh now').click()
+  await button('All sources (3)').waitFor()
+  assert.ok(await live.locator('.db-pin').isVisible())
+  console.log('Passed live indexing, source selection and pinned refresh')
 } finally {
   await browser?.close()
   if (server?.pid && server.exitCode === null) {

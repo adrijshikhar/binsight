@@ -1,5 +1,16 @@
 import { memo, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Braces, ChartColumn, ChevronLeft, ChevronRight, RotateCcw, Table2, TriangleAlert, ZoomIn } from 'lucide-react'
+import { Menu } from '@base-ui/react/menu'
+import {
+  Ellipsis,
+  Braces,
+  ChartColumn,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Table2,
+  TriangleAlert,
+  ZoomIn,
+} from 'lucide-react'
 import { Button } from './ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table'
 import { Tooltip, TooltipPopup, TooltipTrigger } from './ui/tooltip'
@@ -490,12 +501,31 @@ export default function DashboardChart({
                 </>
               )}
             </Button>
-            <ChartAction name="Zoom to interval" onClick={() => onZoom(interval(pin ?? b))}>
-              <ZoomIn />
-            </ChartAction>
-            <ChartAction name="Reset range" onClick={onReset}>
-              <RotateCcw />
-            </ChartAction>
+            <Menu.Root>
+              <Menu.Trigger
+                render={
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={'More actions for ' + (panel.title ?? panel.metric)}
+                  />
+                }
+              >
+                <Ellipsis />
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner align="end" sideOffset={4} className="db-positioner">
+                  <Menu.Popup className="db-popup">
+                    <Menu.Item onClick={() => onZoom(interval(pin ?? b))}>
+                      <ZoomIn size={14} /> Zoom to interval
+                    </Menu.Item>
+                    <Menu.Item onClick={onReset}>
+                      <RotateCcw size={14} /> Reset range
+                    </Menu.Item>
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
           </>
         )}
       </div>
@@ -638,7 +668,7 @@ export default function DashboardChart({
             {rate ? (
               <>
                 <div>
-                  <dt>{pin ? summary.covered + ' of ' + count + ' sources' : 'Source average'}</dt>
+                  <dt>{pin ? 'At pin · ' + summary.covered + ' of ' + count + ' sources' : 'Source average'}</dt>
                   <dd>KiB/s</dd>
                 </div>
                 {panelSources.map((s) => (

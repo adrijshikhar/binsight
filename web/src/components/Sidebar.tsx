@@ -1,5 +1,6 @@
 import {
   Braces,
+  Database,
   FileText,
   LayoutDashboard,
   ChartNoAxesCombined,
@@ -93,6 +94,7 @@ export default function Sidebar({
     ? findingsLabel(findingsState.status, findingsCount)
     : findingsLabel(activeFile?.findings_status, activeFile?.anomaly_count)
   const collapsed = targetCollapsed && !moving
+  const dashboard = activeView === 'dashboard'
   const toggleLabel = targetCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
   return (
     <div className="workspace-rail" data-collapsed={collapsed}>
@@ -123,6 +125,7 @@ export default function Sidebar({
       {onViewChange && (
         <nav className="workspace-views" aria-label="Views">
           {VIEWS.map(({ id, label, icon: Icon }) => {
+            if (dashboard && id === 'overview') return null
             const link = (
               <a
                 href={viewHref?.(id) ?? '?tab=' + id}
@@ -157,9 +160,9 @@ export default function Sidebar({
           })}
         </nav>
       )}
-      <div className="workspace-files" aria-label="Binlog files">
+      <div className="workspace-files" data-sources={dashboard} aria-label="Binlog files">
         <div className="workspace-files-heading" aria-hidden={targetCollapsed}>
-          Files
+          {dashboard ? 'Sources' : 'Files'}
         </div>
         {files.map((file) => {
           const name = file.path.split('/').pop() ?? file.path
@@ -172,13 +175,15 @@ export default function Sidebar({
                   <Button
                     variant="ghost"
                     size={collapsed ? 'icon' : 'default'}
-                    aria-pressed={file.id === activeId}
+                    aria-pressed={dashboard ? undefined : file.id === activeId}
                     aria-label={description}
                     className="workspace-file-entry"
                     onClick={() => onSelect(file.id)}
                   >
                     {file.state === 'error' ? (
                       <TriangleAlert className="workspace-file-error" aria-hidden="true" />
+                    ) : dashboard ? (
+                      <Database aria-hidden="true" />
                     ) : (
                       <FileText aria-hidden="true" />
                     )}
@@ -195,7 +200,11 @@ export default function Sidebar({
                               {findingsLabel(file.findings_status, file.anomaly_count)}
                             </span>
                           )}
-                          <span className="workspace-file-size">{fmtBytes(file.size)}</span>
+                          {dashboard && file.server_version ? (
+                            <span>· {file.server_version}</span>
+                          ) : (
+                            <span className="workspace-file-size">{fmtBytes(file.size)}</span>
+                          )}
                         </span>
                       </span>
                     )}

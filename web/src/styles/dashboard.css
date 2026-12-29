@@ -255,3 +255,26 @@
 .db-grid .dashboard-ranks td {
   line-height: 1.5;
 }
+.db-popup [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.db-popup [role='menuitem'][data-highlighted] {
+  background: var(--selection);
+  color: var(--brand-foreground);
+  outline: none;
+}
+.workspace-files[data-sources='true'] .workspace-file-name {
+  font-weight: 500;
+}
+.workspace-files[data-sources='true'] .workspace-file-metadata {
+  color: var(--muted-foreground);
+}
+.workspace-rail[data-collapsed='false'] .workspace-files[data-sources='true'] .workspace-file-entry {
+  min-height: 60px;
+}

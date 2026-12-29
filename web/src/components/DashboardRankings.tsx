@@ -1,3 +1,4 @@
+import { Database, ArrowRight, TriangleAlert } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import {
   readDashboard,
@@ -220,15 +221,33 @@ export default function DashboardRankings({ children, result, ...context }: Prop
   const tables = context.panel.metric === 'tables'
   const anomalies = context.panel.metric === 'anomalies'
   const shown = tables ? result.tables.length : anomalies ? result.findings.length : result.transactions.length
+  const [expanded, setExpanded] = useState(false)
+  const first = result.findings[0]
+  const shared =
+    anomalies && first && result.findings.every((row) => row.source === first.source && row.file === first.file)
+  const visible = expanded ? result.findings : result.findings.slice(0, 2)
   const peak = Math.max(1, ...result.tables.map((row) => row.rows))
   return (
     <>
       <div className="dashboard-rank-heading">
         {children}
         <span className="text-muted-foreground">
-          {shown < result.total && 'Top ' + count(shown) + ' of '}
-          {count(result.total)}
+          {anomalies && visible.length < result.total
+            ? visible.length + ' of ' + count(result.total) + ' in selection'
+            : (shown < result.total ? 'Top ' + count(shown) + ' of ' : '') + count(result.total)}
         </span>
+        {shared && (
+          <span className="db-origin" title={origin(first, context.sources)}>
+            <Database size={14} />
+            <span>{origin(first, context.sources)}</span>
+          </span>
+        )}
+        {anomalies && shown > 2 && (
+          <Button variant="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? 'Show less' : 'View ' + (shown === result.total ? 'all ' : 'top ') + shown}
+            <ArrowRight />
+          </Button>
+        )}
       </div>
       {anomalies && result.untimed > 0 && <small>{count(result.untimed)} untimed findings excluded</small>}
       {!shown ? (
@@ -247,27 +266,43 @@ export default function DashboardRankings({ children, result, ...context }: Prop
             <TableRow>
               <TableHead>Severity</TableHead>
               <TableHead>Time ({context.timezone.toUpperCase()})</TableHead>
-              <TableHead>Finding</TableHead>
-              <TableHead>Source / file</TableHead>
-              <TableHead>Evidence</TableHead>
+              <TableHead>Transaction</TableHead>
+              <TableHead>Statement</TableHead>
+              {!shared && <TableHead>Source / file</TableHead>}
+              <TableHead className="text-right">Position</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {result.findings.map((row) => {
+            {visible.map((row) => {
               const { ref, txn, source, file } = row
               return (
                 <TableRow key={source + ':' + row.id}>
                   <TableCell>
-                    <Badge data-severity={row.severity}>{row.severity}</Badge>
+                    <Badge data-severity={row.severity}>
+                      <TriangleAlert size={14} />
+                      {row.severity}
+                    </Badge>
                   </TableCell>
                   <TableCell>{timestamp(row.ts, context.timezone)}</TableCell>
-                  <TableCell className="whitespace-normal break-words">{row.statement || row.rule}</TableCell>
-                  <TableCell className="whitespace-normal [overflow-wrap:anywhere]">
-                    {origin(row, context.sources)}
+                  <TableCell>{txn || '—'}</TableCell>
+                  <TableCell className="whitespace-normal [overflow-wrap:anywhere]" title={row.rule}>
+                    {row.statement || row.rule}
                   </TableCell>
-                  <TableCell>
+                  {!shared && (
+                    <TableCell className="whitespace-normal [overflow-wrap:anywhere]">
+                      {origin(row, context.sources)}
+                    </TableCell>
+                  )}
+                  <TableCell className="text-right">
                     {ref ? (
-                      <button onClick={() => context.onInspect(ref)}>Position {ref.offset}</button>
+                      <button
+                        className="inline-flex items-center gap-3"
+                        aria-label={'Position ' + ref.offset}
+                        onClick={() => context.onInspect(ref)}
+                      >
+                        {ref.offset}
+                        <ArrowRight size={14} />
+                      </button>
                     ) : txn ? (
                       <button onClick={(e) => setSelected({ row: { txn, source, file }, opener: e.currentTarget })}>
                         #{txn}
