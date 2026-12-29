@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, waitFor, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DashboardView from './DashboardView'
@@ -98,6 +98,28 @@ it('opens all sources checked in a dismissible picker and discards uncommitted c
     await user.click(screen.getByRole('checkbox', { name: 'orders' }))
     await user.click(screen.getByRole('button', { name: 'Apply' }))
     expect(await screen.findByRole('button', { name: 'billing' })).toBeTruthy()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps reversed ranges in the form until corrected', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ snapshot: 'one', range: { start: 100, end: 110 }, panels: [], sources: [] })),
+  )
+  try {
+    render(<DashboardView files={[]} timezone="utc" onInspect={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: /00:01:40/ }))
+    const end = screen.getByLabelText('end') as HTMLInputElement
+    fireEvent.input(end, { target: { value: '1970-01-01T00:01' } })
+    await user.click(screen.getByText('Apply'))
+    expect(end.validationMessage).toMatch(/after start/)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    fireEvent.input(end, { target: { value: '1970-01-01T00:02' } })
+    await user.click(screen.getByText('Apply'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   } finally {
     vi.unstubAllGlobals()
   }

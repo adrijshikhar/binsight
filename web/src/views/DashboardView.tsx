@@ -1,3 +1,4 @@
+import { Select, SelectPrimitive, SelectPopup, SelectItem } from '../components/ui/select'
 import { Popover } from '@base-ui/react/popover'
 import { Checkbox } from '../components/ui/checkbox'
 import type { ReactElement } from 'react'
@@ -230,11 +231,7 @@ export default function DashboardView({ timezone, connection, header, onInspect,
     >
       <Popover.Trigger render={trigger} />
       <Popover.Portal>
-        <Popover.Positioner
-          align={id === 'range' || id === 'mode' ? 'end' : 'start'}
-          sideOffset={6}
-          className="db-positioner"
-        >
+        <Popover.Positioner align={id === 'range' ? 'end' : 'start'} sideOffset={6} className="db-positioner">
           <Popover.Popup className="db-popup" aria-label={label}>
             {menu === id && content}
           </Popover.Popup>
@@ -251,7 +248,14 @@ export default function DashboardView({ timezone, connection, header, onInspect,
           <h1 className="view-heading">Dashboards</h1>
           <ChevronRight size={14} />
           {editor.picker}
-          {range && <span className="db-date">{stamp(range.start, local).slice(0, 10)}</span>}
+          {range && (
+            <span className="db-date">
+              {new Date(range.start * 1000).toLocaleDateString('en-GB', {
+                dateStyle: 'medium',
+                timeZone: local ? undefined : 'UTC',
+              })}
+            </span>
+          )}
         </div>
         {header}
       </header>
@@ -270,7 +274,7 @@ export default function DashboardView({ timezone, connection, header, onInspect,
               {popup(
                 'sources',
                 'Sources',
-                <Button variant="outline" data-labeled>
+                <Button className="db-sources" variant="outline" data-labeled>
                   <Database />
                   <span className="truncate">
                     {chosen.length === 1
@@ -354,7 +358,7 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                 {popup(
                   'range',
                   'Time range',
-                  <Button disabled={!range} data-labeled variant="outline">
+                  <Button className="db-range" disabled={!range} data-labeled variant="outline">
                     <CalendarDays />
                     {range ? format(range, range.end - range.start < 60) : 'Time range'}
                     <ChevronDown />
@@ -366,7 +370,19 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                         e.preventDefault()
                         const fields = new FormData(e.currentTarget)
                         const parse = (key: string) => Date.parse(String(fields.get(key)) + (local ? '' : 'Z')) / 1000
-                        change({ ...definition, range: { start: parse('start'), end: parse('end') } })
+                        const start = parse('start'),
+                          end = parse('end')
+                        const endField = e.currentTarget.elements.namedItem('end') as HTMLInputElement
+                        endField.setCustomValidity(
+                          end <= start
+                            ? 'End must be after start.'
+                            : end - start > 366 * 86400
+                              ? 'Choose a range of 366 days or less.'
+                              : start < 0 || end > 2 ** 32
+                                ? 'Choose a range within the binlog timestamp limits.'
+                                : '',
+                        )
+                        if (endField.reportValidity()) change({ ...definition, range: { start, end } })
                       }}
                     >
                       {(['start', 'end'] as const).map((key) => (
@@ -375,6 +391,11 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                           <input
                             name={key}
                             type="datetime-local"
+                            onInput={(e) =>
+                              (e.currentTarget.form?.elements.namedItem('end') as HTMLInputElement).setCustomValidity(
+                                '',
+                              )
+                            }
                             required
                             step="1"
                             defaultValue={stamp(range[key], local)}
@@ -395,39 +416,31 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                   ),
                 )}
                 <div className="db-mode">
-                  {popup(
-                    'mode',
-                    'Auto-refresh',
-                    <Button
-                      variant="outline"
-                      data-labeled
-                      role="combobox"
-                      aria-expanded={menu === 'mode'}
+                  <Select
+                    value={mode}
+                    onValueChange={(key) => {
+                      if (!key) return
+                      const next = { ...definition, refresh: key }
+                      setDefinition(next)
+                      if (view?.definition === definition) setView({ ...view, definition: next })
+                    }}
+                  >
+                    <SelectPrimitive.Trigger
+                      render={<Button variant="outline" data-labeled />}
                       aria-label={'Auto-refresh: ' + modes[mode]}
                     >
                       {mode === 'paused' ? <Pause /> : <Timer />}
                       {mode === 'index' ? 'Index' : modes[mode]}
                       <ChevronDown />
-                    </Button>,
-                    <div role="listbox">
+                    </SelectPrimitive.Trigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false} sideOffset={6}>
                       {(Object.keys(modes) as RefreshMode[]).map((key) => (
-                        <Button
-                          key={key}
-                          variant="ghost"
-                          role="option"
-                          aria-selected={key === mode}
-                          onClick={() => {
-                            const next = { ...definition, refresh: key }
-                            setDefinition(next)
-                            if (view?.definition === definition) setView({ ...view, definition: next })
-                            setMenu('')
-                          }}
-                        >
+                        <SelectItem key={key} value={key}>
                           {modes[key]}
-                        </Button>
+                        </SelectItem>
                       ))}
-                    </div>,
-                  )}
+                    </SelectPopup>
+                  </Select>
                 </div>
                 <Button variant="ghost" size="icon" aria-label="Refresh now" title="Refresh now" onClick={refresh}>
                   <RefreshCw />

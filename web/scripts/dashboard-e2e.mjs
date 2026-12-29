@@ -1,0 +1,134 @@
+// Run after make build. Use the installed Chrome or set BINSIGHT_BROWSER=chromium.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, mkdir, copyFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { once } from 'node:events'
+import { chromium } from 'playwright'
+
+const dir = await mkdtemp(join(tmpdir(), 'binsight-e2e-'))
+const sample = 'mysql-8.0-full-metadata.binlog'
+const port = process.env.BINSIGHT_E2E_PORT || '18979'
+const origin = 'http://127.0.0.1:' + port
+let server, browser
+try {
+  await mkdir(join(dir, 'files'))
+  await copyFile('../samples/' + sample, join(dir, 'files', sample))
+  server = spawn(
+    '../bin/binsight',
+    ['serve', '--bind', '127.0.0.1', '--port', port, '--data-dir', join(dir, 'data'), join(dir, 'files')],
+    { stdio: ['ignore', 'inherit', 'pipe'] },
+  )
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error('Server did not start')), 15000)
+    server.once('error', reject)
+    server.once('exit', () => reject(Error('Server stopped')))
+    server.stderr.on('data', (data) => {
+      if (data.toString().includes('listening on ' + origin)) {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+  })
+  browser = await chromium.launch({ channel: process.env.BINSIGHT_BROWSER || 'chrome' })
+  for (const theme of ['dark', 'light'])
+    for (const density of ['standard', 'compact']) {
+      const page = await browser.newPage({ viewport: { width: density === 'compact' ? 1024 : 1280, height: 768 } })
+      const errors = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      page.on('response', (r) => {
+        if (r.status() >= 400) errors.push(r.status() + ' ' + r.url().split('?')[0])
+      })
+      page.setDefaultTimeout(8000)
+      await page.addInitScript(
+        ([theme, density]) => {
+          localStorage.setItem('binsight-theme', theme)
+          localStorage.setItem('binsight-density', density)
+        },
+        [theme, density],
+      )
+      await page.goto(origin + '/?view=dashboard')
+      const button = (name) => page.getByRole('button', { name, exact: true }).first()
+      const chart = page.locator('.db-grid article').first()
+      await button('Pin interval').waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      const initial = await chart.boundingBox()
+      const source = button('All sources (1)'),
+        filters = button('Filters'),
+        range = page.locator('.db-right button').first(),
+        mode = page.getByRole('combobox', { name: /Auto-refresh/ })
+      for (const trigger of [source, filters, range, mode]) {
+        await trigger.click()
+        const popup = page.locator('.db-popup,[data-slot="select-popup"]')
+        await popup.waitFor()
+        const rect = await popup.boundingBox(),
+          target = await trigger.boundingBox()
+        assert.ok(rect.y >= target.y + target.height && rect.x >= 0 && rect.x + rect.width <= page.viewportSize().width)
+        assert.deepEqual(await chart.boundingBox(), initial)
+        if (trigger === source) await popup.getByText(sample).waitFor()
+        await page.keyboard.press('Escape')
+        await popup.waitFor({ state: 'hidden' })
+        await page.waitForFunction((el) => el === document.activeElement, await trigger.elementHandle(), {
+          timeout: 2000,
+        })
+        await trigger.click()
+        await popup.waitFor()
+        await page.mouse.click(5, 5)
+        await popup.waitFor({ state: 'hidden' })
+      }
+      await source.click()
+      await filters.click()
+      await page.getByLabel('Operation', { exact: true }).selectOption('query')
+      await button('Apply').click()
+      await chart.getByText(/10 events/).waitFor()
+      await page.getByRole('button', { name: /^Filters/ }).click()
+      await button('Clear').click()
+      await chart.getByText(/43 events/).waitFor()
+      await mode.press('Enter')
+      await page.locator('[role=option][aria-selected=true]:focus').waitFor()
+      await page.keyboard.press('ArrowDown')
+      await page.locator('[role=option]:focus').filter({ hasText: 'On index update' }).waitFor()
+      await page.keyboard.press('Enter')
+      await page.getByRole('combobox', { name: 'Auto-refresh: On index update' }).waitFor()
+      await range.click()
+      const end = page.locator('[name=end]')
+      await end.fill('2025-01-01T01:00')
+      await button('Apply').click()
+      assert.ok(await end.evaluate((el) => !el.validity.valid))
+      assert.ok(await chart.isVisible())
+      await button('Reset').click()
+      await button('Pin interval').click()
+      await page.locator('.db-pin').waitFor()
+      await button('Position 5212').click()
+      await page
+        .getByText(/TRUNCATE TABLE types_all/)
+        .last()
+        .waitFor()
+      const hex = page.waitForResponse((r) => r.url().includes('/5212/hex?') && r.ok())
+      await page.getByRole('tab', { name: 'Hex' }).click()
+      await hex
+      await page.goBack()
+      await page.locator('.db-pin').waitFor()
+      await button('Edit dashboard').click()
+      const name = theme + ' ' + density
+      await page.getByLabel('Dashboard name').fill(name)
+      await button('Save dashboard').click()
+      await page.getByText('Dashboard saved.').first().waitFor()
+      await page.reload()
+      await button('Pin interval').waitFor()
+      await button('Saved views').click()
+      await page.getByRole('dialog').getByText(name, { exact: true }).waitFor()
+      assert.deepEqual(errors, [])
+      console.log('Passed', name)
+      await page.close()
+    }
+} finally {
+  await browser?.close()
+  if (server?.pid && server.exitCode === null) {
+    const exited = once(server, 'exit')
+    server.kill()
+    await exited
+  }
+  await rm(dir, { recursive: true, force: true })
+}
