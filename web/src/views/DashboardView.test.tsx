@@ -67,3 +67,38 @@ it('retains the displayed snapshot after a stale first pin and loads new evidenc
     vi.unstubAllGlobals()
   }
 })
+
+it('opens all sources checked in a dismissible picker and discards uncommitted choices', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        snapshot: 'one',
+        range: { start: 1, end: 2 },
+        panels: [],
+        sources: [
+          { id: 'a', name: 'orders' },
+          { id: 'b', name: 'billing' },
+        ],
+      }),
+    ),
+  )
+  try {
+    render(<DashboardView files={[]} timezone="utc" onInspect={vi.fn()} />)
+    const trigger = await screen.findByRole('button', { name: 'All sources (2)' })
+    await user.click(trigger)
+    const picker = within(await screen.findByRole('dialog', { name: 'Sources' }))
+    const orders = picker.getByRole('checkbox', { name: 'orders' })
+    expect(orders.getAttribute('aria-checked')).toBe('true')
+    await user.click(orders)
+    await user.keyboard('{Escape}')
+    await user.click(trigger)
+    expect(screen.getByRole('checkbox', { name: 'orders' }).getAttribute('aria-checked')).toBe('true')
+    await user.click(screen.getByRole('checkbox', { name: 'orders' }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(await screen.findByRole('button', { name: 'billing' })).toBeTruthy()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

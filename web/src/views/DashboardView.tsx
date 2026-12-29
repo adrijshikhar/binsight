@@ -1,6 +1,10 @@
+import { Popover } from '@base-ui/react/popover'
+import { Checkbox } from '../components/ui/checkbox'
+import type { ReactElement } from 'react'
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   CalendarDays,
+  Check,
   ChevronDown,
   ChevronRight,
   Database,
@@ -65,6 +69,55 @@ function stamp(t: number, local: boolean) {
   const d = new Date(t * 1000)
   if (local) d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
   return d.toISOString().slice(0, 19)
+}
+
+function SourceChoices({
+  sources,
+  chosen,
+  apply,
+}: {
+  sources: DashboardResponse['sources']
+  chosen: string[]
+  apply: (ids?: string[]) => void
+}) {
+  const all = sources.map((s) => s.id)
+  const [selected, setSelected] = useState(chosen.length ? chosen : all)
+  if (!sources.length) return <p>No sources available</p>
+  if (sources.length === 1)
+    return (
+      <Button className="db-source-row" variant="ghost" onClick={() => apply()}>
+        <Check />
+        <span>{sources[0].name}</span>
+      </Button>
+    )
+  return (
+    <>
+      <div className="db-source-list">
+        {sources.map(({ id, name }) => (
+          <label key={id} className="db-source-row">
+            <Checkbox
+              checked={selected.includes(id)}
+              onCheckedChange={(checked) =>
+                setSelected(checked ? [...selected, id] : selected.filter((value) => value !== id))
+              }
+            />
+            <span>{name}</span>
+          </label>
+        ))}
+      </div>
+      <footer>
+        <Button variant="ghost" onClick={() => setSelected(all)}>
+          Select all
+        </Button>
+        <Button
+          disabled={!selected.length}
+          onClick={() => apply(all.every((id) => selected.includes(id)) ? undefined : selected)}
+        >
+          Apply
+        </Button>
+      </footer>
+    </>
+  )
 }
 
 export default function DashboardView({ timezone, connection, header, onInspect, session, guard }: Props) {
@@ -170,7 +223,25 @@ export default function DashboardView({ timezone, connection, header, onInspect,
   }
   const format = (value: Interval, seconds = false) =>
     [value.start, value.end].map((t) => stamp(t, local).slice(11, seconds ? 19 : 16)).join(' – ')
-  const toggle = (name: string) => setMenu(menu === name ? '' : name)
+  const popup = (id: string, label: string, trigger: ReactElement, content: ReactNode) => (
+    <Popover.Root
+      open={menu === id}
+      onOpenChange={(open) => setMenu((current) => (open ? id : current === id ? '' : current))}
+    >
+      <Popover.Trigger render={trigger} />
+      <Popover.Portal>
+        <Popover.Positioner
+          align={id === 'range' || id === 'mode' ? 'end' : 'start'}
+          sideOffset={6}
+          className="db-positioner"
+        >
+          <Popover.Popup className="db-popup" aria-label={label}>
+            {menu === id && content}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
   const sources = data?.sources ?? []
   const chosen = definition.sources ?? []
   return (
@@ -191,27 +262,81 @@ export default function DashboardView({ timezone, connection, header, onInspect,
           onScroll={(e) => {
             if (session?.current) session.current.top = e.currentTarget.scrollTop
           }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setMenu('')
-          }}
         >
           {editor.editing ? (
             editor.toolbar
           ) : (
             <div className="db-tools">
-              <Button variant="outline" data-labeled onClick={() => toggle('sources')}>
-                <Database />
-                {chosen.length === 1
-                  ? (sources.find((s) => s.id === chosen[0])?.name ?? 'Unavailable')
-                  : chosen.length
-                    ? chosen.length + ' sources'
-                    : 'All sources (' + sources.length + ')'}
-                <ChevronDown />
-              </Button>
-              <Button variant="ghost" data-labeled onClick={() => toggle('filters')}>
-                <ListFilter />
-                Filters{definition.table || definition.database || definition.operation ? ' •' : ''}
-              </Button>
+              {popup(
+                'sources',
+                'Sources',
+                <Button variant="outline" data-labeled>
+                  <Database />
+                  <span className="truncate">
+                    {chosen.length === 1
+                      ? (sources.find((s) => s.id === chosen[0])?.name ?? 'Unavailable')
+                      : chosen.length
+                        ? chosen.length + ' sources'
+                        : 'All sources (' + sources.length + ')'}
+                  </span>
+                  <ChevronDown />
+                </Button>,
+                <SourceChoices
+                  sources={sources}
+                  chosen={chosen}
+                  apply={(ids) => change({ ...definition, range: undefined, sources: ids })}
+                />,
+              )}
+              {popup(
+                'filters',
+                'Filters',
+                <Button variant="ghost" data-labeled>
+                  <ListFilter />
+                  Filters{definition.table || definition.database || definition.operation ? ' •' : ''}
+                </Button>,
+                <form
+                  className="db-options"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    change({ ...definition, ...Object.fromEntries(new FormData(e.currentTarget)) })
+                  }}
+                >
+                  <label>
+                    Database
+                    <input
+                      aria-label="Database"
+                      name="database"
+                      defaultValue={definition.database}
+                      placeholder="Any database"
+                    />
+                  </label>
+                  <label>
+                    Table
+                    <input aria-label="Table" name="table" defaultValue={definition.table} placeholder="Any table" />
+                  </label>
+                  <label>
+                    Operation
+                    <select aria-label="Operation" name="operation" defaultValue={definition.operation}>
+                      <option value="">All operations</option>
+                      {['query', 'insert', 'update', 'delete', 'other'].map((op) => (
+                        <option key={op}>{op}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <footer>
+                    <Button type="submit">Apply</Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() =>
+                        change({ ...definition, database: undefined, table: undefined, operation: undefined })
+                      }
+                    >
+                      Clear
+                    </Button>
+                  </footer>
+                </form>,
+              )}
               {pin && (
                 <Button
                   className="db-pin"
@@ -226,25 +351,64 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                 </Button>
               )}
               <div className="db-right">
-                <Button data-labeled variant="outline" onClick={() => toggle('range')}>
-                  <CalendarDays />
-                  {range ? format(range, range.end - range.start < 60) : 'Time range'}
-                  <ChevronDown />
-                </Button>
-                <div className="db-mode">
-                  <Button
-                    variant="outline"
-                    data-labeled
-                    role="combobox"
-                    aria-expanded={menu === 'mode'}
-                    aria-label={'Auto-refresh: ' + modes[mode]}
-                    onClick={() => toggle('mode')}
-                  >
-                    {mode === 'paused' ? <Pause /> : <Timer />}
-                    {mode === 'index' ? 'Index' : modes[mode]}
+                {popup(
+                  'range',
+                  'Time range',
+                  <Button disabled={!range} data-labeled variant="outline">
+                    <CalendarDays />
+                    {range ? format(range, range.end - range.start < 60) : 'Time range'}
                     <ChevronDown />
-                  </Button>
-                  {menu === 'mode' && (
+                  </Button>,
+                  range && (
+                    <form
+                      className="db-options"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        const fields = new FormData(e.currentTarget)
+                        const parse = (key: string) => Date.parse(String(fields.get(key)) + (local ? '' : 'Z')) / 1000
+                        change({ ...definition, range: { start: parse('start'), end: parse('end') } })
+                      }}
+                    >
+                      {(['start', 'end'] as const).map((key) => (
+                        <label key={key}>
+                          {key}
+                          <input
+                            name={key}
+                            type="datetime-local"
+                            required
+                            step="1"
+                            defaultValue={stamp(range[key], local)}
+                          />
+                        </label>
+                      ))}
+                      <footer>
+                        <Button type="submit">Apply</Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => change({ ...definition, range: undefined })}
+                        >
+                          Reset
+                        </Button>
+                      </footer>
+                    </form>
+                  ),
+                )}
+                <div className="db-mode">
+                  {popup(
+                    'mode',
+                    'Auto-refresh',
+                    <Button
+                      variant="outline"
+                      data-labeled
+                      role="combobox"
+                      aria-expanded={menu === 'mode'}
+                      aria-label={'Auto-refresh: ' + modes[mode]}
+                    >
+                      {mode === 'paused' ? <Pause /> : <Timer />}
+                      {mode === 'index' ? 'Index' : modes[mode]}
+                      <ChevronDown />
+                    </Button>,
                     <div role="listbox">
                       {(Object.keys(modes) as RefreshMode[]).map((key) => (
                         <Button
@@ -262,7 +426,7 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                           {modes[key]}
                         </Button>
                       ))}
-                    </div>
+                    </div>,
                   )}
                 </div>
                 <Button variant="ghost" size="icon" aria-label="Refresh now" title="Refresh now" onClick={refresh}>
@@ -272,78 +436,6 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                 {editor.toolbar}
               </div>
             </div>
-          )}
-          {menu === 'sources' && (
-            <form
-              className="db-options"
-              onSubmit={(e) => {
-                e.preventDefault()
-                change({
-                  ...definition,
-                  range: undefined,
-                  sources: new FormData(e.currentTarget).getAll('source').map(String),
-                })
-              }}
-            >
-              {sources.map((s) => (
-                <label key={s.id}>
-                  <input type="checkbox" name="source" value={s.id} defaultChecked={chosen.includes(s.id)} />
-                  {s.name}
-                </label>
-              ))}
-              <Button type="submit">Apply</Button>
-              <Button type="button" variant="ghost" onClick={() => change({ ...definition, sources: undefined })}>
-                All sources
-              </Button>
-            </form>
-          )}
-          {menu === 'filters' && (
-            <form
-              className="db-options"
-              onSubmit={(e) => {
-                e.preventDefault()
-                change({ ...definition, ...Object.fromEntries(new FormData(e.currentTarget)) })
-              }}
-            >
-              <input aria-label="Database" name="database" defaultValue={definition.database} placeholder="Database" />
-              <input aria-label="Table" name="table" defaultValue={definition.table} placeholder="Table" />
-              <select aria-label="Operation" name="operation" defaultValue={definition.operation}>
-                <option value="">All operations</option>
-                {['query', 'insert', 'update', 'delete', 'other'].map((op) => (
-                  <option key={op}>{op}</option>
-                ))}
-              </select>
-              <Button type="submit">Apply</Button>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => change({ ...definition, database: undefined, table: undefined, operation: undefined })}
-              >
-                Clear
-              </Button>
-            </form>
-          )}
-          {menu === 'range' && range && (
-            <form
-              className="db-options"
-              onSubmit={(e) => {
-                e.preventDefault()
-                const fields = new FormData(e.currentTarget)
-                const parse = (key: string) => Date.parse(String(fields.get(key)) + (local ? '' : 'Z')) / 1000
-                change({ ...definition, range: { start: parse('start'), end: parse('end') } })
-              }}
-            >
-              {(['start', 'end'] as const).map((key) => (
-                <label key={key}>
-                  {key}
-                  <input name={key} type="datetime-local" required step="1" defaultValue={stamp(range[key], local)} />
-                </label>
-              ))}
-              <Button type="submit">Apply</Button>
-              <Button type="button" variant="ghost" onClick={() => change({ ...definition, range: undefined })}>
-                Reset
-              </Button>
-            </form>
           )}
           {notice ? (
             <div role="alert">

@@ -11,16 +11,13 @@
   container-type: inline-size;
 }
 .db-tools,
-.db-options,
 .db-right,
-.db-options label,
 .db-error {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.db-tools,
-.db-options {
+.db-tools {
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
@@ -53,26 +50,87 @@
 .db-mode [role='combobox'] svg:last-child {
   margin-left: auto;
 }
-.db-mode [role='listbox'] {
-  position: absolute;
-  top: 36px;
-  right: 0;
-  z-index: 10;
-  display: grid;
-  padding: 4px;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+.db-positioner {
+  z-index: 40;
 }
-.db-mode [role='option'] {
+.db-popup {
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 4px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 14%);
+  font-size: 13px;
+  max-inline-size: var(--available-width);
+  max-height: var(--available-height);
+  overflow: auto;
+}
+.db-popup [role='listbox'],
+.db-options,
+.db-options label {
+  display: grid;
+  gap: 4px;
+}
+.db-popup [role='option'],
+.db-popup .db-source-row {
   justify-content: flex-start;
 }
-.db-options :is(input:not([type='checkbox']), select) {
+.db-popup [aria-selected='true'] {
+  background: var(--selection);
+  color: var(--brand-foreground);
+}
+.db-source-list {
+  overflow: auto;
+  max-height: min(260px, 50vh);
+}
+.db-popup .db-source-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  height: auto;
+  width: clamp(232px, 30vw, 340px);
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.db-source-row:hover {
+  background: var(--surface-2);
+}
+.db-source-row > svg {
+  color: var(--brand-foreground);
+}
+.db-popup footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+  padding: 8px 4px 4px;
+  border-top: 1px solid var(--border);
+}
+.db-options {
+  width: 264px;
+  gap: 10px;
+  padding: 8px 8px 4px;
+}
+.db-options label {
+  text-transform: capitalize;
+}
+.db-options footer {
+  flex-direction: row-reverse;
+  padding-inline: 0;
+}
+.db-options :is(input, select) {
+  min-width: 0;
   height: 32px;
   border: 1px solid var(--input);
   border-radius: 6px;
   padding: 0 8px;
-  background: var(--surface-1);
+  background: var(--background);
+  text-transform: none;
 }
 .db-date {
   color: var(--muted-foreground);
