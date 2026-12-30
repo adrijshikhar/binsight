@@ -37,6 +37,8 @@ type Server struct {
 	scanMu   sync.Mutex   // serialises concurrent ScanAndIndex calls
 	detectMu sync.Mutex   // serialises detect() so concurrent runs cannot interleave clear+insert
 
+	lastFindings atomic.Pointer[findingsResponse]
+
 	scanPending   atomic.Bool // coalesces concurrent triggerScan requests
 	scanDirty     atomic.Bool // a trigger arrived mid-scan; run one more pass
 	detectPending atomic.Bool // coalesces concurrent triggerDetectAll requests

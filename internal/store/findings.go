@@ -176,6 +176,17 @@ const findingsColumns = `
 	CASE WHEN fs.dashboard_version=f.dashboard_version THEN fs.error ELSE '' END,
 	CASE WHEN fs.index_revision=f.index_revision THEN fs.updated_at ELSE '' END`
 
+// FindingsCurrent checks a previously published response against the same
+// file version used by detection, index and configuration updates.
+func (s *Store) FindingsCurrent(ctx context.Context, id int64, version string) (bool, error) {
+	var current int64
+	err := s.DB.QueryRowContext(ctx, "SELECT dashboard_version FROM files WHERE id=? AND state='ready'", id).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && s.findingsVersion(id, current) == version, err
+}
+
 func (s *Store) ReadFindings(ctx context.Context, id int64, severity string) (Findings, error) {
 	result := Findings{Values: []*Anomaly{}}
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})

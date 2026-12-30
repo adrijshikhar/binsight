@@ -9,6 +9,33 @@ const dashboard = '**/api/dashboard?*'
 const once = { times: 1 }
 const unavailable = (route) => route.fulfill({ status: 503, json: { error: 'Test outage' } })
 
+// Hold the first write until its pending state is observable, then let the
+// retry reach the packaged server.
+async function failOnce(p, path, trigger, pending, retry) {
+  const gate = Promise.withResolvers()
+  await p.route(
+    path,
+    async (route) => {
+      await gate.promise
+      await unavailable(route)
+    },
+    once,
+  )
+  try {
+    await trigger.click()
+    const busy = button(p, pending)
+    await busy.waitFor()
+    assert.ok(await busy.isDisabled())
+    assert.equal(await busy.getAttribute('aria-busy'), 'true')
+  } finally {
+    gate.resolve()
+  }
+  const action = button(p, retry)
+  await action.waitFor()
+  await p.waitForFunction((el) => document.activeElement === el, await action.elementHandle())
+  await action.press('Enter')
+}
+
 export async function inspection(p, origin) {
   await p.goto(origin + '/?view=dashboard')
   await button(p, 'Pin interval').click()
@@ -145,9 +172,7 @@ export async function files(p, origin) {
   await p.getByRole('combobox', { name: 'Severity' }).click()
   await p.getByRole('option', { name: 'high', exact: true }).click()
   await rows.nth(1).waitFor({ state: 'hidden' })
-  await p.route('**/detect', unavailable, once)
-  await button(p, 'Run detection').click()
-  await button(p, 'Retry detection').click()
+  await failOnce(p, '**/detect', button(p, 'Run detection'), 'Detecting...', 'Retry detection')
   await button(p, 'Run detection').waitFor()
   await p.locator('[data-finding-event="5212"]').click()
   await inspector.getByText('Event 5212', { exact: true }).waitFor()
@@ -161,14 +186,21 @@ export async function preferences(p, origin) {
   await p.goto(origin + '/?file=1')
   const settings = p.getByRole('dialog')
   await button(p, 'Settings').click()
+  await tab(settings, 'Watch').click()
+  await failOnce(p, '**/api/rescan', button(settings, 'Rescan now'), 'Scheduling rescan...', 'Retry rescan')
+  await button(settings, 'Rescan now').waitFor()
   await tab(settings, 'Display').click()
+  const pageSize = settings.getByRole('textbox', { name: /page size/i })
+  const changed = (await pageSize.inputValue()) === '250' ? '200' : '250'
+  await pageSize.fill(changed)
   await tab(settings, 'Midnight').click()
   await settings.getByRole('radio', { name: 'Compact' }).click()
-  await button(settings, 'Save all changes').click()
+  await failOnce(p, '**/api/settings', button(settings, 'Save all changes'), 'Saving...', 'Retry save')
   await p.waitForFunction(
     () =>
       localStorage.getItem('binsight-density') === 'compact' && localStorage.getItem('binsight-theme') === 'midnight',
   )
+  assert.equal((await (await p.request.get(origin + '/api/settings')).json()).page_size, Number(changed))
   await p.reload()
   await button(p, 'Re-index').waitFor()
   assert.equal(
@@ -183,6 +215,8 @@ export async function preferences(p, origin) {
     (await (await p.request.get(origin + '/api/files')).json()).find((f) => f.id === 1).index_revision
   const before = await revision()
   await reindex.click()
+  await failOnce(p, '**/reindex', button(settings, 'Re-index'), 'Scheduling...', 'Retry re-index')
+  assert.equal(await revision(), before)
   await button(settings, 'Re-index').click()
   await p.waitForFunction(
     async (old) =>
