@@ -17,17 +17,28 @@ import (
 
 type layout struct {
 	store.DashboardScope
-	ID       string                     `json:"id,omitempty"`
-	Revision int                        `json:"revision,omitempty"`
-	Name     string                     `json:"name"`
-	Refresh  string                     `json:"refresh"`
-	Panels   []store.DashboardPanelSpec `json:"panels"`
+	RelativeSeconds int                        `json:"relative_seconds,omitempty"`
+	ID              string                     `json:"id,omitempty"`
+	Revision        int                        `json:"revision,omitempty"`
+	Name            string                     `json:"name"`
+	Refresh         string                     `json:"refresh"`
+	Panels          []store.DashboardPanelSpec `json:"panels"`
 }
 
 func (srv *Server) validateLayout(d *layout) error {
 	d.Name = strings.TrimSpace(d.Name)
 	if d.Name == "" || utf8.RuneCountInString(d.Name) > 80 || (d.ID == "") != (d.Revision == 0) || d.Revision < 0 {
 		return errors.New("invalid dashboard name or revision")
+	}
+	if d.RelativeSeconds != 0 {
+		if d.Range != nil {
+			return errors.New("choose either a relative or absolute range")
+		}
+		switch d.RelativeSeconds {
+		case 300, 900, 1800, 3600, 10800, 21600, 43200, 86400, 172800, 604800:
+		default:
+			return errors.New("invalid relative range")
+		}
 	}
 	switch d.Refresh {
 	case "paused", "index", "10s", "30s", "1m", "2m":

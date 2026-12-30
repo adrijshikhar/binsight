@@ -125,3 +125,43 @@ it('keeps reversed ranges in the form until corrected', async () => {
     vi.unstubAllGlobals()
   }
 })
+
+it('advances a relative window on refresh and freezes the matching custom range', async () => {
+  const user = userEvent.setup()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1800000000000)
+  const ranges: unknown[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const request = JSON.parse(new URL(url, 'http://localhost').searchParams.get('request')!)
+      if (!request.check) ranges.push(request.range)
+      return Response.json({
+        snapshot: 'one',
+        range: request.range ?? { start: 100, end: 110 },
+        panels: [],
+        sources: [],
+      })
+    }),
+  )
+  try {
+    render(<DashboardView files={[]} timezone="utc" onInspect={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: /00:01:40/ }))
+    await user.click(screen.getByRole('button', { name: 'Last 5 minutes' }))
+    await waitFor(() => expect(history.state.dashboardScope.relative_seconds).toBe(300))
+    expect(ranges.at(-1)).toEqual({ start: 1799999701, end: 1800000001 })
+    clock.mockReturnValue(1800000060000)
+    await user.click(screen.getByRole('button', { name: 'Refresh now' }))
+    const shifted = { start: 1799999761, end: 1800000061 }
+    expect(ranges.at(-1)).toEqual(shifted)
+    await user.click(screen.getByRole('button', { name: 'Last 5 minutes' }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(history.state.dashboardScope.range).toEqual(shifted))
+    expect(history.state.dashboardScope.relative_seconds).toBeUndefined()
+    clock.mockReturnValue(1800000120000)
+    await user.click(screen.getByRole('button', { name: 'Refresh now' }))
+    expect(ranges.at(-1)).toEqual(shifted)
+  } finally {
+    clock.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

@@ -13,7 +13,7 @@ func TestLayoutRevisionAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := layout{Name: "Investigate", Refresh: "paused"}
+	d := layout{Name: "Investigate", Refresh: "paused", RelativeSeconds: 900}
 	for range 3 {
 		d, err = saveLayout(ctx, db, d)
 		if err != nil {
@@ -35,7 +35,7 @@ func TestLayoutRevisionAcrossReopen(t *testing.T) {
 	}
 	defer db.Close()
 	list, err := listLayouts(ctx, db)
-	if err != nil || len(list) != 1 || list[0].Revision != 4 || list[0].ID != d.ID {
+	if err != nil || len(list) != 1 || list[0].RelativeSeconds != 900 || list[0].Revision != 4 || list[0].ID != d.ID {
 		t.Fatalf("%+v %v", list, err)
 	}
 }

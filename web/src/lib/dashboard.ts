@@ -29,6 +29,7 @@ export type DashboardDefinition = Scope & {
   name: string
   panels: PanelSpec[]
   refresh: RefreshMode
+  relative_seconds?: number
 }
 export type DashboardRequest = Scope & {
   panels: PanelSpec[]

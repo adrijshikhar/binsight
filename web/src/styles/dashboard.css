@@ -269,3 +269,45 @@
   color: var(--brand-foreground);
   outline: none;
 }
+
+.db-time-picker {
+  display: flex;
+  flex-wrap: wrap;
+  width: 564px;
+  max-width: min(calc(100vw - 32px), calc(var(--available-width) - 12px));
+}
+.db-time-picker section {
+  flex: 1 0 280px;
+  padding: 8px;
+  border-right: 1px solid var(--border);
+}
+.db-time-picker h3 {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 600;
+}
+.db-time-picker h3 span {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.db-time-picker .db-options {
+  flex: 1 0 264px;
+  padding-inline: 14px 8px;
+}
+.db-presets {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  margin-top: 10px;
+}
+.db-presets button {
+  justify-content: flex-start;
+  padding-inline: 8px;
+  gap: 5px;
+}
+.db-presets button[aria-pressed='true'] {
+  background: var(--selection);
+  color: var(--brand-foreground);
+}

@@ -63,7 +63,32 @@ type Props = {
   session?: RefObject<DashboardSession | undefined>
   guard?: RefObject<((navigate: () => void) => void) | undefined>
 }
-function scope({ sources, range, panels, database, table, operation }: DashboardDefinition): DashboardRequest {
+const presets = new Map([
+  [300, 'Last 5 minutes'],
+  [900, 'Last 15 minutes'],
+  [1800, 'Last 30 minutes'],
+  [3600, 'Last 1 hour'],
+  [10800, 'Last 3 hours'],
+  [21600, 'Last 6 hours'],
+  [43200, 'Last 12 hours'],
+  [86400, 'Last 24 hours'],
+  [172800, 'Last 2 days'],
+  [604800, 'Last 7 days'],
+])
+function scope({
+  sources,
+  range,
+  relative_seconds,
+  panels,
+  database,
+  table,
+  operation,
+}: DashboardDefinition): DashboardRequest {
+  if (relative_seconds) {
+    // Binlog timestamps have second precision and the end is exclusive.
+    const end = Math.floor(Date.now() / 1000) + 1
+    range = { start: end - relative_seconds, end }
+  }
   return { sources, range, panels, database, table, operation }
 }
 function stamp(t: number, local: boolean) {
@@ -148,7 +173,11 @@ export default function DashboardView({ timezone, connection, header, onInspect,
         const current = await read({ ...request, check: true, pin: undefined, snapshot: undefined })
         if (controller.signal.aborted) return
         if (check) {
-          if (current.snapshot === data?.snapshot) return
+          if (
+            current.snapshot === data?.snapshot &&
+            (!def.relative_seconds || pin || mode === 'paused' || request.range?.end === range?.end)
+          )
+            return
           if (pin || mode === 'paused') {
             conflict()
             return
@@ -189,26 +218,31 @@ export default function DashboardView({ timezone, connection, header, onInspect,
     history.replaceState(
       {
         ...history.state,
-        dashboardScope: { ...definition, range: view.data.range, pin: view.request.pin },
+        dashboardScope: {
+          ...definition,
+          pin: view.request.pin,
+          pinnedRange: view.request.pin ? view.data.range : undefined,
+        },
       },
       '',
     )
   }, [view, editor.editing, definition, session])
-  const refresh = () => load(definition, { ...scope(definition), range: definition.range ?? range, pin })
+  const refresh = (check = false) =>
+    load(definition, pin ? { ...scope(definition), range, pin } : scope(definition), check)
+  const setRange = (range?: Interval, relative_seconds?: number) => change({ ...definition, range, relative_seconds })
   useEffect(() => {
     if (!view) {
-      const { pin, ...rest } = history.state?.dashboardScope ?? {}
+      const { pin, pinnedRange, ...rest } = history.state?.dashboardScope ?? {}
       const def = { ...defaults, ...rest }
       setDefinition(def)
-      void load(def, { ...scope(def), pin })
+      void load(def, { ...scope(def), ...(pin && pinnedRange ? { range: pinnedRange } : {}), pin })
     } else if (area.current) area.current.scrollTop = view.top
     return () => pending.current?.abort()
   }, [])
   useEffect(() => {
     if (!data || editor.editing) return
     const check = () => {
-      if (!document.hidden)
-        void load(definition, { ...scope(definition), range: definition.range ?? (pin ? range : undefined), pin }, true)
+      if (!document.hidden) void refresh(true)
     }
     const timer = delay[mode] && !pin ? window.setInterval(check, delay[mode]) : undefined
     document.addEventListener('visibilitychange', check)
@@ -220,7 +254,8 @@ export default function DashboardView({ timezone, connection, header, onInspect,
     }
   }, [signal?.seq, connection, definition, editor.editing, !!data, pin])
   const selectPin = (value?: Interval) => {
-    if (view) void load(definition, { ...view.request, pin: value })
+    if (view)
+      void load(definition, !value && definition.relative_seconds ? scope(definition) : { ...view.request, pin: value })
   }
   const format = (value: Interval, seconds = false) =>
     [value.start, value.end].map((t) => stamp(t, local).slice(11, seconds ? 19 : 16)).join(' – ')
@@ -363,59 +398,79 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                   'Time range',
                   <Button className="db-range" disabled={!range} data-labeled variant="outline">
                     <CalendarDays />
-                    {range ? format(range, range.end - range.start < 60) : 'Time range'}
+                    {presets.get(definition.relative_seconds ?? 0) ??
+                      (range ? format(range, range.end - range.start < 60) : 'Time range')}
                     <ChevronDown />
                   </Button>,
                   range && (
-                    <form
-                      className="db-options"
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        const fields = new FormData(e.currentTarget)
-                        const parse = (key: string) => Date.parse(String(fields.get(key)) + (local ? '' : 'Z')) / 1000
-                        const start = parse('start'),
-                          end = parse('end')
-                        const endField = e.currentTarget.elements.namedItem('end') as HTMLInputElement
-                        endField.setCustomValidity(
-                          end <= start
-                            ? 'End must be after start.'
-                            : end - start > 366 * 86400
-                              ? 'Choose a range of 366 days or less.'
-                              : start < 0 || end > 2 ** 32
-                                ? 'Choose a range within the binlog timestamp limits.'
-                                : '',
-                        )
-                        if (endField.reportValidity()) change({ ...definition, range: { start, end } })
-                      }}
-                    >
-                      {(['start', 'end'] as const).map((key) => (
-                        <label key={key}>
-                          {key}
-                          <input
-                            name={key}
-                            type="datetime-local"
-                            onInput={(e) =>
-                              (e.currentTarget.form?.elements.namedItem('end') as HTMLInputElement).setCustomValidity(
-                                '',
-                              )
-                            }
-                            required
-                            step="1"
-                            defaultValue={stamp(range[key], local)}
-                          />
-                        </label>
-                      ))}
-                      <footer>
-                        <Button type="submit">Apply</Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          onClick={() => change({ ...definition, range: undefined })}
-                        >
-                          Reset
-                        </Button>
-                      </footer>
-                    </form>
+                    <div className="db-time-picker">
+                      <section aria-label="Relative time ranges">
+                        <h3>Relative to now</h3>
+                        <div className="db-presets">
+                          {Array.from(presets, ([seconds, label]) => (
+                            <Button
+                              key={seconds}
+                              type="button"
+                              variant="ghost"
+                              data-labeled
+                              aria-pressed={definition.relative_seconds === seconds}
+                              onClick={() => setRange(undefined, seconds)}
+                            >
+                              {label}
+                              {definition.relative_seconds === seconds && <Check aria-hidden="true" />}
+                            </Button>
+                          ))}
+                        </div>
+                      </section>
+                      <form
+                        className="db-options"
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          const fields = new FormData(e.currentTarget)
+                          const parse = (key: string) => Date.parse(String(fields.get(key)) + (local ? '' : 'Z')) / 1000
+                          const start = parse('start'),
+                            end = parse('end')
+                          const endField = e.currentTarget.elements.namedItem('end') as HTMLInputElement
+                          endField.setCustomValidity(
+                            end <= start
+                              ? 'End must be after start.'
+                              : end - start > 366 * 86400
+                                ? 'Choose a range of 366 days or less.'
+                                : start < 0 || end > 2 ** 32
+                                  ? 'Choose a range within the binlog timestamp limits.'
+                                  : '',
+                          )
+                          if (endField.reportValidity()) setRange({ start, end })
+                        }}
+                      >
+                        <h3>
+                          Custom range <span>{local ? 'Local time' : 'UTC'}</span>
+                        </h3>
+                        {(['start', 'end'] as const).map((key) => (
+                          <label key={key}>
+                            {key}
+                            <input
+                              name={key}
+                              type="datetime-local"
+                              onInput={(e) =>
+                                (e.currentTarget.form?.elements.namedItem('end') as HTMLInputElement).setCustomValidity(
+                                  '',
+                                )
+                              }
+                              required
+                              step="1"
+                              defaultValue={stamp(range[key], local)}
+                            />
+                          </label>
+                        ))}
+                        <footer>
+                          <Button type="submit">Apply</Button>
+                          <Button type="button" variant="ghost" onClick={() => setRange()}>
+                            Reset
+                          </Button>
+                        </footer>
+                      </form>
+                    </div>
                   ),
                 )}
                 <div className="db-mode">
@@ -445,7 +500,13 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                     </SelectPopup>
                   </Select>
                 </div>
-                <Button variant="ghost" size="icon" aria-label="Refresh now" title="Refresh now" onClick={refresh}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Refresh now"
+                  title="Refresh now"
+                  onClick={() => void refresh()}
+                >
                   <RefreshCw />
                 </Button>
                 <i />
@@ -456,7 +517,7 @@ export default function DashboardView({ timezone, connection, header, onInspect,
           {notice ? (
             <div role="alert">
               {notice}{' '}
-              <Button variant="link" onClick={refresh}>
+              <Button variant="link" onClick={() => void refresh()}>
                 Refresh now
               </Button>
             </div>
@@ -569,8 +630,8 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                         preview={preview}
                         onPreview={setPreview}
                         onPin={selectPin}
-                        onZoom={(range) => change({ ...definition, range })}
-                        onReset={() => change({ ...definition, range: undefined })}
+                        onZoom={(range) => setRange(range)}
+                        onReset={() => setRange()}
                         editing={editor.editing}
                       >
                         {title}
