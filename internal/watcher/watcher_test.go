@@ -6,31 +6,62 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 // A burst of writes within the debounce window collapses to exactly one onChange.
 func TestWatcherDebouncesBurst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		events := make(chan fsnotify.Event)
+		paths := make(chan string, 5)
+		w := &Watcher{
+			fsw:      &fsnotify.Watcher{Events: events},
+			debounce: 80 * time.Millisecond,
+			onChange: func(path string) { paths <- path },
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		w.Start(ctx)
+		for i := 0; i < 5; i++ {
+			events <- fsnotify.Event{Name: "binlog.000001", Op: fsnotify.Write}
+			time.Sleep(20 * time.Millisecond)
+		}
+		synctest.Wait()
+		if len(paths) != 0 {
+			t.Fatal("fired during burst")
+		}
+		time.Sleep(250 * time.Millisecond)
+		synctest.Wait()
+		if len(paths) != 1 || <-paths != "binlog.000001" {
+			t.Fatal("expected one callback for binlog.000001")
+		}
+	})
+}
+
+func TestWatcherReportsFileWrite(t *testing.T) {
 	dir := t.TempDir()
-	var n int32
-	w, err := New(dir, 80*time.Millisecond, func(string) { atomic.AddInt32(&n, 1) })
+	changed := make(chan struct{}, 1)
+	w, err := New(dir, 10*time.Millisecond, func(string) {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	w.Start(context.Background())
-
-	path := filepath.Join(dir, "binlog.000001")
-	for i := 0; i < 5; i++ {
-		if err := os.WriteFile(path, []byte{byte(i)}, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(5 * time.Millisecond) // all 5 writes span ~25ms < 80ms debounce
+	w.Start(t.Context())
+	if err := os.WriteFile(filepath.Join(dir, "binlog.000001"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	time.Sleep(250 * time.Millisecond) // let the debounce fire
-
-	if got := atomic.LoadInt32(&n); got != 1 {
-		t.Fatalf("burst within debounce window must yield exactly 1 onChange, got %d", got)
+	select {
+	case <-changed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no file notification")
 	}
 }
 
