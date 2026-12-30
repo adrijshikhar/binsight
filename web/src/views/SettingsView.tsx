@@ -736,7 +736,7 @@ export default function SettingsView(props: SettingsViewProps) {
                                       <TooltipTrigger
                                         render={
                                           <span tabIndex={0} className="settings-capability inline-flex">
-                                            <Badge variant="outline" size="sm" className="cursor-help">
+                                            <Badge variant="secondary" size="lg" className="cursor-help">
                                               {CAP_LABEL[k] ?? k}
                                             </Badge>
                                           </span>
