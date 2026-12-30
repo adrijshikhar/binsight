@@ -1,7 +1,7 @@
 import type { EvidenceRef } from '../lib/dashboard'
 import { useEffect, useRef, useState } from 'react'
 import type React from 'react'
-import { ChevronUp, ChevronDown, XIcon } from 'lucide-react'
+import { ChevronUp, ChevronDown, XIcon, Maximize2, Minimize2 } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTab, TabsPanel } from '@/components/ui/tabs'
@@ -23,6 +23,8 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCap
 type Tab = 'details' | 'diff' | 'hex' | 'json'
 
 export interface DrawerProps {
+  expanded?: boolean
+  onToggleExpand?: () => void
   evidence?: EvidenceRef
   initialDetail?: EventDetail
   fileId: number
@@ -49,6 +51,8 @@ export interface DrawerProps {
  * Retains Binsight resizing and lazy-loaded forensic views.
  */
 export default function Drawer({
+  expanded,
+  onToggleExpand,
   evidence,
   initialDetail,
   fileId,
@@ -310,6 +314,17 @@ export default function Drawer({
             />
             <TooltipPopup>Next event</TooltipPopup>
           </Tooltip>
+          {onToggleExpand && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={expanded ? 'Restore inspector' : 'Expand inspector'}
+              title={expanded ? 'Restore inspector' : 'Expand inspector'}
+              onClick={onToggleExpand}
+            >
+              {expanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          )}
           <Tooltip>
             <TooltipTrigger
               render={

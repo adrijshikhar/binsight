@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, copyFile, rm, readFile, writeFile, appendFile } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
+import { inspection, files, preferences, editing, timeline, visual } from './investigation-flows.mjs'
 import { chromium } from 'playwright'
 
 const dir = await mkdtemp(join(tmpdir(), 'binsight-e2e-'))
@@ -57,6 +58,7 @@ try {
         await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--background').trim()),
         { dark: '#141516', midnight: '#010102', light: '#f5f7fb' }[theme],
       )
+      await visual(page, theme, density)
       const nav = page.getByRole('navigation', { name: 'Views' })
       const columns = (row) =>
         row.evaluate((element) => {
@@ -195,6 +197,19 @@ try {
       console.log('Passed', name)
       await page.close()
     }
+  async function runFlow(flow) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+    page.setDefaultTimeout(12000)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    try {
+      await flow(page, origin, join(dir, 'files'))
+      assert.deepEqual(errors, [])
+    } finally {
+      await page.close()
+    }
+  }
+  for (const flow of [inspection, files, preferences, editing]) await runFlow(flow)
   const live = await browser.newPage()
   live.setDefaultTimeout(12000)
   await live.goto(origin + '/?view=dashboard')
@@ -242,8 +257,9 @@ try {
   await live.locator('.db-pin').waitFor({ state: 'detached' })
   await button('All sources (4)').waitFor()
   console.log('Passed live indexing, source selection, pinned refresh and stale pin removal')
+  await runFlow(timeline)
   await Promise.all(
-    Array.from({ length: 61 }, (_, i) =>
+    Array.from({ length: 60 }, (_, i) =>
       copyFile('../samples/' + sample, join(dir, 'files', 'extra-' + i + '.binlog')),
     ),
   )

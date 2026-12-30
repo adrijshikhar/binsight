@@ -25,6 +25,7 @@
   margin-left: auto;
 }
 .db-right i {
+  margin-inline-end: -1px;
   height: 18px;
   width: 1px;
   background: var(--border);
