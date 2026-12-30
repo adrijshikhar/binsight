@@ -286,6 +286,7 @@ export default function DashboardInspector({
     >
       <DialogPopup
         ref={popup}
+        initialFocus={popup}
         className={`app-prose di-inspector ${full ? 'di-expanded' : 'di-quick'}`}
         showCloseButton={!event && !full}
         bottomStickOnMobile={false}

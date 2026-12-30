@@ -17,6 +17,7 @@ export async function inspection(p, origin) {
   const dialog = p.getByRole('dialog')
   const inspector = p.getByRole('complementary', { name: 'Event inspector' })
   await inspector.getByText('Event 5212', { exact: true }).waitFor()
+  await p.waitForFunction((el) => el.contains(document.activeElement), await dialog.elementHandle())
   await button(dialog, 'Previous event: 5135').click()
   await inspector.getByText('Event 5135', { exact: true }).waitFor()
   await button(dialog, 'Next event: 5212').click()
