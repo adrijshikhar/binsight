@@ -67,3 +67,43 @@ func TestBuildSchemaAppliesDDL(t *testing.T) {
 		t.Errorf("expected first column id with IsPK=true, got name=%q IsPK=%v", cols[0].Name, cols[0].IsPK)
 	}
 }
+
+type countingIndexer struct {
+	adapter.Decoder
+	calls int
+}
+
+func (d *countingIndexer) Decode(ctx context.Context, src adapter.Source, opts adapter.DecodeOpts) (adapter.EventStream, error) {
+	d.calls++
+	return d.Decoder.Decode(ctx, src, opts)
+}
+func TestSchemaUsesVerifiedIndexStream(t *testing.T) {
+	srv := newScanServer(t)
+	dec := &countingIndexer{Decoder: gomysql.New()}
+	srv.reg.Register(dec)
+	if err := srv.reg.SetRole(adapter.RoleIndexer, dec.Name()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "samples", "mysql-5.5-nogtid.binlog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(srv.cfg.WatchDir, "mysql-bin.000001")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.ScanAndIndex(); err != nil {
+		t.Fatal(err)
+	}
+	if dec.calls != 1 {
+		t.Fatalf("expected one scan, got %d", dec.calls)
+	}
+	f, err := srv.store.GetFileByPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := srv.store.GetColumns(f.ID, "corpus", "types_all")
+	if err != nil || len(cols) != 18 || cols[17].Name != "added_col" {
+		t.Fatalf("unexpected schema: %v %v", cols, err)
+	}
+}

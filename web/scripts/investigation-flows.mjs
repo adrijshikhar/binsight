@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { screen } from './screens.mjs'
 
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const tab = (root, name) => root.getByRole('tab', { name, exact: true })
@@ -42,6 +43,7 @@ export async function inspection(p, origin) {
   const members = p.getByRole('table', { name: 'Transaction events' })
   const positions = members.getByRole('button')
   await positions.first().focus()
+  await screen(p, 'transaction-members')
   await p.keyboard.press('End')
   assert.ok(await positions.last().evaluate((e) => document.activeElement === e))
   const offset = await positions.last().innerText()
@@ -58,6 +60,7 @@ export async function inspection(p, origin) {
   await button(p, 'Refresh now').click()
   const alert = p.getByRole('alert').filter({ hasText: 'Could not load dashboard' })
   await alert.waitFor()
+  await screen(p, 'load-error')
   await p.unroute(dashboard)
   assert.ok(await button(p, 'Position 5212').isVisible())
   await button(alert, 'Refresh now').click()
@@ -69,6 +72,8 @@ export async function inspection(p, origin) {
   )
   await button(p, 'Position 5212').click()
   await dialog.getByText(/Evidence changed/).waitFor()
+  await screen(p, 'stale-event')
+  assert.ok((await dialog.boundingBox()).height < 240)
   assert.equal(await inspector.count(), 0)
   await button(dialog, 'Back to dashboard').click()
   await dialog.waitFor({ state: 'hidden' })
@@ -78,7 +83,7 @@ export async function inspection(p, origin) {
   await p.getByRole('combobox', { name: 'Auto-refresh: 10s' }).waitFor()
   const isCheck = (req) =>
     req.url().includes('/api/dashboard?') && JSON.parse(new URL(req.url()).searchParams.get('request')).check
-  await p.waitForRequest(isCheck, { timeout: 16000 })
+  await p.waitForResponse((res) => isCheck(res.request()) && res.ok(), { timeout: 20000 })
   await mode.click()
   await p.getByRole('option', { name: 'Paused', exact: true }).click()
   await p.getByRole('combobox', { name: 'Auto-refresh: Paused' }).waitFor()
@@ -135,6 +140,7 @@ export async function files(p, origin) {
   await p.goto(file + '&tab=anomalies')
   const rows = p.locator('.anomaly-table tbody tr')
   await rows.nth(3).waitFor()
+  await screen(p, 'anomalies')
   await p.getByRole('combobox', { name: 'Severity' }).click()
   await p.getByRole('option', { name: 'high', exact: true }).click()
   await rows.nth(1).waitFor({ state: 'hidden' })
@@ -200,6 +206,7 @@ export async function preferences(p, origin) {
   const stale = p.locator('.findings-stale')
   await stale.getByText(/Last checked 30 Dec 2026, 09:24:42 UTC/).waitFor()
   await p.locator('.overview-finding').first().waitFor()
+  await screen(p, 'stale-overview')
   const top = (await p.locator('.event-sequence').boundingBox()).y
   await button(stale, 'Retry').click()
   await stale.waitFor({ state: 'hidden' })
@@ -249,6 +256,7 @@ export async function editing(p, origin) {
   await button(p, 'Saved views').click()
   const dialog = p.getByRole('dialog')
   await dialog.getByLabel('Search saved views').fill('does not exist')
+  await screen(p, 'saved-empty')
   await button(dialog, 'Clear').click()
   await button(dialog, 'Audit flow').click()
   await cards.nth(1).getByText('Bytes tracked', { exact: true }).waitFor()
@@ -314,6 +322,12 @@ export async function timeline(p, origin, dir) {
   await button(p, 'timeline.binlog').waitFor()
   const plot = p.locator('.dashboard-chart-plot').first()
   await plot.waitFor()
+  await p.waitForFunction(() => history.state?.dashboardScope?.sources?.length === 1)
+  await p
+    .locator('.db-range')
+    .filter({ hasText: /15:27.*15:37/ })
+    .waitFor()
+  await screen(p, 'timeline')
   const menu = async (name) => {
     await button(p, 'More actions for Binlog throughput').click()
     await p.getByRole('menuitem', { name }).click()

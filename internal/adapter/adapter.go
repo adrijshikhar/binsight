@@ -52,8 +52,9 @@ func (s Source) CommandFile() (string, []*os.File, error) {
 
 // DecodeOpts bounds a decode run (event count limit or single-event lookup).
 type DecodeOpts struct {
-	Limit int    // max events to emit; 0 = unlimited
-	AtPos uint64 // if non-zero, emit only the event whose Header.Pos == AtPos
+	CountsOnly bool   // Index scans need row counts without materializing normalized cell values.
+	Limit      int    // max events to emit; 0 = unlimited
+	AtPos      uint64 // if non-zero, emit only the event whose Header.Pos == AtPos
 }
 
 // EventStream yields normalized events; Next returns io.EOF when exhausted.

@@ -106,3 +106,25 @@ func TestSizeEqualsPosSpan(t *testing.T) {
 		}
 	}
 }
+
+func TestCountsOnlyPreservesSummaries(t *testing.T) {
+	src := adapter.Source{Path: filepath.Join(filepath.Dir(fixturePath(t)), "..", "..", "samples", "mysql-8.0-full-metadata.binlog")}
+	full := collectAll(t, src, adapter.DecodeOpts{})
+	slim := collectAll(t, src, adapter.DecodeOpts{CountsOnly: true})
+	if len(full) != len(slim) {
+		t.Fatal("event count changed")
+	}
+	rows := 0
+	for i, e := range full {
+		a, b := e.ev.(*schema.Event), slim[i].ev.(*schema.Event)
+		if a.Summary() != b.Summary() || (a.Decoded == nil) != (b.Decoded == nil) || a.Decoded != nil && (a.Decoded.RowCount() != b.Decoded.RowCount() || len(b.Decoded.Rows) != 0) {
+			t.Fatalf("unexpected summary or rows at %d", i)
+		}
+		if a.Decoded != nil {
+			rows += len(a.Decoded.Rows)
+		}
+	}
+	if rows == 0 {
+		t.Fatal("fixture has no row events")
+	}
+}

@@ -27,6 +27,8 @@ type Progress func(fileID int64, eventsIndexed int64, bytePos uint64)
 type Indexer struct {
 	store   *store.Store
 	decoder adapter.Decoder
+	// OnDDL receives statements during decoding. Publish the fold only after IndexFile succeeds.
+	OnDDL func(db, sql string)
 }
 
 // New returns an Indexer writing to s using decoder d.
@@ -171,7 +173,7 @@ func (ix *Indexer) IndexAppend(ctx context.Context, f *store.File, progress Prog
 // transaction. The returned passResult is valid even when err is a
 // *streamError (partial tail). Store errors return res=nil.
 func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progress Progress) (*passResult, error) {
-	stream, err := ix.decoder.Decode(ctx, adapter.Source{Path: f.Path, Offset: resume}, adapter.DecodeOpts{})
+	stream, err := ix.decoder.Decode(ctx, adapter.Source{Path: f.Path, Offset: resume}, adapter.DecodeOpts{CountsOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -328,6 +330,9 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 			}
 			if sqlkw.IsDDL(sql) {
 				res.sawDDL = true
+				if ix.OnDDL != nil {
+					ix.OnDDL(ev.Decoded.DB, strings.TrimSpace(ev.Decoded.SQL))
+				}
 			}
 			if openTxn == nil {
 				break
@@ -381,8 +386,8 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 		if openTxn != nil {
 			aggTarget, ctTarget = scratchAgg, scratchCT
 		}
-		if ev.Decoded != nil && len(ev.Decoded.Rows) > 0 {
-			n := int64(len(ev.Decoded.Rows))
+		if ev.Decoded != nil && ev.Decoded.RowCount() > 0 {
+			n := int64(ev.Decoded.RowCount())
 			key := ev.Decoded.DB + "." + ev.Decoded.Table
 			agg := aggFor(key, ev.Decoded.DB, ev.Decoded.Table, aggTarget)
 			switch ev.Header.TypeName {
@@ -511,7 +516,7 @@ func toRow(fileID int64, ev *schema.Event) *store.EventRow {
 		row.TableID = int64(d.TableID)
 		row.DBName = d.DB
 		row.TableName = d.Table
-		row.RowsCount = int64(len(d.Rows))
+		row.RowsCount = int64(d.RowCount())
 	}
 	return row
 }

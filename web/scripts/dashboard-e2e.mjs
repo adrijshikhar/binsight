@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
 import { inspection, files, preferences, editing, timeline, visual } from './investigation-flows.mjs'
+import { screen, layouts } from './screens.mjs'
 import { chromium } from 'playwright'
 
 const dir = await mkdtemp(join(tmpdir(), 'binsight-e2e-'))
@@ -36,6 +37,7 @@ try {
   for (const theme of ['dark', 'midnight', 'light'])
     for (const density of ['standard', 'compact']) {
       const page = await browser.newPage({ viewport: { width: density === 'compact' ? 1024 : 1280, height: 768 } })
+      const snap = (state) => screen(page, theme + '-' + density + '-' + state)
       const errors = []
       page.on('pageerror', (error) => errors.push(error.message))
       page.on('response', (r) => {
@@ -59,6 +61,31 @@ try {
         { dark: '#141516', midnight: '#010102', light: '#f5f7fb' }[theme],
       )
       await visual(page, theme, density)
+      await snap('dashboard')
+      if (density === 'standard') {
+        await page.setViewportSize({ width: 1280, height: 860 })
+        await page.waitForFunction(() => document.querySelector('.db-area').getBoundingClientRect().bottom === 860)
+        await screen(page, theme + '-appearance')
+        if (theme !== 'midnight') {
+          await page.getByRole('button', { name: /TABLE_MAP at 1281/ }).click()
+          await button('Next event: 1547').waitFor()
+          await screen(page, theme + '-Quick')
+          await button('Expand inspector').click()
+          await button('Inspect position 1196').waitFor()
+          await screen(page, theme + '-Expanded')
+          await button('Inspect position 1196').click()
+          await page.getByText('Event 1196', { exact: true }).waitFor()
+          await button('Back to dashboard').click()
+          await page.getByRole('dialog').waitFor({ state: 'hidden' })
+        }
+        await button('Settings').click()
+        await page.getByRole('tab', { name: 'Display', exact: true }).click()
+        await page.getByRole('tab', { name: 'Midnight', exact: true }).waitFor()
+        await screen(page, theme + '-settings')
+        await page.keyboard.press('Escape')
+        await page.getByRole('dialog').waitFor({ state: 'hidden' })
+        await page.setViewportSize({ width: 1280, height: 768 })
+      }
       const nav = page.getByRole('navigation', { name: 'Views' })
       const columns = (row) =>
         row.evaluate((element) => {
@@ -103,7 +130,7 @@ try {
         filters = button('Filters'),
         range = page.locator('.db-right button').first(),
         mode = page.getByRole('combobox', { name: /Auto-refresh/ })
-      for (const trigger of [source, filters, range, mode]) {
+      for (const [name, trigger] of Object.entries({ source, filters, range, mode })) {
         await trigger.click()
         const popup = page.locator('.db-popup,[data-slot="select-popup"]')
         await popup.waitFor()
@@ -111,6 +138,7 @@ try {
           target = await trigger.boundingBox()
         assert.ok(rect.y >= target.y + target.height && rect.x >= 0 && rect.x + rect.width <= page.viewportSize().width)
         assert.deepEqual(await chart.boundingBox(), initial)
+        await snap(name)
         if (trigger === source) await popup.getByText(sample).waitFor()
         await page.keyboard.press('Escape')
         await popup.waitFor({ state: 'hidden' })
@@ -157,6 +185,7 @@ try {
       const anomaly = page.getByRole('table', { name: 'Anomalies' })
       const row = anomaly.getByRole('row').filter({ hasText: 'TRUNCATE TABLE types_all' })
       await row.getByRole('cell', { name: '10', exact: true }).waitFor()
+      await snap('pinned')
       await button('View all 4').click()
       assert.equal(await anomaly.locator('tbody tr').count(), 4)
       await button('Show less').click()
@@ -175,6 +204,8 @@ try {
       await page.goBack()
       await page.locator('.db-pin').waitFor()
       await button('Edit dashboard').click()
+      await page.getByLabel('Panel title', { exact: true }).waitFor()
+      await snap('editor')
       await button('Add panel').click()
       await page.locator('.db-grid article').nth(5).waitFor()
       await button('Undo').click()
@@ -196,6 +227,7 @@ try {
       assert.deepEqual(errors, [])
       console.log('Passed', name)
       await page.close()
+      await layouts(browser, origin, theme, density)
     }
   async function runFlow(flow) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })

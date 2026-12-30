@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
+	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -20,29 +23,114 @@ func fileIdentity(info os.FileInfo) string {
 	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
 }
 
-// prefixHashes computes the two SHA-256 digests in one sequential read
-// without moving a caller's file cursor.
-func prefixHashes(file *os.File, a, b int64) (string, string, error) {
+// Large prefixes use ordered, fixed-size SHA-256 leaves. The marker
+// distinguishes them from existing single-stream checksums on disk.
+const blockSize int64 = 1 << 20
+const blockFormat = "blocks1:"
+
+func digest(file *os.File, offset, end int64, legacy bool) (string, error) {
+	if offset < 0 || end < offset {
+		return "", ErrSourceChanged
+	}
+	size := end - offset
+	if legacy || size < 4*blockSize {
+		return tailDigest(file, offset, end)
+	}
+	root := sha256.New()
+	// Bound memory even for very large binlogs. Workers use ReadAt and
+	// never share cursors. Only the caller writes the root, in file order.
+	var leaves [512][sha256.Size]byte
+	for offset < end {
+		n := min(int64(len(leaves)), 1+(end-offset-1)/blockSize)
+		workers := min(n, int64(runtime.GOMAXPROCS(0)), 8)
+		var wg sync.WaitGroup
+		var failure error
+		var once sync.Once
+		for w := range workers {
+			wg.Go(func() {
+				h := sha256.New()
+				buf := make([]byte, 64<<10)
+				for i := w; i < n; i += workers {
+					start := offset + i*blockSize
+					length := min(blockSize, end-start)
+					h.Reset()
+					got, err := io.CopyBuffer(h, io.NewSectionReader(file, start, length), buf)
+					if err != nil || got != length {
+						if err == nil {
+							err = io.ErrUnexpectedEOF
+						}
+						once.Do(func() { failure = err })
+						return
+					}
+					h.Sum(leaves[i][:0])
+				}
+			})
+		}
+		wg.Wait()
+		if failure != nil {
+			return "", failure
+		}
+		for _, leaf := range leaves[:n] {
+			root.Write(leaf[:])
+		}
+		offset += min(n*blockSize, end-offset)
+	}
+	return blockFormat + hex.EncodeToString(root.Sum(nil)), nil
+}
+
+// For partial tails and appends, both boundaries must see the same bytes.
+// Keep legacy prefixes readable until the next full index.
+func prefixHashes(file *os.File, a, b int64, legacy bool) (string, string, error) {
+	if a == b {
+		sum, err := digest(file, 0, a, legacy)
+		return sum, sum, err
+	}
 	if a > b {
-		y, x, err := prefixHashes(file, b, a)
+		y, x, err := prefixHashes(file, b, a, legacy)
 		return x, y, err
 	}
 	if a < 0 {
 		return "", "", ErrSourceChanged
 	}
 	r := io.NewSectionReader(file, 0, b)
-	h := sha256.New()
-	if _, err := io.CopyN(h, r, a); err != nil {
-		return "", "", err
+	root := sha256.New()
+	if legacy || b < 4*blockSize {
+		if _, err := io.CopyN(root, r, a); err != nil {
+			return "", "", err
+		}
+		first := hex.EncodeToString(root.Sum(nil))
+		if _, err := io.CopyN(root, r, b-a); err != nil {
+			return "", "", err
+		}
+		return first, hex.EncodeToString(root.Sum(nil)), nil
 	}
-	x := hex.EncodeToString(h.Sum(nil))
-	if a == b {
-		return x, x, nil
+	short := sha256.New()
+	buf := make([]byte, blockSize)
+	for pos := int64(0); pos < b; {
+		block := buf[:min(blockSize, b-pos)]
+		if _, err := io.ReadFull(r, block); err != nil {
+			return "", "", err
+		}
+		leaf := sha256.Sum256(block)
+		root.Write(leaf[:])
+		if pos < a {
+			part := block[:min(blockSize, a-pos)]
+			if a < 4*blockSize {
+				short.Write(part)
+			} else {
+				if len(part) != len(block) {
+					leaf = sha256.Sum256(part)
+				}
+				short.Write(leaf[:])
+			}
+		}
+		pos += int64(len(block))
 	}
-	if _, err := io.CopyN(h, r, b-a); err != nil {
-		return "", "", err
+	first := hex.EncodeToString(short.Sum(nil))
+	if a >= 4*blockSize {
+		first = blockFormat + first
 	}
-	return x, hex.EncodeToString(h.Sum(nil)), nil
+	return first, blockFormat + hex.EncodeToString(root.Sum(nil)), nil
 }
 
 // UnaffectedByWrite excludes replacements and aliases of the changed file.
@@ -64,7 +152,7 @@ func (f *File) VerifyReader(file *os.File) error {
 	if info.Size() < f.LastIndexedOffset || f.FileIdentity != fileIdentity(info) {
 		return ErrSourceChanged
 	}
-	prefix, _, err := prefixHashes(file, f.LastIndexedOffset, f.LastIndexedOffset)
+	prefix, err := digest(file, 0, f.LastIndexedOffset, !strings.HasPrefix(f.PrefixSHA256, blockFormat))
 	if err != nil {
 		return err
 	}
@@ -129,7 +217,7 @@ func (f *File) InspectSource(appending bool) (*IndexSource, error) {
 	}
 	// The committed digest is already persisted. Snapshot only the new bytes
 	// here, then verify both regions before publishing the staged rows.
-	digest, err := tailDigest(file, offset, info.Size())
+	digest, err := digest(file, offset, info.Size(), false)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +246,8 @@ func (f *File) CapturePrefix(source *IndexSource) error {
 	if source.offset > 0 {
 		checkAt = source.offset
 	}
-	existing, prefix, err := prefixHashes(file, checkAt, f.LastIndexedOffset)
+	legacy := source.offset >= 4*blockSize && !strings.HasPrefix(source.previous, blockFormat)
+	existing, prefix, err := prefixHashes(file, checkAt, f.LastIndexedOffset, legacy)
 	if err != nil {
 		return err
 	}
@@ -166,7 +255,7 @@ func (f *File) CapturePrefix(source *IndexSource) error {
 		if existing != source.previous || f.LastIndexedOffset < source.offset {
 			return ErrSourceChanged
 		}
-		existing, err = tailDigest(file, source.offset, source.info.Size())
+		existing, err = digest(file, source.offset, source.info.Size(), false)
 	}
 	if err != nil {
 		return err

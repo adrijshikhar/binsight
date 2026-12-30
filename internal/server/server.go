@@ -226,7 +226,12 @@ func (srv *Server) scanAndIndex(writePath string) (scanErr error) {
 				appended, sawDDL = true, sd
 			}
 		}
+		var fold *schemaFold
 		if !appended {
+			if dec.Name() == defaultIndexer.Name() {
+				fold = newSchemaFold()
+				ix.OnDDL = fold.apply
+			}
 			if canAppend {
 				srv.broadcast(fmt.Sprintf(`{"type":"index_start","file_id":%d}`, f.ID))
 			}
@@ -253,7 +258,13 @@ func (srv *Server) scanAndIndex(writePath string) (scanErr error) {
 		srv.broadcast(fmt.Sprintf(`{"type":"index_done","file_id":%d}`, f.ID))
 		// Schema folds DDL; an appended tail without DDL cannot change it.
 		if !appended || sawDDL {
-			if err := srv.buildSchema(f.ID, f.Path); err != nil {
+			var err error
+			if fold != nil {
+				err = srv.saveSchema(f.ID, fold)
+			} else {
+				err = srv.buildSchema(f.ID, f.Path)
+			}
+			if err != nil {
 				log.Printf("schema build for file %d: %v", f.ID, err)
 			}
 		}
