@@ -1,10 +1,21 @@
-import { memo, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  memo,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react'
 import { useMediaQuery } from '../lib/useMediaQuery'
+import { Popover } from '@base-ui/react/popover'
 import { Menu } from '@base-ui/react/menu'
 import {
   Ellipsis,
   Braces,
   ChartColumn,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   RotateCcw,
@@ -32,7 +43,7 @@ type Props = {
   editing?: boolean
   children?: ReactNode
 }
-const names = { query: 'Query', insert: 'Insert', update: 'Update', delete: 'Delete', other: 'Other' }
+const names = { query: 'Query', insert: 'Insert', update: 'Update', delete: 'Delete', other: 'More types' }
 const types = Object.keys(names) as (keyof Counts)[]
 const stack = ['delete', 'other', 'update', 'query', 'insert'] as const
 const kinds = { query: 'QUERY', insert: 'WRITE', update: 'UPDATE', delete: 'DELETE', other: 'default' }
@@ -54,6 +65,48 @@ function events(b: Bucket, key: keyof Counts | 'total' = 'total') {
 }
 function rangeText(b: Interval, local: boolean) {
   return time(b.start, local) + ' - ' + time(b.end, local) + ' ' + (local ? 'Local' : 'UTC')
+}
+const meanings: Record<string, string> = {
+  TABLE_MAP: 'Table metadata',
+  XID: 'Transaction commit',
+  ANONYMOUS_GTID: 'Anonymous transaction',
+  GTID: 'Transaction identifier',
+  MARIA_GTID: 'MariaDB transaction identifier',
+  PREVIOUS_GTIDS: 'Previous transaction IDs',
+  FORMAT_DESCRIPTION: 'Binlog format',
+  ROTATE: 'Log rotation',
+  ROWS_QUERY: 'Row statement',
+  ANNOTATE_ROWS: 'Row statement',
+  DECODE_ERROR: 'Decode error',
+}
+function breakdownLabel(b: Bucket) {
+  return 'Show breakdown of ' + display(b.other) + ' additional events'
+}
+function EventTypes({ bucket, trigger }: { bucket: Bucket; trigger: ReactElement }) {
+  const rows = Object.entries(bucket.other_types ?? {}).sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+  return (
+    <Popover.Root>
+      <Popover.Trigger render={trigger} aria-label={breakdownLabel(bucket)} />
+      <Popover.Portal>
+        <Popover.Positioner align="end" sideOffset={6} className="db-positioner">
+          <Popover.Popup className="db-popup db-event-types" aria-label="Event type breakdown">
+            <strong>Additional event types</strong>
+            <dl>
+              {rows.map(([kind, n]) => (
+                <div key={kind}>
+                  <dt>
+                    {meanings[kind] && <span>{meanings[kind]}</span>}
+                    <code>{kind}</code>
+                  </dt>
+                  <dd>{display(n)}</dd>
+                </div>
+              ))}
+            </dl>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
 }
 function ChartAction({ name, children, ...props }: React.ComponentProps<typeof Button> & { name: string }) {
   return (
@@ -230,6 +283,8 @@ function BucketTable({
   onIndex: (i: number) => void
   onClose: () => void
 }) {
+  const extra = rate ? [] : [...new Set(buckets.flatMap((b) => Object.keys(b.other_types ?? {})))].sort()
+  const columns = extra.length ? types.filter((t) => t !== 'other') : types
   const pageSize = useMediaQuery('(max-height: 800px)') ? 2 : 3
   const first = Math.max(0, Math.min(index - Math.floor((pageSize - 1) / 2), buckets.length - pageSize))
   const last = Math.min(first + pageSize, buckets.length)
@@ -275,7 +330,10 @@ function BucketTable({
             <TableHead>Start ({local ? 'Local' : 'UTC'})</TableHead>
             {rate
               ? sources.map((s) => <TableHead key={s.id}>{s.name}</TableHead>)
-              : types.map((t) => <TableHead key={t}>{names[t]}</TableHead>)}
+              : columns.map((t) => <TableHead key={t}>{names[t]}</TableHead>)}
+            {extra.map((kind) => (
+              <TableHead key={kind}>{kind}</TableHead>
+            ))}
             {!rate && <TableHead>Events</TableHead>}
             <TableHead>KiB/s</TableHead>
             <TableHead>Sources</TableHead>
@@ -303,7 +361,12 @@ function BucketTable({
                 </TableCell>
                 {rate
                   ? sources.map((s) => <TableCell key={s.id}>{display(b.rates?.[s.id])}</TableCell>)
-                  : types.map((t) => <TableCell key={t}>{events(b, t)}</TableCell>)}
+                  : columns.map((t) => <TableCell key={t}>{events(b, t)}</TableCell>)}
+                {extra.map((kind) => (
+                  <TableCell key={kind}>
+                    {b.covered || b.total ? display(b.other_types?.[kind] ?? 0) : 'Missing'}
+                  </TableCell>
+                ))}
                 {!rate && <TableCell>{events(b)}</TableCell>}
                 <TableCell>{display(b.rate)}</TableCell>
                 <TableCell>
@@ -569,25 +632,38 @@ export default function DashboardChart({
         />
       ) : !rate && result.ordered?.length ? (
         <div className="db-distribution">
-          {types.map((type) => (
-            <button
-              key={type}
-              disabled={editing}
-              onClick={() => onPin(interval(b))}
-              aria-label={'Pin ' + rangeText(b, local) + ' · ' + names[type] + ' ' + b[type]}
-            >
-              {names[type]}
-              <span>
-                <i
-                  style={{
-                    width: (100 * b[type]) / Math.max(...types.map((key) => b[key]), 1) + '%',
-                    background: 'var(--chart-' + type + ')',
-                  }}
-                />
-              </span>
-              <strong>{events(b, type)}</strong>
-            </button>
-          ))}
+          {types.map((type) => {
+            const details = type === 'other' && b.other_types
+            const row = (
+              <button
+                key={type}
+                disabled={editing}
+                onClick={details ? undefined : () => onPin(interval(b))}
+                aria-label={
+                  details ? breakdownLabel(b) : 'Pin ' + rangeText(b, local) + ' · ' + names[type] + ' ' + b[type]
+                }
+              >
+                {details ? (
+                  <b className="db-more-types">
+                    More
+                    <ChevronDown size={13} />
+                  </b>
+                ) : (
+                  names[type]
+                )}
+                <span>
+                  <i
+                    style={{
+                      width: (100 * b[type]) / Math.max(...types.map((key) => b[key]), 1) + '%',
+                      background: 'var(--chart-' + type + ')',
+                    }}
+                  />
+                </span>
+                <strong>{events(b, type)}</strong>
+              </button>
+            )
+            return details ? <EventTypes key={type} bucket={b} trigger={row} /> : row
+          })}
         </div>
       ) : (
         <div className="dashboard-chart-body">
@@ -742,7 +818,19 @@ export default function DashboardChart({
                 <div key={t}>
                   <dt>
                     <span className="activity-series-key" data-kind={kinds[t]} />
-                    {names[t]}
+                    {t === 'other' && summary.other_types ? (
+                      <EventTypes
+                        bucket={summary}
+                        trigger={
+                          <button className="db-more-types">
+                            {names[t]}
+                            <ChevronDown size={13} />
+                          </button>
+                        }
+                      />
+                    ) : (
+                      names[t]
+                    )}
                   </dt>
                   <dd>{events(summary, t)}</dd>
                 </div>

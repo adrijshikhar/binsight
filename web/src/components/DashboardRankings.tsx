@@ -231,11 +231,23 @@ export default function DashboardRankings({ children, result, ...context }: Prop
     <>
       <div className="dashboard-rank-heading">
         {children}
-        <span className="text-muted-foreground">
-          {anomalies && visible.length < result.total
-            ? visible.length + ' of ' + count(result.total) + ' in selection'
-            : (shown < result.total ? 'Top ' + count(shown) + ' of ' : '') + count(result.total)}
-        </span>
+        {!shown ? (
+          <span className="text-muted-foreground">
+            {result.partial
+              ? 'No matches in available data.'
+              : anomalies
+                ? 'No anomalies in this selection.'
+                : tables
+                  ? 'No matching row changes.'
+                  : 'No matching committed transactions.'}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">
+            {anomalies && visible.length < result.total
+              ? visible.length + ' of ' + count(result.total) + ' in selection'
+              : (shown < result.total ? 'Top ' + count(shown) + ' of ' : '') + count(result.total)}
+          </span>
+        )}
         {shared && (
           <span className="db-origin" title={origin(first, context.sources)}>
             <Database size={14} />
@@ -250,17 +262,7 @@ export default function DashboardRankings({ children, result, ...context }: Prop
         )}
       </div>
       {anomalies && result.untimed > 0 && <small>{count(result.untimed)} untimed findings excluded</small>}
-      {!shown ? (
-        <p className="px-4">
-          {result.partial
-            ? 'No matches in available data.'
-            : tables
-              ? 'No matching row changes.'
-              : anomalies
-                ? 'No matching anomalies.'
-                : 'No matching committed transactions.'}
-        </p>
-      ) : anomalies ? (
+      {!shown ? null : anomalies ? (
         <Table aria-label="Anomalies" className="dashboard-ranks anomaly-table">
           <TableHeader>
             <TableRow>

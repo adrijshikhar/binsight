@@ -86,6 +86,10 @@ try {
       const initial = await chart.boundingBox()
       const switchable = page.locator('.dashboard-chart').first()
       const bounds = await switchable.boundingBox()
+      await switchable.getByRole('button', { name: /Show breakdown/ }).click()
+      await page.getByRole('dialog', { name: 'Event type breakdown' }).getByText('TABLE_MAP', { exact: true }).waitFor()
+      await page.keyboard.press('Escape')
+      assert.deepEqual(await switchable.boundingBox(), bounds)
       for (const name of ['View data', 'Plot']) {
         const toggle = switchable.getByRole('button', { name, exact: true })
         await toggle.hover()

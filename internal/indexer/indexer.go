@@ -391,7 +391,7 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 				if openTxn != nil {
 					openTxn.RowsInserted += n
 				}
-			case "UPDATE_ROWS_V2", "UPDATE_ROWS_V1":
+			case "UPDATE_ROWS_V2", "UPDATE_ROWS_V1", "PARTIAL_UPDATE_ROWS":
 				agg.Updates += n
 				if openTxn != nil {
 					openTxn.RowsUpdated += n

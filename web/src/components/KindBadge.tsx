@@ -4,7 +4,7 @@ import { kindToBadgeVariant, type EventBadgeVariant } from './icons'
 
 export function kindToDataAttr(typeName: string): string {
   if (typeName.startsWith('WRITE_ROWS')) return 'WRITE'
-  if (typeName.startsWith('UPDATE_ROWS')) return 'UPDATE'
+  if (typeName.startsWith('UPDATE_ROWS') || typeName === 'PARTIAL_UPDATE_ROWS') return 'UPDATE'
   if (typeName.startsWith('DELETE_ROWS')) return 'DELETE'
   if (typeName === 'QUERY') return 'QUERY'
   if (typeName === 'XID') return 'XID'

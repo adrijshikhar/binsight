@@ -143,3 +143,22 @@ it('keeps untimed warnings separate and opens the precise linked event', async (
   await userEvent.click(screen.getByRole('button', { name: 'Position 5212' }))
   expect(onInspect).toHaveBeenCalledWith(ref)
 })
+
+it('shows one empty selection message without a redundant zero', () => {
+  const panel = { id: 'rank', metric: 'anomalies' as const }
+  render(
+    <DashboardRankings
+      panel={panel}
+      result={{ ...result, total: 0 }}
+      request={{ panels: [panel] }}
+      sources={response.sources}
+      timezone="utc"
+      onInspect={vi.fn()}
+      onConflict={vi.fn()}
+    >
+      <h2>Anomalies</h2>
+    </DashboardRankings>,
+  )
+  expect(screen.getByText('No anomalies in this selection.')).toBeTruthy()
+  expect(screen.queryByText('0')).toBeNull()
+})

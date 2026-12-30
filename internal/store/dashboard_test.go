@@ -119,3 +119,34 @@ func TestDashboardLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardOtherTypes(t *testing.T) {
+	s := newTestStore(t)
+	dashboardFixture(t, s, `
+ INSERT INTO files(path,state,last_indexed_offset) VALUES('one','ready',404);
+ INSERT INTO events(file_id,pos,end_pos,size,ts,type_code,type_name,server_id) VALUES
+ (1,4,84,80,100,19,'TABLE_MAP',1),
+ (1,84,164,80,100,39,'PARTIAL_UPDATE_ROWS',1),
+ (1,164,244,80,101,16,'XID',1),
+ (1,244,324,80,101,254,'UNKNOWN_0xFE',1);`)
+	q := DashboardRequest{Panels: []DashboardPanelSpec{{ID: "e", Metric: "events", Bucket: 1}}}
+	all, err := s.ReadDashboard(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := all.Panels[0]
+	if p.Summary.Other != 3 || p.Summary.Update != 1 || p.Summary.OtherTypes["TABLE_MAP"] != 1 || p.Buckets[1].OtherTypes["UNKNOWN_0xFE"] != 1 {
+		t.Fatalf("%+v", p)
+	}
+	q.Snapshot = all.Snapshot
+	q.Pin = &DashboardInterval{101, 102}
+	q.Operation = "other"
+	filtered, err := s.ReadDashboard(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := filtered.Panels[0].Summary
+	if b.Total != 2 || b.Other != 2 || b.OtherTypes["XID"] != 1 || b.OtherTypes["UNKNOWN_0xFE"] != 1 || len(b.OtherTypes) != 2 {
+		t.Fatalf("%+v", b)
+	}
+}

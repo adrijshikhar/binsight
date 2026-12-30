@@ -256,7 +256,7 @@ type TypeCount struct {
 // rowEventTypes are the DML row-image event type names (both v1 and v2).
 var rowEventTypes = []string{
 	"WRITE_ROWS_V2", "WRITE_ROWS_V1",
-	"UPDATE_ROWS_V2", "UPDATE_ROWS_V1",
+	"UPDATE_ROWS_V2", "UPDATE_ROWS_V1", "PARTIAL_UPDATE_ROWS",
 	"DELETE_ROWS_V2", "DELETE_ROWS_V1",
 }
 

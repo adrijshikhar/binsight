@@ -12,7 +12,7 @@ import (
 const eventOperation = `CASE e.type_name
  WHEN 'QUERY' THEN 'query'
  WHEN 'WRITE_ROWS_V1' THEN 'insert' WHEN 'WRITE_ROWS_V2' THEN 'insert'
- WHEN 'UPDATE_ROWS_V1' THEN 'update' WHEN 'UPDATE_ROWS_V2' THEN 'update'
+ WHEN 'UPDATE_ROWS_V1' THEN 'update' WHEN 'UPDATE_ROWS_V2' THEN 'update' WHEN 'PARTIAL_UPDATE_ROWS' THEN 'update'
  WHEN 'DELETE_ROWS_V1' THEN 'delete' WHEN 'DELETE_ROWS_V2' THEN 'delete'
  ELSE 'other' END`
 
@@ -85,7 +85,7 @@ func (out *DashboardResponse) readPanel(ctx context.Context, tx *sql.Tx, q Dashb
 	return nil
 }
 
-func (b *DashboardBucket) add(op string, size int64, ddl bool, ref EvidenceRef, source string) {
+func (b *DashboardBucket) add(op, kind string, size int64, ddl bool, ref EvidenceRef, source string) {
 	b.Total++
 	b.Rates[source] += float64(size)
 	switch op {
@@ -99,6 +99,10 @@ func (b *DashboardBucket) add(op string, size int64, ddl bool, ref EvidenceRef, 
 		b.Delete++
 	default:
 		b.Other++
+		if b.OtherTypes == nil {
+			b.OtherTypes = make(map[string]int64)
+		}
+		b.OtherTypes[kind]++
 	}
 	if ddl {
 		b.DDL++
@@ -133,7 +137,7 @@ func (b *DashboardBucket) finishSource(f dashboardFile) {
 func (p *DashboardPanel) events(ctx context.Context, tx *sql.Tx, f dashboardFile, q DashboardRequest, step int64, span DashboardInterval) error {
 	where, args := q.filter(f.FileID, span.Start, span.End, f.boundary)
 	ordered := span.End-span.Start == 1
-	fields := "CASE WHEN e.type_name='QUERY' THEN e.summary ELSE '' END,''"
+	fields := "CASE WHEN e.type_name='QUERY' THEN e.summary ELSE '' END,e.type_name"
 	order := " ORDER BY e.ts,e.id"
 	if ordered {
 		fields = "e.summary,e.type_name"
@@ -156,9 +160,9 @@ func (p *DashboardPanel) events(ctx context.Context, tx *sql.Tx, f dashboardFile
 			p.Ordered = append(p.Ordered, DashboardMember{Size: size, TS: ts, Summary: summary, Type: kind, Ref: ref})
 		}
 		ddl := op == "query" && sqlkw.IsDDL(summary)
-		p.Buckets[ts/step-span.Start/step].add(op, size, ddl, ref, f.ID)
+		p.Buckets[ts/step-span.Start/step].add(op, kind, size, ddl, ref, f.ID)
 		if ts >= p.Summary.Start && ts < p.Summary.End {
-			p.Summary.add(op, size, ddl, ref, f.ID)
+			p.Summary.add(op, kind, size, ddl, ref, f.ID)
 		}
 	}
 	for i := range p.Buckets {

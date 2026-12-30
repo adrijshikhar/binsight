@@ -382,7 +382,9 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                     <select aria-label="Operation" name="operation" defaultValue={definition.operation}>
                       <option value="">All operations</option>
                       {['query', 'insert', 'update', 'delete', 'other'].map((op) => (
-                        <option key={op}>{op}</option>
+                        <option key={op} value={op}>
+                          {op === 'other' ? 'Additional event types' : op}
+                        </option>
                       ))}
                     </select>
                   </label>

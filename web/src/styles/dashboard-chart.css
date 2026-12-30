@@ -252,3 +252,34 @@
 .dashboard-chart-keys .dashboard-chart-finding {
   fill: none;
 }
+
+.db-more-types {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--brand-foreground);
+  font-weight: inherit;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.db-popup.db-event-types {
+  padding: 12px 14px;
+  min-width: min(268px, var(--available-width));
+}
+.db-event-types dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.db-event-types code {
+  display: block;
+  color: var(--muted-foreground);
+  font: var(--type-data-meta);
+}
+.db-event-types dd {
+  font-family: var(--font-mono);
+}

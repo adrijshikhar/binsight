@@ -67,18 +67,19 @@ type DashboardSource struct {
 
 type DashboardBucket struct {
 	DashboardInterval
-	Query    int64              `json:"query"`
-	Insert   int64              `json:"insert"`
-	Update   int64              `json:"update"`
-	Delete   int64              `json:"delete"`
-	Other    int64              `json:"other"`
-	Total    int64              `json:"total"`
-	Rate     *float64           `json:"rate,omitempty"`
-	Covered  int                `json:"covered"`
-	Rates    map[string]float64 `json:"rates"`
-	DDL      int64              `json:"ddl"`
-	Findings int64              `json:"findings"`
-	Ref      *EvidenceRef       `json:"ref,omitempty"`
+	Query      int64              `json:"query"`
+	Insert     int64              `json:"insert"`
+	Update     int64              `json:"update"`
+	Delete     int64              `json:"delete"`
+	Other      int64              `json:"other"`
+	OtherTypes map[string]int64   `json:"other_types,omitempty"`
+	Total      int64              `json:"total"`
+	Rate       *float64           `json:"rate,omitempty"`
+	Covered    int                `json:"covered"`
+	Rates      map[string]float64 `json:"rates"`
+	DDL        int64              `json:"ddl"`
+	Findings   int64              `json:"findings"`
+	Ref        *EvidenceRef       `json:"ref,omitempty"`
 }
 
 type DashboardFinding struct {

@@ -137,3 +137,18 @@ describe('DashboardChart', () => {
     expect(row.textContent).toContain('2 / 3')
   })
 })
+
+it('shows exact event kinds for the selection and each interval', async () => {
+  const withTypes = { ...spike, other_types: { TABLE_MAP: 57, XID: 4 } }
+  render(
+    <DashboardChart {...props()} result={{ ...result, summary: withTypes, buckets: [quiet, withTypes, missing] }} />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: /breakdown of 61/ }))
+  const popup = within(await screen.findByRole('dialog', { name: 'Event type breakdown' }))
+  expect(popup.getByText('TABLE_MAP').parentElement?.parentElement?.textContent).toContain('57')
+  expect(popup.getByText('Transaction commit')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'View data' }))
+  const table = within(screen.getByRole('table'))
+  expect(table.getByRole('columnheader', { name: 'XID' })).toBeTruthy()
+  expect(table.getByRole('cell', { name: '57' })).toBeTruthy()
+})

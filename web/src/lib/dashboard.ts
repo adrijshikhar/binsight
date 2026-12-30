@@ -44,6 +44,7 @@ export type Counts = { query: number; insert: number; update: number; delete: nu
 export type Bucket = Interval &
   Counts & {
     total: number
+    other_types?: Record<string, number>
     rate?: number
     covered: number
     rates: Record<string, number>
