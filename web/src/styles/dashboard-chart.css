@@ -48,6 +48,8 @@
   position: relative;
   margin: 14px 32px 24px 46px;
   cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
 }
 .dashboard-chart-plot:focus-visible {
   outline: 2px solid var(--ring);
@@ -85,6 +87,23 @@
   position: absolute;
   inset-block: 0;
   background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+.dashboard-chart-band.selection {
+  background: color-mix(in srgb, var(--brand-foreground) 20%, transparent);
+  border-inline: 1px solid var(--brand-foreground);
+}
+.dashboard-chart-selection {
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  pointer-events: none;
+  color: var(--brand-foreground);
+  background: var(--surface-1);
+  padding: 2px 6px;
+  font: var(--type-data-meta);
+  white-space: nowrap;
 }
 .dashboard-chart-band.pinned {
   background: var(--selection);

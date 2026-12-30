@@ -311,3 +311,24 @@
   background: var(--selection);
   color: var(--brand-foreground);
 }
+
+.db-right button[data-updates] {
+  color: var(--brand-foreground);
+  background: var(--selection);
+  border-color: color-mix(in srgb, currentColor 55%, transparent);
+  box-shadow: 0 0 9px color-mix(in srgb, currentColor 24%, transparent);
+}
+.db-right button[data-updates]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .db-right button[data-updates] {
+    animation: db-refresh-glow 1.2s ease-in-out 2;
+  }
+}
+@keyframes db-refresh-glow {
+  50% {
+    box-shadow: 0 0 13px 2px color-mix(in srgb, currentColor 44%, transparent);
+  }
+}

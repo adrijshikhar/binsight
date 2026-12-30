@@ -359,6 +359,9 @@ export default function DashboardChart({
   const [table, setTable] = useState(panel.visualization === 'table')
   const toggle = useRef<HTMLButtonElement>(null)
   const plot = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ id: number; x: number; anchor: Interval } | null>(null)
+  const skipClick = useRef(false)
+  const [selection, setSelection] = useState<Interval>()
   const help = useId()
   const [{ width, height }, setSize] = useState({ width: 640, height: 100 })
   useLayoutEffect(() => {
@@ -413,6 +416,19 @@ export default function DashboardChart({
     const i = buckets.findIndex((row) => row.end > t)
     return i < 0 ? buckets.length - 1 : i
   }
+  function dragRange(x: number) {
+    const origin = drag.current
+    if (!origin || Math.abs(x - origin.x) < 5) return
+    const row = buckets[fromX(x)]
+    return { start: Math.min(origin.anchor.start, row.start), end: Math.max(origin.anchor.end, row.end) }
+  }
+  function cancelDrag() {
+    if (!drag.current) return
+    drag.current = null
+    skipClick.current = true
+    setSelection(undefined)
+    dismiss()
+  }
   function keys(event: KeyboardEvent) {
     const size = rate ? panelSources.length : types.length
     switch (event.key) {
@@ -437,6 +453,10 @@ export default function DashboardChart({
         onPin(interval(b))
         break
       case 'Escape':
+        if (drag.current) {
+          cancelDrag()
+          break
+        }
         if (!showHint) return
         dismiss()
         break
@@ -566,8 +586,8 @@ export default function DashboardChart({
       ) : (
         <div className="dashboard-chart-body">
           <span id={help} className="sr-only">
-            Left and right move between intervals. Up and down change series. Enter pins the interval. Escape hides the
-            preview.
+            Drag horizontally to zoom. Left and right move between intervals. Up and down change series. Enter pins the
+            interval. Escape hides the preview.
           </span>
           <div
             className="dashboard-chart-plot"
@@ -602,20 +622,53 @@ export default function DashboardChart({
             onFocus={() => {
               if (!editing) inspect(index)
             }}
-            onBlur={dismiss}
+            onBlur={() => {
+              cancelDrag()
+              dismiss()
+            }}
+            onPointerDown={(e) => {
+              if (editing || !e.isPrimary || e.button !== 0) return
+              skipClick.current = false
+              drag.current = { id: e.pointerId, x: e.clientX, anchor: interval(buckets[fromX(e.clientX)]) }
+              e.currentTarget.setPointerCapture(e.pointerId)
+            }}
+            onPointerMove={(e) => {
+              if (drag.current?.id !== e.pointerId) return
+              const value = dragRange(e.clientX)
+              if (value) skipClick.current = true
+              setSelection(value)
+              setShowHint(false)
+              onPreview(value)
+            }}
+            onPointerUp={(e) => {
+              if (drag.current?.id !== e.pointerId) return
+              const value = dragRange(e.clientX)
+              drag.current = null
+              setSelection(undefined)
+              if (value) {
+                skipClick.current = true
+                dismiss()
+                onZoom(value)
+              }
+            }}
+            onLostPointerCapture={(e) => {
+              if (drag.current?.id === e.pointerId) cancelDrag()
+            }}
             onMouseMove={(e) => {
-              if (editing) return
+              if (editing || drag.current) return
               const i = fromX(e.clientX)
               if (i !== index || !showHint) inspect(i)
             }}
             onMouseLeave={dismiss}
             onClick={(e) => {
-              if (!editing) onPin(interval(buckets[fromX(e.clientX)]))
+              if (!editing && !skipClick.current) onPin(interval(buckets[fromX(e.clientX)]))
+              skipClick.current = false
             }}
             onKeyDown={keys}
           >
             {pin && band(pin, 'pinned')}
-            {preview && band(preview, 'preview')}
+            {selection ? band(selection, 'selection') : preview && band(preview, 'preview')}
+            {selection && <span className="dashboard-chart-selection">{rangeText(selection, local)}</span>}
             <Marks
               buckets={buckets}
               width={width}
@@ -659,7 +712,7 @@ export default function DashboardChart({
                     {b.covered} of {count} sources
                   </span>
                 ) : (
-                  <span>Enter to pin · Esc to close</span>
+                  <span>Click to pin · Drag to zoom</span>
                 )}
               </div>
             )}

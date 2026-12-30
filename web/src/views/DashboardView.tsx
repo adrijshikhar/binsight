@@ -149,6 +149,7 @@ function SourceChoices({
 export default function DashboardView({ timezone, connection, header, onInspect, session, guard }: Props) {
   const [view, setView] = useState(session?.current)
   const [definition, setDefinition] = useState(view?.definition ?? defaults)
+  const [hasUpdates, setHasUpdates] = useState(false)
   const [notice, setNotice] = useState('')
   const [menu, setMenu] = useState('')
   const [point, setPoint] = useState(0)
@@ -161,7 +162,6 @@ export default function DashboardView({ timezone, connection, header, onInspect,
     pin = view?.request.pin,
     range = data?.range
   const mode = definition.refresh
-  const conflict = () => setNotice('Newer data available. Refresh now to update this view.')
   const load = async (def: DashboardDefinition, request: DashboardRequest, check = false) => {
     if (check && pending.current) return
     pending.current?.abort()
@@ -179,7 +179,7 @@ export default function DashboardView({ timezone, connection, header, onInspect,
           )
             return
           if (pin || mode === 'paused') {
-            conflict()
+            setHasUpdates(true)
             return
           }
         }
@@ -194,12 +194,13 @@ export default function DashboardView({ timezone, connection, header, onInspect,
         top: area.current?.scrollTop ?? 0,
       }
       setView(next)
+      setHasUpdates(false)
       setNotice('')
       setPreview(undefined)
       setPoint(0)
     } catch (error) {
       if (!controller.signal.aborted) {
-        if ((error as { status?: number }).status === 409) conflict()
+        if ((error as { status?: number }).status === 409) setHasUpdates(true)
         else setNotice('Could not load dashboard. ' + (error as Error).message)
       }
     } finally {
@@ -504,7 +505,8 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                   variant="ghost"
                   size="icon"
                   aria-label="Refresh now"
-                  title="Refresh now"
+                  data-updates={hasUpdates || undefined}
+                  title={hasUpdates ? 'New data available. Refresh now' : 'Refresh now'}
                   onClick={() => void refresh()}
                 >
                   <RefreshCw />
@@ -514,6 +516,9 @@ export default function DashboardView({ timezone, connection, header, onInspect,
               </div>
             </div>
           )}
+          <span className="sr-only" role="status">
+            {hasUpdates ? 'New data available. Refresh now to update this view.' : ''}
+          </span>
           {notice ? (
             <div role="alert">
               {notice}{' '}
@@ -644,7 +649,7 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                         timezone={timezone}
                         request={view.request}
                         onInspect={onInspect}
-                        onConflict={conflict}
+                        onConflict={() => setHasUpdates(true)}
                       >
                         {title}
                       </DashboardRankings>

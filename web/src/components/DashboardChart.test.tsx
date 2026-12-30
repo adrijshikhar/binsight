@@ -63,6 +63,25 @@ function props() {
   }
 }
 describe('DashboardChart', () => {
+  it('zooms a reverse drag across clipped buckets without pinning, and cancels on Escape', () => {
+    const p = props()
+    render(<DashboardChart {...p} />)
+    const plot = screen.getByRole('slider')
+    plot.setPointerCapture = vi.fn()
+    vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 230, 120))
+    const pointer = { isPrimary: true, button: 0, pointerId: 1 }
+    for (const cancel of [true, false]) {
+      fireEvent.pointerDown(plot, { ...pointer, clientX: 110 })
+      fireEvent.pointerMove(plot, { ...pointer, clientX: 4 })
+      expect(p.onPreview).toHaveBeenLastCalledWith({ start: 73927, end: 73940 })
+      if (cancel) fireEvent.keyDown(plot, { key: 'Escape' })
+      fireEvent.pointerUp(plot, { ...pointer, clientX: 4 })
+      fireEvent.click(plot, { clientX: 4 })
+      expect(p.onZoom).toHaveBeenCalledTimes(cancel ? 0 : 1)
+    }
+    expect(p.onZoom).toHaveBeenCalledWith({ start: 73927, end: 73940 })
+    expect(p.onPin).not.toHaveBeenCalled()
+  })
   it('uses clipped half-open intervals for keyboard and pointer inspection', () => {
     const p = props()
     render(<DashboardChart {...p} />)
