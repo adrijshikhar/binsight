@@ -21,7 +21,7 @@ export function useIndexedRows<T>(
       file: fileId,
       rows: previous?.file === fileId ? previous.rows : [],
       error: '',
-      loading: true,
+      loading: previous?.file !== fileId || previous.loading || !!previous.error,
     }))
     load(fileId, () => current)
       .then((rows) => {

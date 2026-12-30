@@ -1,7 +1,7 @@
 // Run after make build. Use the installed Chrome or set BINSIGHT_BROWSER=chromium.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, copyFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, copyFile, rm, readFile, writeFile, appendFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
@@ -262,6 +262,47 @@ try {
   assert.equal(await picker.getByRole('checkbox').count(), 65)
   assert.ok(await button('Clear selection').isVisible())
   console.log('Passed recovery with 65 sources')
+
+  await live.close()
+  const bytes = await readFile('../samples/' + sample)
+  const growing = join(dir, 'files', 'growing.binlog')
+  const boundary = 5135 // Committed ALTER, before the final TRUNCATE transaction.
+  await writeFile(growing, bytes.subarray(0, boundary))
+  const overview = await browser.newPage()
+  await overview.goto(origin)
+  const id = await overview.waitForFunction(async () => {
+    const files = await (await fetch('/api/files')).json()
+    return files.find((file) => file.path.endsWith('/growing.binlog') && file.findings_status === 'ready')?.id
+  })
+  const fileUrl = origin + '/?file=' + (await id.jsonValue())
+  await overview.goto(fileUrl)
+  const findings = await browser.newPage()
+  await findings.goto(fileUrl + '&tab=anomalies')
+  const slider = overview.getByRole('slider', { name: 'Event sequence' })
+  await slider.press('ArrowRight')
+  const selected = await slider.getAttribute('aria-valuenow')
+  await findings.locator('[data-finding-event="4984"]').waitFor()
+  for (const page of [overview, findings]) {
+    await page.waitForFunction(
+      () =>
+        !document.querySelector('.workspace-content [data-slot=skeleton]') &&
+        !document.body.innerText.includes('Checking findings'),
+    )
+    await page.evaluate(() => {
+      const root = document.querySelector('.workspace-content')
+      window.blanked = false
+      new MutationObserver(() => {
+        if (root.querySelector('[data-slot=skeleton]') || /Checking findings|Loading findings/.test(root.innerText))
+          window.blanked = true
+      }).observe(root, { subtree: true, childList: true, characterData: true })
+    })
+  }
+  await appendFile(growing, bytes.subarray(boundary))
+  await findings.locator('[data-finding-event="5212"]').waitFor()
+  await overview.getByRole('button', { name: 'Open event 5212' }).first().waitFor()
+  assert.equal(await slider.getAttribute('aria-valuenow'), selected)
+  for (const page of [overview, findings]) assert.equal(await page.evaluate(() => window.blanked), false)
+  console.log('Passed live append without blanking Overview or Anomalies')
 } finally {
   await browser?.close()
   if (server?.pid && server.exitCode === null) {

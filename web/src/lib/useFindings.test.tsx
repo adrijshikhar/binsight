@@ -31,6 +31,19 @@ describe('shared findings', () => {
     fetch.mockRestore()
   })
 
+  it('never carries a confirmed snapshot into a different file during detection', async () => {
+    const finding = { id: 1, file_id: 1, severity: 'high', event_pos: 5212 } as Anomaly
+    const fetch = vi.spyOn(api, 'findings').mockResolvedValueOnce({ status: 'ready', version: 'v1', values: [finding] })
+    const { result, rerender } = renderHook((file: number) => useFindings(file, 0, 0, true, 'v1', file === 2), {
+      initialProps: 1,
+    })
+    await waitFor(() => expect(result.current.findings).toEqual([finding]))
+    rerender(2)
+    expect(result.current.state.status).toBe('loading')
+    expect(result.current.findings).toEqual([])
+    fetch.mockRestore()
+  })
+
   it('labels failed refreshes stale and clears old evidence on a rebuild', async () => {
     const finding = { id: 1, file_id: 1, severity: 'high', event_pos: 5212 } as Anomaly
     const fetch = vi

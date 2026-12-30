@@ -212,8 +212,8 @@ export default function AnomaliesView({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {anomalies.map((a) => (
-                <TableRow key={a.id} data-severity={a.severity}>
+              {anomalies.map((a, index) => (
+                <TableRow key={`${a.detector}:${a.event_pos}:${a.txn_id}:${index}`} data-severity={a.severity}>
                   <TableCell>
                     <Badge variant={severityToBadgeVariant(a.severity)} size="sm" data-severity={a.severity}>
                       {a.severity === 'low' ? <CircleAlert /> : <TriangleAlert />}

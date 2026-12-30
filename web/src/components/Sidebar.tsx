@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { createStreamStore } from '../lib/sse'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   Braces,
   Database,
@@ -16,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { fmtBytes } from '../lib/format'
-import type { BinlogFile, FindingsStatus, StreamStatus } from '../lib/types'
+import type { BinlogFile, FindingsStatus } from '../lib/types'
 
 const VIEWS = [
   { id: 'dashboard', label: 'Dashboards', icon: LayoutDashboard },
@@ -97,7 +98,7 @@ export interface SidebarProps {
   onSelect: (id: number) => void
   onSettings?: () => void
   onArchitecture?: () => void
-  streamStatus?: StreamStatus
+  stream: ReturnType<typeof createStreamStore>
   indexConnection?: 'connecting' | 'connected' | 'reconnecting'
   findingsState?: FindingsStatus
   findingsCount?: number
@@ -114,7 +115,7 @@ export default function Sidebar({
   onToggle,
   onSelect,
   onSettings,
-  streamStatus,
+  stream,
   indexConnection,
   findingsState,
   findingsCount,
@@ -243,26 +244,7 @@ export default function Sidebar({
           )
         })}
       </div>
-      {streamStatus && streamStatus.state !== 'disabled' && (
-        <div className="workspace-stream-status">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Badge
-                  variant={streamStatus.state === 'error' ? 'error' : 'secondary'}
-                  role="status"
-                  aria-label={'Stream: ' + streamStatus.state}
-                />
-              }
-            >
-              {collapsed ? <Radio size={14} /> : streamStatus.state}
-            </TooltipTrigger>
-            <TooltipPopup side="right">
-              {'Stream: ' + streamStatus.state + ' (' + (streamStatus.file || 'no file') + ':' + streamStatus.pos + ')'}
-            </TooltipPopup>
-          </Tooltip>
-        </div>
-      )}
+      <StreamIndicator stream={stream} collapsed={collapsed} />
       {onSettings && (
         <div className="workspace-rail-footer">
           <Tooltip disabled={!collapsed}>
@@ -289,6 +271,31 @@ export default function Sidebar({
           <span className={collapsed ? 'sr-only' : undefined}>{'Index updates ' + indexConnection}</span>
         </div>
       )}
+    </div>
+  )
+}
+
+function StreamIndicator({ stream, collapsed }: Pick<SidebarProps, 'stream' | 'collapsed'>) {
+  const streamStatus = useSyncExternalStore(stream.subscribe, stream.getSnapshot)
+  if (!streamStatus || streamStatus.state === 'disabled') return null
+  return (
+    <div className="workspace-stream-status">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Badge
+              variant={streamStatus.state === 'error' ? 'error' : 'secondary'}
+              role="status"
+              aria-label={'Stream: ' + streamStatus.state}
+            />
+          }
+        >
+          {collapsed ? <Radio size={14} /> : streamStatus.state}
+        </TooltipTrigger>
+        <TooltipPopup side="right">
+          {'Stream: ' + streamStatus.state + ' (' + (streamStatus.file || 'no file') + ':' + streamStatus.pos + ')'}
+        </TooltipPopup>
+      </Tooltip>
     </div>
   )
 }

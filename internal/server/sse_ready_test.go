@@ -98,7 +98,7 @@ func TestThresholdChangeAfterIndexDoneSupersedesSlowRule(t *testing.T) {
 	for len(notifications) > 0 {
 		signals += <-notifications
 	}
-	if !strings.Contains(signals, "index_done") || strings.Contains(signals, "anomalies_done") {
+	if !strings.Contains(signals, `"append":true`) || !strings.Contains(signals, "index_done") || strings.Contains(signals, "anomalies_done") {
 		t.Fatalf("premature completion: %s", signals)
 	}
 	pending, err := s.ReadFindings(t.Context(), f.ID, "")

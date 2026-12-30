@@ -127,6 +127,50 @@ describe('App - AppShell + tab routing', () => {
     expect(await screen.findByText('No anomalies detected for this file.')).toBeTruthy()
   })
 
+  it('keeps findings and focus through an append and resets them on a full scan', async () => {
+    window.history.replaceState(null, '', '/?file=1&tab=anomalies')
+    const file = { id: 1, path: '/data/bin', state: 'ready', index_revision: 1, findings_version: 'v1' } as BinlogFile
+    const finding = {
+      id: 1,
+      file_id: 1,
+      detector: 'ddl',
+      severity: 'high' as const,
+      event_pos: 5212,
+      metric: 0,
+      threshold: 0,
+      message: 'DDL',
+      detail_json: '{}',
+    }
+    vi.mocked(api.files).mockResolvedValue([file])
+    vi.mocked(api.findings).mockResolvedValueOnce({ status: 'ready', version: 'v1', values: [finding] })
+    await renderApp()
+    const button = await screen.findByRole('button', { name: '@ 5212' })
+    button.focus()
+    const emit = (type: string, append = false) =>
+      act(async () => {
+        MockEventSource.active.onmessage?.(
+          new MessageEvent('message', { data: JSON.stringify({ type, file_id: 1, append }) }),
+        )
+      })
+    await emit('index_start', true)
+    expect(document.activeElement).toBe(button)
+    vi.mocked(api.files).mockResolvedValue([{ ...file, findings_version: 'v2', findings_status: 'loading' }])
+    await emit('index_done')
+    await emit('anomalies_loading')
+    expect(document.activeElement).toBe(button)
+    vi.mocked(api.files).mockResolvedValue([{ ...file, findings_version: 'v2', findings_status: 'ready' }])
+    vi.mocked(api.findings).mockResolvedValueOnce({
+      status: 'ready',
+      version: 'v2',
+      values: [{ ...finding, id: 2, message: 'Updated' }],
+    })
+    await emit('anomalies_done')
+    expect(await screen.findByText('Updated')).toBeTruthy()
+    expect(document.activeElement).toBe(button)
+    await emit('index_start')
+    expect(button.isConnected).toBe(false)
+  })
+
   it('recovers a missed detection failure on reconnect and keeps prior results dated', async () => {
     window.history.replaceState(null, '', '/?file=1&tab=anomalies')
     const file = { id: 1, path: '/data/mysql-bin.000001', state: 'ready', size: 80, magic_ok: true } as BinlogFile

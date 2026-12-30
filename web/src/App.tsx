@@ -14,7 +14,7 @@ import type { BinlogFile, EventRow, Settings, Severity, StreamStatus, Txn } from
 import Sidebar, { type WorkspaceView } from './components/Sidebar'
 import { emptyFilters, type Filters } from './components/FilterBar'
 import { buildUrlState, readUrlState, writeUrlState, pushUrlState, type UrlState } from './lib/url'
-import { SSEContext, type IndexEvent } from './lib/sse'
+import { createStreamStore, SSEContext, type IndexEvent } from './lib/sse'
 import {
   loadPrefs,
   savePrefs,
@@ -249,7 +249,7 @@ export default function App() {
   const [filesErr, setFilesErr] = useState('')
   const [lastIndexEvent, setLastIndexEvent] = useState<IndexEvent | null>(null)
   const [completedIndex, setCompletedIndex] = useState<IndexEvent | null>(null)
-  const [streamStatus, setStreamStatus] = useState<StreamStatus | null>(null)
+  const [stream] = useState(createStreamStore)
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'reconnecting'>('connecting')
   const [txnSnapshot, setTxnSnapshot] = useState<{
     file: number
@@ -342,6 +342,7 @@ export default function App() {
   const request = useRef(0)
   const fileListRequest = useRef(0)
   const availableFiles = useRef<BinlogFile[] | null>(null)
+  const appending = useRef(new Set<number>())
   const readyFiles = useRef(new Map<number, BinlogFile>())
   const knownTransactions = useRef(new Map<number, { revision: number; byId: Map<number, Txn> }>())
   const rebuiltTransactions = useRef(new Map<number, TransactionAliases[]>())
@@ -410,6 +411,12 @@ export default function App() {
         if (requestId !== fileListRequest.current) return
         const fid = fileIdRef.current
         const previousFile = availableFiles.current?.find((item) => item.id === fid)
+        // Keep the published prefix while the server stages an append.
+        next = next.map((item) =>
+          item.state === 'indexing' && appending.current.has(item.id)
+            ? (readyFiles.current.get(item.id) ?? item)
+            : item,
+        )
         const rebuilt: number[] = []
         for (const item of next) {
           if (item.state !== 'ready') continue
@@ -424,7 +431,6 @@ export default function App() {
           ) {
             const seq = ++indexSequence.current
             pendingIndexEvent.current = { type: 'index_done', file_id: fid, seq }
-            setOverviewRevisions((revisions) => ({ ...revisions, [fid]: seq }))
           }
           readyFiles.current.set(item.id, item)
         }
@@ -444,6 +450,8 @@ export default function App() {
         setFiles(next)
         if (pendingIndexEvent.current) {
           setLastIndexEvent(pendingIndexEvent.current)
+          const { file_id, seq } = pendingIndexEvent.current
+          setOverviewRevisions((revisions) => ({ ...revisions, [file_id]: seq }))
           setCompletedIndex(pendingIndexEvent.current)
           pendingIndexEvent.current = null
         }
@@ -482,19 +490,26 @@ export default function App() {
       setConnection('connected')
     }
     source.onerror = () => {
+      appending.current.clear()
       reconnecting = true
       setConnection('reconnecting')
     }
     source.onmessage = (event) => {
       setConnection('connected')
-      clearTimeout(timer)
-      timer = setTimeout(refreshFiles, 750)
       try {
         const message = JSON.parse(event.data)
         if (message?.type === 'stream_status' && typeof message.status?.state === 'string') {
-          setStreamStatus(message.status as StreamStatus)
+          stream.publish(message.status as StreamStatus)
         } else if (typeof message?.file_id === 'number' && typeof message.type === 'string') {
           const fileId = message.file_id
+          if (message.type === 'index_start' && message.append === true) {
+            appending.current.add(fileId)
+            return
+          }
+          if (['index_start', 'index_done', 'index_error'].includes(message.type)) appending.current.delete(fileId)
+          if (message.type === 'index_progress') return
+          clearTimeout(timer)
+          timer = setTimeout(refreshFiles, 750)
           const revision = ++indexSequence.current
           const indexEvent = { type: message.type, file_id: fileId, seq: revision }
           // Block old transaction IDs immediately, even if a pre-index poll is still in flight.
@@ -512,7 +527,7 @@ export default function App() {
           } else {
             setLastIndexEvent(indexEvent)
           }
-          if (message.type === 'index_done' || message.type === 'index_error') {
+          if (message.type === 'index_error') {
             setOverviewRevisions((revisions) => ({ ...revisions, [fileId]: revision }))
           }
         }
@@ -524,7 +539,7 @@ export default function App() {
     const pollStream = () =>
       api
         .streamStatus()
-        .then(setStreamStatus)
+        .then(stream.publish)
         .catch(() => {})
     pollStream()
     const streamPoll = setInterval(pollStream, 10000)
@@ -534,7 +549,7 @@ export default function App() {
       clearInterval(filesPoll)
       clearInterval(streamPoll)
     }
-  }, [refreshFiles])
+  }, [refreshFiles, stream])
 
   const indexDataRevision = completedIndex?.file_id === fileId ? completedIndex.seq : 0
   const txnFiltersBlocked = txnIds.length > 0 && txnFilterRevision.current < rebuiltRevision
@@ -548,6 +563,7 @@ export default function App() {
     rebuiltRevision * 2 + (rebuilding ? 1 : 0),
     !!file && !rebuilding,
     file?.findings_version,
+    file?.findings_status === 'loading',
   )
   useEffect(() => {
     if (rebuilding) {
@@ -560,7 +576,8 @@ export default function App() {
     setTxnSnapshot((previous) => ({
       ...identity,
       values: previous?.file === fileId && previous.revision === rebuiltRevision ? previous.values : [],
-      loading: true,
+      loading:
+        previous?.file !== fileId || previous.revision !== rebuiltRevision || previous.loading || !!previous.error,
       error: '',
     }))
     api
@@ -1141,7 +1158,7 @@ export default function App() {
               setSettingsSection('decoding')
               setSettingsOpen(true)
             }}
-            streamStatus={streamStatus ?? undefined}
+            stream={stream}
             indexConnection={connection}
           />
           {!railCollapsed && (
@@ -1323,6 +1340,7 @@ export default function App() {
               <div className="workspace-content">
                 {tab === 'overview' && file && (
                   <OverviewView
+                    key={`${file.id}:${rebuiltRevision}`}
                     file={file}
                     timezone={timezone}
                     indexRevision={overviewRevisions[file.id]}

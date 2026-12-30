@@ -213,7 +213,7 @@ func (srv *Server) scanAndIndex(writePath string) (scanErr error) {
 		if err := srv.store.UpsertFile(f); err != nil {
 			return err
 		}
-		srv.broadcast(fmt.Sprintf(`{"type":"index_start","file_id":%d}`, f.ID))
+		srv.broadcast(fmt.Sprintf(`{"type":"index_start","file_id":%d,"append":%t}`, f.ID, canAppend))
 		ix := indexer.New(srv.store, dec)
 		cb := func(fileID, n int64, pos uint64) {
 			srv.broadcast(fmt.Sprintf(`{"type":"index_progress","file_id":%d,"events":%d,"pos":%d}`, fileID, n, pos))
@@ -227,6 +227,9 @@ func (srv *Server) scanAndIndex(writePath string) (scanErr error) {
 			}
 		}
 		if !appended {
+			if canAppend {
+				srv.broadcast(fmt.Sprintf(`{"type":"index_start","file_id":%d}`, f.ID))
+			}
 			if err := ix.IndexFile(context.Background(), f, cb); err != nil {
 				log.Printf("index %s failed: %v", f.Path, err)
 				if explicit {

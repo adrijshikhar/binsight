@@ -5,25 +5,25 @@ import type { Anomaly, FindingsStatus } from './types'
 type Data = { file: number; revision: number; indexRevision: number; values: Anomaly[] } & FindingsStatus
 const empty: Anomaly[] = []
 
-export function useFindings(file: number, indexRevision = 0, revision = 0, enabled = true, version?: string) {
+export function useFindings(
+  file: number,
+  indexRevision = 0,
+  revision = 0,
+  enabled = true,
+  version?: string,
+  detecting = false,
+) {
   const [data, setData] = useState<Data | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (!enabled || !file) return
+    if (!enabled || !file || detecting) return
     let active = true
     const request = { file, revision, indexRevision, version }
-    setData((previous) =>
-      previous?.file === file &&
-      previous.revision === revision &&
-      (!version || previous.version === version) &&
-      previous.values.length
-        ? { ...previous, indexRevision, status: 'stale', error: undefined }
-        : { ...request, values: empty, status: 'loading' },
-    )
     api
       .findings(file)
       .then((result) => {
         if (!active) return
+        if (result.status === 'loading') return
         if (version && result.version !== version) {
           throw new Error('Findings changed while loading. Refreshing the file list…')
         }
@@ -31,28 +31,27 @@ export function useFindings(file: number, indexRevision = 0, revision = 0, enabl
         setData({
           ...request,
           ...result,
-          values: result.status === 'loading' || result.status === 'error' ? empty : result.values,
+          values: result.status === 'error' ? empty : result.values,
         })
       })
       .catch((error: unknown) => {
         if (!active) return
         const message = error instanceof Error ? error.message : String(error)
         setData((previous) =>
-          previous?.status === 'stale'
-            ? { ...previous, error: message }
+          previous?.file === file && previous.revision === revision && previous.values.length
+            ? { ...previous, status: 'stale', error: message }
             : { ...request, values: empty, status: 'error', error: message },
         )
       })
     return () => {
       active = false
     }
-  }, [enabled, file, indexRevision, revision, attempt, version])
+  }, [enabled, file, indexRevision, revision, attempt, version, detecting])
   const current =
     enabled &&
     data?.file === file &&
     data.revision === revision &&
-    data.indexRevision === indexRevision &&
-    (!version || data.version === version)
+    (data.status !== 'error' || (data.indexRevision === indexRevision && (!version || data.version === version)))
   const state: FindingsStatus = current ? data : { status: 'loading' }
   return { findings: current ? data.values : empty, state, retry: () => setAttempt((value) => value + 1) }
 }

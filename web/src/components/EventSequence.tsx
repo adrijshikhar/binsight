@@ -126,7 +126,6 @@ export interface SequenceSelection {
 export function EventSequence({
   fileId,
   indexRevision = 0,
-  indexedAt,
   onOpenEvent,
   onOpenTxn,
   onTransactions,
@@ -135,7 +134,6 @@ export function EventSequence({
 }: {
   fileId: number
   indexRevision?: number
-  indexedAt?: string
   onOpenEvent: (position: number, selection: SequenceSelection) => void
   onOpenTxn?: (id: number) => void
   onTransactions?: (transactions: Txn[]) => void
@@ -157,12 +155,10 @@ export function EventSequence({
   const retryRef = useRef<HTMLButtonElement>(null)
   const pagingFocus = useRef(false)
   const inspection = useRef(restore)
-  const previousFile = useRef({ fileId, indexRevision, indexedAt })
+  const loadedCursor = useRef<number | undefined>(undefined)
   const cursor = cursors[cursors.length - 1]
   useEffect(() => {
     let cancelled = false
-    setTransactions([])
-    onTransactions?.([])
     api
       .txns(fileId)
       .then((value) => {
@@ -174,22 +170,15 @@ export function EventSequence({
     return () => {
       cancelled = true
     }
-  }, [fileId, indexRevision, indexedAt, onTransactions])
-  useEffect(() => {
-    const previous = previousFile.current
-    previousFile.current = { fileId, indexRevision, indexedAt }
-    if (previous.fileId === fileId && previous.indexRevision === indexRevision && previous.indexedAt === indexedAt)
-      return
-    inspection.current = undefined
-    setCursors([0])
-    setIndex(0)
-  }, [fileId, indexRevision, indexedAt])
+  }, [fileId, indexRevision, onTransactions])
   useEffect(() => {
     let cancelled = false
-    setPage(null)
+    if (loadedCursor.current !== cursor) {
+      setPage(null)
+      setPinned(false)
+      setShowHint(true)
+    }
     setError('')
-    setPinned(false)
-    setShowHint(true)
     api
       .events({ file: fileId, limit: 500, cursor })
       .then((result) => {
@@ -210,7 +199,9 @@ export function EventSequence({
             pagingFocus.current = true
           }
           setPage(result)
-          setIndex(Math.max(0, restoredIndex))
+          if (loadedCursor.current !== cursor) setIndex(Math.max(0, restoredIndex))
+          else setIndex((i) => Math.min(i, Math.max(0, result.events.length - 1)))
+          loadedCursor.current = cursor
         }
       })
       .catch((reason: unknown) => {
@@ -219,7 +210,7 @@ export function EventSequence({
     return () => {
       cancelled = true
     }
-  }, [fileId, cursor, retry, indexRevision, indexedAt])
+  }, [fileId, cursor, retry, indexRevision])
   useLayoutEffect(() => {
     const chart = chartRef.current
     if (!chart) return

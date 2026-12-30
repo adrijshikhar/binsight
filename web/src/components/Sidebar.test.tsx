@@ -3,7 +3,8 @@ import React from 'react'
 import { render, screen, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import Sidebar from './Sidebar'
-import type { BinlogFile, StreamStatus } from '../lib/types'
+import { createStreamStore } from '../lib/sse'
+import type { BinlogFile } from '../lib/types'
 
 // Mock the api module so TypeBreakdown's fetch doesn't fire real requests.
 vi.mock('../lib/api', () => ({
@@ -43,7 +44,7 @@ function defaultProps() {
     onArchitecture: vi.fn(),
     collapsed: false,
     onToggle: vi.fn(),
-    streamStatus: undefined as StreamStatus | undefined,
+    stream: createStreamStore(),
   }
 }
 
@@ -151,13 +152,13 @@ describe('Sidebar - expanded', () => {
 
   it('shows stream chip for a non-disabled stream status', async () => {
     const props = defaultProps()
-    props.streamStatus = {
+    props.stream.publish({
       state: 'streaming',
       file: 'mysql-bin.000001',
       pos: 1234,
       last_event_ts: 0,
       skipped_events: 0,
-    }
+    })
     await act(async () => {
       wrap(<Sidebar {...props} />)
     })
@@ -166,13 +167,13 @@ describe('Sidebar - expanded', () => {
 
   it('does NOT show stream chip when status is disabled', async () => {
     const props = defaultProps()
-    props.streamStatus = {
+    props.stream.publish({
       state: 'disabled',
       file: '',
       pos: 0,
       last_event_ts: 0,
       skipped_events: 0,
-    }
+    })
     await act(async () => {
       wrap(<Sidebar {...props} />)
     })

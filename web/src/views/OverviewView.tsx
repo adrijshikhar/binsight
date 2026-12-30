@@ -142,10 +142,6 @@ export default function OverviewView({
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
-    setCounts([])
-    setMetrics(null)
-    setErr('')
     Promise.all([api.typeCounts(file.id), api.metrics(file.id)])
       .then(([c, m]) => {
         if (cancelled) return
@@ -162,7 +158,7 @@ export default function OverviewView({
     return () => {
       cancelled = true
     }
-  }, [file.id, file.state, file.indexed_at, indexRevision, retryKey])
+  }, [file.id, indexRevision, retryKey])
 
   const totalEvents = counts.reduce((n, c) => n + c.count, 0)
   const ordinals = useMemo(() => transactionOrdinals(transactions, file.id), [transactions, file.id])
@@ -319,7 +315,7 @@ export default function OverviewView({
         )}
         {orderedFindings.slice(0, 4).map((anomaly, index) => (
           <div
-            key={anomaly.id}
+            key={`${anomaly.detector}:${anomaly.event_pos}:${anomaly.txn_id}:${index}`}
             className="overview-finding"
             data-primary={index === 0 || undefined}
             data-severity={anomaly.severity}
@@ -348,7 +344,6 @@ export default function OverviewView({
         key={file.id}
         fileId={file.id}
         indexRevision={indexRevision}
-        indexedAt={file.indexed_at}
         onOpenEvent={onOpenChartEvent ?? onOpenEvent}
         restore={chartRestore}
         onOpenTxn={onOpenTxn}
