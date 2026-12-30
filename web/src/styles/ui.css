@@ -2958,8 +2958,35 @@ body,
 .event-sequence-selection .data-text {
   color: var(--foreground-secondary);
 }
-.event-sequence-selection [data-slot='button'] {
+.event-sequence-selection > [data-slot='button'] {
+  color: var(--brand-foreground);
+}
+.event-paging,
+.findings-heading,
+.findings-stale {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.event-paging {
   margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.event-paging span {
+  margin-inline-end: 4px;
+}
+.findings-heading,
+.findings-stale {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.findings-stale {
+  color: var(--warning-foreground);
+  overflow-wrap: anywhere;
+}
+.findings-stale time {
+  color: var(--muted-foreground);
 }
 
 .overview-summary-grid {

@@ -185,14 +185,14 @@ export default function OverviewView({
       metrics ? `${metrics.decode.full.toLocaleString()} / ${metrics.events.toLocaleString()}` : 'Unknown',
     ],
   ]
+  const dateTime = new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+    timeZone: timezone === 'utc' ? 'UTC' : undefined,
+  })
   const firstEvent =
-    metrics && metrics.events > 0 && metrics.first_ts > 0
-      ? new Intl.DateTimeFormat('en-GB', {
-          dateStyle: 'medium',
-          timeStyle: 'medium',
-          timeZone: timezone === 'utc' ? 'UTC' : undefined,
-        }).format(metrics.first_ts * 1000)
-      : ''
+    metrics && metrics.events > 0 && metrics.first_ts > 0 ? dateTime.format(metrics.first_ts * 1000) : ''
+  const updated = Date.parse(findingsState.updated_at ?? '')
   const mutationsTotal = counts.reduce((n, c) => n + (ROW_TYPES.has(c.type_name) ? c.rows_total : 0), 0)
 
   const knownFindings =
@@ -261,10 +261,29 @@ export default function OverviewView({
 
       <section className="overview-findings" aria-label="File findings">
         <div className="event-sequence-heading">
-          <h2 className="section-heading">
-            Anomalies{' '}
-            {findingsState.status === 'ready' && orderedFindings.length > 0 && <span>{orderedFindings.length}</span>}
-          </h2>
+          <div className="findings-heading">
+            <h2 className="section-heading">
+              Anomalies{' '}
+              {findingsState.status === 'ready' && orderedFindings.length > 0 && <span>{orderedFindings.length}</span>}
+            </h2>
+            {findingsState.status === 'stale' && (
+              <div className="findings-stale" role="status">
+                <TriangleAlert size={14} aria-hidden="true" />
+                Out of date
+                {Number.isFinite(updated) && (
+                  <time dateTime={findingsState.updated_at}>
+                    Last checked {dateTime.format(updated)} {timezone === 'utc' ? 'UTC' : 'local time'}
+                  </time>
+                )}
+                {findingsState.error && <span>{findingsState.error}</span>}
+                {onRetryFindings && (
+                  <Button variant="ghost" onClick={onRetryFindings}>
+                    Retry
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
           {orderedFindings.length > 0 && (
             <div className="overview-findings-actions">
               <span className="overview-metadata data-text">
@@ -283,9 +302,7 @@ export default function OverviewView({
             <span>No anomalies detected in this binlog.</span>
           </Alert>
         )}
-        {(findingsState.status === 'error' ||
-          findingsState.status === 'stale' ||
-          findingsState.status === 'partial') && (
+        {(findingsState.status === 'error' || findingsState.status === 'partial') && (
           <Alert variant={findingsState.status === 'error' ? 'error' : 'warning'} role="status">
             <TriangleAlert aria-hidden="true" />
             <AlertTitle>
@@ -293,15 +310,15 @@ export default function OverviewView({
                 ? anomalies.length
                   ? `Partial results · ${anomalies.length}`
                   : 'Partial results'
-                : findingsState.status === 'error'
-                  ? 'Findings unavailable'
-                  : 'Previously loaded findings'}
+                : 'Findings unavailable'}
             </AlertTitle>
             <AlertDescription>
-              {findingsState.status === 'stale' && 'These findings may be out of date. '}
               {findingsState.error || (findingsState.status === 'error' && 'Could not read findings for this file.')}
-              {findingsState.updated_at && (
-                <time dateTime={findingsState.updated_at}> · {findingsState.updated_at}</time>
+              {Number.isFinite(updated) && (
+                <time dateTime={findingsState.updated_at}>
+                  {' '}
+                  · {dateTime.format(updated)} {timezone === 'utc' ? 'UTC' : 'local time'}
+                </time>
               )}
             </AlertDescription>
             {onRetryFindings && (findingsState.status === 'error' || findingsState.error) && (

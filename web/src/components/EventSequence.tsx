@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Info, TriangleAlert } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ArrowRight, Info, TriangleAlert } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, XAxis, YAxis } from 'recharts'
 import { Button } from './ui/button'
 import { Skeleton } from './ui/skeleton'
@@ -302,9 +302,8 @@ export function EventSequence({
       dataExpanded,
     })
   const labels = offsetTicks(offsets, plotWidth, digits, showHint ? index : undefined)
-  const hasNext = Boolean(
-    page.next_cursor && page.next_cursor !== cursor && page.total > (cursors.length - 1) * 500 + events.length,
-  )
+  const start = (cursors.length - 1) * 500
+  const hasNext = Boolean(page.next_cursor && page.next_cursor !== cursor && page.total > start + events.length)
   const hasPages = cursors.length > 1 || hasNext
   return (
     <section className="event-sequence">
@@ -403,41 +402,49 @@ export function EventSequence({
             </>
           )}
         </span>
-        <Button data-labeled variant="outline" onClick={() => inspect(selected.pos)}>
-          Open event {selected.pos}
+        <Button
+          data-labeled
+          variant="ghost"
+          className="text-brand-foreground"
+          aria-label={`Open event ${selected.pos}`}
+          onClick={() => inspect(selected.pos)}
+        >
+          Open event <ArrowRight aria-hidden="true" />
         </Button>
-      </div>
-      {hasPages && (
-        <div className="event-sequence-heading">
-          <span>
-            {page.total.toLocaleString()} {page.total === 1 ? 'event' : 'events'} total
-          </span>
-          <span>
+        {hasPages && (
+          <nav className="event-paging" aria-label="Event pages">
+            <span>
+              {(start + 1).toLocaleString()}–{(start + events.length).toLocaleString()} of {page.total.toLocaleString()}
+            </span>
             <Button
-              data-labeled
-              variant="outline"
+              size="icon"
+              variant="ghost"
+              aria-label="Previous page"
+              title="Previous page"
               disabled={cursors.length === 1}
               onClick={() => {
                 pagingFocus.current = true
                 setCursors((old) => old.slice(0, -1))
               }}
             >
-              Previous
-            </Button>{' '}
+              <ChevronLeft aria-hidden="true" />
+            </Button>
             <Button
-              data-labeled
-              variant="outline"
+              size="icon"
+              variant="ghost"
+              aria-label="Next page"
+              title="Next page"
               disabled={!hasNext}
               onClick={() => {
                 pagingFocus.current = true
                 setCursors((old) => [...old, page.next_cursor])
               }}
             >
-              Next
+              <ChevronRight aria-hidden="true" />
             </Button>
-          </span>
-        </div>
-      )}
+          </nav>
+        )}
+      </div>
       <details open={dataExpanded} onToggle={(event) => setDataExpanded(event.currentTarget.open)}>
         <summary>View event data</summary>
         {dataExpanded && (

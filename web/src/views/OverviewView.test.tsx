@@ -363,13 +363,13 @@ describe('OverviewView', () => {
         findingsState={{ status: 'stale', error: 'offline', updated_at: '2026-12-28T11:25:00Z' }}
       />,
     )
-    expect(screen.getByText(/2026-12-28/)).toBeTruthy()
-    expect(screen.getByText('Previously loaded findings')).toBeTruthy()
+    expect(screen.getByText(/Last checked 28 Dec 2026, 11:25:00 UTC/)).toBeTruthy()
+    expect(screen.getByText('Out of date')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Open event 5212' })).toBeTruthy()
     rerender(<OverviewView {...props} findingsState={{ status: 'ready' }} />)
     expect(screen.getByText('No anomalies detected in this binlog.')).toBeTruthy()
     rerender(<OverviewView {...props} anomalies={[anomaly]} findingsState={{ status: 'ready' }} />)
-    expect(screen.queryByText('Previously loaded findings')).toBeNull()
+    expect(screen.queryByText('Out of date')).toBeNull()
     expect(screen.getByText('high')).toBeTruthy()
   })
 

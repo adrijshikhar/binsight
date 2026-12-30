@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from 'react'
 import { ChevronDown, Copy, GripVertical, Pencil, Plus, SlidersHorizontal, Undo2, X } from 'lucide-react'
 import { apiUrl } from '../lib/apiUrl'
 import type { DashboardDefinition, Metric, PanelSpec, Source } from '../lib/dashboard'
@@ -125,9 +125,12 @@ export function useDashboardEditor({ definition, defaults, sources, onChange, gu
       guard.current = undefined
     }
   })
+  useLayoutEffect(() => {
+    if (selected) panelTitle.current?.focus()
+  }, [selected])
   function show(id: string) {
-    select(id)
-    requestAnimationFrame(() => panelTitle.current?.focus())
+    if (selected === id) panelTitle.current?.focus()
+    else select(id)
   }
   function closeSettings() {
     select(undefined)
