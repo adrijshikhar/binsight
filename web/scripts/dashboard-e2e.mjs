@@ -58,6 +58,13 @@ try {
         { dark: '#141516', midnight: '#010102', light: '#f5f7fb' }[theme],
       )
       const nav = page.getByRole('navigation', { name: 'Views' })
+      const columns = (row) =>
+        row.evaluate((element) => {
+          const icon = element.querySelector('svg').getBoundingClientRect()
+          const label = element.querySelector('span')
+          return [icon.x, icon.width, label?.getBoundingClientRect().x]
+        })
+      assert.deepEqual(await columns(button('Settings')), await columns(nav.getByRole('link', { name: 'Dashboards' })))
       const layout = () =>
         page.locator('.workspace-views a,.workspace-file-entry').evaluateAll((items) =>
           items.map((item) => {

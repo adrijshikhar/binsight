@@ -912,12 +912,12 @@ body,
 }
 
 @media (min-width: 40rem) {
-  :is(
-    [data-labeled],
-    .action-button,
-    .workspace-rail[data-collapsed='false'] .workspace-settings-button,
-    [data-slot='select-trigger']
-  ):not(.investigation-position, .data-text, .data-meta, .tabular-nums) {
+  :is([data-labeled], .action-button, [data-slot='select-trigger']):not(
+    .investigation-position,
+    .data-text,
+    .data-meta,
+    .tabular-nums
+  ) {
     font: 500 0.8125rem/1.25rem var(--font-sans);
     -webkit-font-smoothing: antialiased;
 
@@ -1895,6 +1895,7 @@ body,
   border-bottom: 1px solid var(--border);
   margin-bottom: 4px;
 }
+.workspace-rail[data-collapsed='false'] .workspace-settings-button,
 .workspace-views a {
   display: flex;
   align-items: center;
@@ -2089,9 +2090,8 @@ body,
   width: 100%;
   justify-content: flex-start;
   padding-inline: 11px;
-  gap: 6px;
-  border-radius: 4px;
-  color: var(--foreground-secondary);
+  font-size: inherit;
+  line-height: inherit;
 }
 .workspace-settings-button:hover {
   background: var(--surface-2);
