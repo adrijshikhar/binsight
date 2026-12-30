@@ -352,6 +352,7 @@ export default function App() {
   const shortcuts = useShortcutBindings()
   const overlayOpen = settingsOpen || architectureOpen || helpOpen
   const { resolved, setPreference } = useColorScheme()
+  const [lastDark, setLastDark] = useState<'dark' | 'midnight'>('dark')
   const timezone = workspaceSettings?.timezone === 'local' ? 'local' : 'utc'
 
   useEffect(() => savePrefs(sidebar), [sidebar])
@@ -977,7 +978,7 @@ export default function App() {
       )}
     </div>
   )
-  const nextTheme = resolved === 'dark' ? 'light' : 'dark'
+  const nextTheme = resolved === 'light' ? lastDark : 'light'
   const contextActions = (
     <div className="workspace-actions" role="group" aria-label="Workspace actions">
       <span className="workspace-timezone">
@@ -986,8 +987,14 @@ export default function App() {
       <IconAction label="Help" shortcut={shortcuts.help} onClick={() => openHelp()}>
         <CircleHelp />
       </IconAction>
-      <IconAction label={'Switch to ' + nextTheme + ' theme'} onClick={() => setPreference(nextTheme)}>
-        {resolved === 'dark' ? <Sun /> : <Moon />}
+      <IconAction
+        label={'Switch to ' + nextTheme + ' theme'}
+        onClick={() => {
+          if (resolved !== 'light') setLastDark(resolved)
+          setPreference(nextTheme)
+        }}
+      >
+        {resolved !== 'light' ? <Sun /> : <Moon />}
       </IconAction>
     </div>
   )

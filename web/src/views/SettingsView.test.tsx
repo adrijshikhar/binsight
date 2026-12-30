@@ -125,6 +125,9 @@ describe('SettingsView', () => {
     const view = wrap(<SettingsView initialSection="display" onClose={onClose} />)
     await waitForLoad()
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Midnight' }))
+    expect(document.documentElement.dataset.theme).toBe('midnight')
+    expect(localStorage.getItem('binsight-theme')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Light' }))
     fireEvent.click(screen.getByRole('radio', { name: 'Compact' }))
     expect(document.documentElement.dataset.theme).toBe('light')

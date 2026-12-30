@@ -114,7 +114,7 @@
   }
 }
 
-@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
   --font-heading: var(--font-sans);
@@ -237,7 +237,8 @@
   --tabs-active: var(--surface-2);
 }
 
-:root[data-theme='dark'] {
+:root[data-theme='dark'],
+:root[data-theme='midnight'] {
   color-scheme: dark;
   --background: #010102;
   --surface-1: #0f1011;
@@ -274,6 +275,22 @@
   --app-brand-wordmark: #f7f8f8;
   --segmented-active: var(--surface-4);
   --tabs-active: var(--surface-4);
+}
+
+:root[data-theme='dark'] {
+  --background: #141516;
+  --surface-1: #1b1c1e;
+  --surface-2: #212224;
+  --surface-3: #252629;
+  --surface-4: #27282b;
+  --border: #34363b;
+  --border-strong: #45484f;
+  --input: #78869d;
+  --field: var(--surface-4);
+  --control-edge: #657184;
+  --selection: #172f51;
+  --app-brand-tile: #152744;
+  --app-brand-tile-border: #365780;
 }
 
 /* Semantic data roles do not change stock component geometry. */

@@ -892,6 +892,9 @@ export default function SettingsView(props: SettingsViewProps) {
                           <TabsTab value="dark" disabled={busy}>
                             Dark
                           </TabsTab>
+                          <TabsTab value="midnight" disabled={busy}>
+                            Midnight
+                          </TabsTab>
                           <TabsTab value="light" disabled={busy}>
                             Light
                           </TabsTab>

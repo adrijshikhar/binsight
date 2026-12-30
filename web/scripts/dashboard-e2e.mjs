@@ -32,7 +32,7 @@ try {
     })
   })
   browser = await chromium.launch({ channel: process.env.BINSIGHT_BROWSER || 'chrome' })
-  for (const theme of ['dark', 'light'])
+  for (const theme of ['dark', 'midnight', 'light'])
     for (const density of ['standard', 'compact']) {
       const page = await browser.newPage({ viewport: { width: density === 'compact' ? 1024 : 1280, height: 768 } })
       const errors = []
@@ -53,6 +53,10 @@ try {
       const chart = page.locator('.db-grid article').first()
       await button('Pin interval').waitFor()
       await page.evaluate(() => document.fonts.ready)
+      assert.equal(
+        await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--background').trim()),
+        { dark: '#141516', midnight: '#010102', light: '#f5f7fb' }[theme],
+      )
       const nav = page.getByRole('navigation', { name: 'Views' })
       const layout = () =>
         page.locator('.workspace-views a,.workspace-file-entry').evaluateAll((items) =>

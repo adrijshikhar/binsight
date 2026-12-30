@@ -402,6 +402,15 @@ describe('App - AppShell + tab routing', () => {
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['Help', 'Switch to light theme'])
   })
 
+  it('returns to Midnight after a quick switch to Light', async () => {
+    localStorage.setItem('binsight-theme', 'midnight')
+    await renderApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to midnight theme' }))
+    expect(document.documentElement.dataset.theme).toBe('midnight')
+    expect(localStorage.getItem('binsight-theme')).toBe('midnight')
+  })
+
   it('restores multiselect filters on history navigation', async () => {
     window.history.replaceState(null, '', '/?file=1&tab=events&db=db1,db2&table=orders,users')
     await renderApp()

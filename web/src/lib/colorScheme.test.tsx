@@ -137,6 +137,7 @@ describe('colorScheme', () => {
     [{}, false, 'dark'],
     [{ 'binsight-theme': 'light' }, true, 'light'],
     [{ 'binsight-theme': 'dark' }, false, 'dark'],
+    [{ 'binsight-theme': 'midnight' }, false, 'midnight'],
     [{ 'mantine-color-scheme-value': 'light' }, true, 'light'],
     [{ 'binsight-theme': 'invalid', 'mantine-color-scheme-value': 'light' }, false, 'dark'],
     [{ 'binsight-theme': 'auto' }, false, 'light'],
@@ -150,10 +151,12 @@ describe('colorScheme', () => {
     expect(script).toBeTruthy()
     window.eval(script!)
     expect(document.documentElement.dataset.theme).toBe(expected)
-    expect(document.documentElement.classList.contains('dark')).toBe(expected === 'dark')
-    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(expected)
+    expect(document.documentElement.classList.contains('dark')).toBe(expected !== 'light')
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+      expected === 'light' ? 'light' : 'dark',
+    )
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      expected === 'dark' ? '#010102' : '#f5f7fb',
+      expected === 'midnight' ? '#010102' : expected === 'dark' ? '#141516' : '#f5f7fb',
     )
   })
 
