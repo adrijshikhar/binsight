@@ -33,6 +33,8 @@ func (srv *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := srv.store.ReadDashboard(r.Context(), q)
 	switch {
+	case errors.Is(err, store.ErrDashboardInvalid) && data != nil:
+		respondJSON(w, 400, map[string]any{"error": err.Error(), "sources": data.Sources, "limit": store.DashboardMaxSources})
 	case errors.Is(err, store.ErrDashboardInvalid):
 		respondError(w, 400, err.Error())
 	case errors.Is(err, store.ErrDashboardStale):

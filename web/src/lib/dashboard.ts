@@ -39,6 +39,7 @@ export type DashboardRequest = Scope & {
   check?: boolean
 }
 export type Source = { id: string; name: string; file_id: string; state: string; span?: Interval }
+export type SourceLimit = { sources: Source[]; limit: number }
 export type Counts = { query: number; insert: number; update: number; delete: number; other: number }
 export type Bucket = Interval &
   Counts & {
@@ -96,6 +97,7 @@ export type DashboardPanel = {
   untimed: number
 }
 export type DashboardResponse = {
+  source_limit?: number
   snapshot: string
   range: Interval
   sources: Source[]
@@ -111,7 +113,10 @@ export async function readDashboard(request: DashboardRequest, signal?: AbortSig
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw Object.assign(new Error(body?.error || response.statusText), { status: response.status })
+    throw Object.assign(new Error(body?.error || response.statusText), {
+      status: response.status,
+      sourceLimit: body?.limit ? body : undefined,
+    })
   }
   return response.json()
 }

@@ -55,3 +55,35 @@ func oldDigest(b *testing.B, path string, n int64) string {
 	}
 	return hash
 }
+
+func TestAppendVerificationRejectsChangedRegions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("old")
+	f := File{Path: path, LastIndexedOffset: 3}
+	base, err := f.InspectSource(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.CapturePrefix(base); err != nil {
+		t.Fatal(err)
+	}
+	for _, modified := range []string{"Oldtail", "oldTail", "oldtaiL"} {
+		write("oldtail")
+		source, err := f.InspectSource(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(modified)
+		next := f
+		next.LastIndexedOffset = 6
+		if err := next.CapturePrefix(source); err != ErrSourceChanged {
+			t.Fatalf("accepted %q: %v", modified, err)
+		}
+	}
+}

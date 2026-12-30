@@ -17,7 +17,7 @@ import (
 type Watcher struct {
 	fsw      *fsnotify.Watcher
 	debounce time.Duration
-	onChange func()
+	onChange func(string)
 	closed   chan struct{}
 	once     sync.Once
 }
@@ -25,8 +25,9 @@ type Watcher struct {
 // New creates a watcher on dir. It returns an error if fsnotify cannot be
 // initialised or dir cannot be added; the caller treats that as "no live tail"
 // and continues. debounce is the quiet window after the last event before
-// onChange fires.
-func New(dir string, debounce time.Duration, onChange func()) (*Watcher, error) {
+// onChange fires. Only an unambiguous write burst supplies a path.
+// Empty means the caller must perform a full scan.
+func New(dir string, debounce time.Duration, onChange func(string)) (*Watcher, error) {
 	fsw, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -51,6 +52,7 @@ func (w *Watcher) Start(ctx context.Context) {
 
 func (w *Watcher) loop(ctx context.Context) {
 	var timer *time.Timer
+	var path string
 	var fire <-chan time.Time // nil until an event arrives; a nil channel blocks
 	defer func() {
 		if timer != nil {
@@ -63,9 +65,15 @@ func (w *Watcher) loop(ctx context.Context) {
 			return
 		case <-w.closed:
 			return
-		case _, ok := <-w.fsw.Events:
+		case event, ok := <-w.fsw.Events:
 			if !ok {
 				return
+			}
+			if fire == nil {
+				path = event.Name
+			}
+			if event.Op != fsnotify.Write || path != event.Name {
+				path = ""
 			}
 			if timer == nil {
 				timer = time.NewTimer(w.debounce)
@@ -84,9 +92,11 @@ func (w *Watcher) loop(ctx context.Context) {
 				return
 			}
 			log.Printf("watcher: %v", err)
+			path = ""
+			w.onChange("")
 		case <-fire:
 			fire = nil
-			w.onChange()
+			w.onChange(path)
 		}
 	}
 }

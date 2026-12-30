@@ -90,3 +90,25 @@ func TestStartWatchTriggersScanOnWrite(t *testing.T) {
 	// Poll for the scan flags to have been set/settled (timing-tolerant).
 	waitPendingClear(t, srv)
 }
+
+func TestSingleWriteScanAndManualVerification(t *testing.T) {
+	srv, files := queuedFixtures(t, 2)
+	// Simulate a digest mismatch without changing either file's identity.
+	if _, err := srv.store.DB.Exec("UPDATE files SET prefix_sha256='mismatch'"); err != nil {
+		t.Fatal(err)
+	}
+	srv.triggerWatchScan(files[0].Path)
+	waitPendingClear(t, srv)
+	check := func(i int, changed bool) {
+		t.Helper()
+		got, err := srv.store.GetFile(files[i].ID)
+		if err != nil || (got.IndexRevision != files[i].IndexRevision) != changed {
+			t.Fatalf("file %d: %+v %v", i, got, err)
+		}
+	}
+	check(0, true)
+	check(1, false)
+	srv.triggerScan()
+	waitPendingClear(t, srv)
+	check(1, true)
+}

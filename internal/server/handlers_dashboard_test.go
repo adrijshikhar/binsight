@@ -82,3 +82,55 @@ func TestDashboardInvalidQuery(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceSelectionRecovery(t *testing.T) {
+	srv := newScanServer(t)
+	if _, err := srv.store.DB.Exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<65) INSERT INTO files(path,state) SELECT 'log'||i,'ready' FROM n"); err != nil {
+		t.Fatal(err)
+	}
+	q := store.DashboardRequest{Panels: []store.DashboardPanelSpec{{ID: "a", Metric: "events"}}}
+	read := func() *httptest.ResponseRecorder {
+		body, _ := json.Marshal(q)
+		w := httptest.NewRecorder()
+		srv.handleDashboard(w, httptest.NewRequest("GET", "/api/dashboard?request="+url.QueryEscape(string(body)), nil))
+		return w
+	}
+	w := read()
+	var result struct {
+		Sources []store.DashboardSource
+		Limit   int
+	}
+	if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Sources) != 65 || result.Limit != 64 {
+		t.Fatal(w.Body.String())
+	}
+	for _, s := range result.Sources[:result.Limit] {
+		q.Sources = append(q.Sources, s.ID)
+	}
+	if w = read(); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+}
+
+func TestLayoutMethodsAndRelativeBudget(t *testing.T) {
+	srv := newScanServer(t)
+	srv.cfg.DataDir = t.TempDir()
+	h := srv.Handler()
+	call := func(method, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, "http://127.0.0.1/api/dashboards", strings.NewReader(body)))
+		return w
+	}
+	if w := call("HEAD", ""); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	body := `{"name":"Weekly","refresh":"paused","relative_seconds":604800,"panels":[{"id":"a","metric":"events","title":"Events","bucket":60}]}`
+	if w := call("PUT", body); w.Code != 400 || !strings.Contains(w.Body.String(), "too many buckets") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call("GET", ""); strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatal(w.Body.String())
+	}
+	if w := call("PUT", strings.Replace(body, "60}", "300}", 1)); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

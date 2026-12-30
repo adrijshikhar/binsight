@@ -45,6 +45,15 @@ func prefixHashes(file *os.File, a, b int64) (string, string, error) {
 	return x, hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// UnaffectedByWrite excludes replacements and aliases of the changed file.
+func (f *File) UnaffectedByWrite(written os.FileInfo) bool {
+	if written == nil {
+		return false
+	}
+	info, err := os.Stat(f.Path)
+	return err == nil && info.Size() == f.LastIndexedOffset && fileIdentity(info) == f.FileIdentity && !os.SameFile(info, written)
+}
+
 // VerifyReader validates an already-open descriptor against the published
 // prefix and the current path. A genuine append leaves this prefix intact.
 func (f *File) VerifyReader(file *os.File) error {
@@ -82,8 +91,18 @@ func (f *File) VerifyPrefix() error {
 // IndexSource remembers the bytes present at the beginning of a decode.
 // A growing file may have more bytes by the time its index is published.
 type IndexSource struct {
-	info   os.FileInfo
-	digest string
+	info     os.FileInfo
+	digest   string
+	offset   int64
+	previous string
+}
+
+func tailDigest(file *os.File, offset, end int64) (string, error) {
+	h := sha256.New()
+	if _, err := io.CopyN(h, io.NewSectionReader(file, offset, end-offset), end-offset); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func (f *File) InspectSource(appending bool) (*IndexSource, error) {
@@ -108,14 +127,13 @@ func (f *File) InspectSource(appending bool) (*IndexSource, error) {
 			return nil, ErrSourceChanged
 		}
 	}
-	prefix, digest, err := prefixHashes(file, offset, info.Size())
+	// The committed digest is already persisted. Snapshot only the new bytes
+	// here, then verify both regions before publishing the staged rows.
+	digest, err := tailDigest(file, offset, info.Size())
 	if err != nil {
 		return nil, err
 	}
-	if appending && f.PrefixSHA256 != prefix {
-		return nil, ErrSourceChanged
-	}
-	return &IndexSource{info: info, digest: digest}, nil
+	return &IndexSource{info: info, digest: digest, offset: offset, previous: f.PrefixSHA256}, nil
 }
 
 // CapturePrefix checks that the decode input was not replaced and binds the
@@ -136,7 +154,20 @@ func (f *File) CapturePrefix(source *IndexSource) error {
 	if !os.SameFile(source.info, info) || info.Size() < source.info.Size() || info.Size() < f.LastIndexedOffset {
 		return ErrSourceChanged
 	}
-	existing, prefix, err := prefixHashes(file, source.info.Size(), f.LastIndexedOffset)
+	checkAt := source.info.Size()
+	if source.offset > 0 {
+		checkAt = source.offset
+	}
+	existing, prefix, err := prefixHashes(file, checkAt, f.LastIndexedOffset)
+	if err != nil {
+		return err
+	}
+	if source.offset > 0 {
+		if existing != source.previous || f.LastIndexedOffset < source.offset {
+			return ErrSourceChanged
+		}
+		existing, err = tailDigest(file, source.offset, source.info.Size())
+	}
 	if err != nil {
 		return err
 	}

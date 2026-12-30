@@ -138,6 +138,7 @@ type DashboardPanel struct {
 }
 
 type DashboardResponse struct {
+	SourceLimit  int                    `json:"source_limit,omitempty"`
 	Snapshot     string                 `json:"snapshot"`
 	Range        DashboardInterval      `json:"range"`
 	Sources      []DashboardSource      `json:"sources"`
@@ -151,7 +152,7 @@ type DashboardResponse struct {
 const (
 	dashboardPageSize   = 50
 	dashboardMaxRange   = 366 * 86400
-	dashboardMaxSources = 64
+	DashboardMaxSources = 64
 	dashboardMaxBuckets = 4096
 )
 
@@ -163,7 +164,7 @@ var (
 func dashboardInvalid(reason string) error { return fmt.Errorf("%w: %s", ErrDashboardInvalid, reason) }
 
 func validDashboardSources(ids []string) bool {
-	if len(ids) > dashboardMaxSources {
+	if len(ids) > DashboardMaxSources {
 		return false
 	}
 	for i, id := range ids {
@@ -327,6 +328,9 @@ func (s *Store) ReadDashboard(ctx context.Context, q DashboardRequest) (*Dashboa
 		out.Sources = append(out.Sources, f.DashboardSource)
 		available[f.ID] = f
 	}
+	if len(all) > DashboardMaxSources {
+		out.SourceLimit = DashboardMaxSources
+	}
 	scopes := make([][]string, len(q.Panels))
 	defaults := q.Sources
 	if len(defaults) == 0 {
@@ -346,8 +350,8 @@ func (s *Store) ReadDashboard(ctx context.Context, q DashboardRequest) (*Dashboa
 			selected[id] = true
 		}
 	}
-	if len(selected) > dashboardMaxSources {
-		return nil, dashboardInvalid("select at most 64 sources")
+	if len(selected) > DashboardMaxSources {
+		return out, dashboardInvalid(fmt.Sprintf("select at most %d sources", DashboardMaxSources))
 	}
 	for _, f := range files {
 		if !selected[f.ID] {

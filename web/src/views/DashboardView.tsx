@@ -2,7 +2,7 @@ import { Select, SelectPrimitive, SelectPopup, SelectItem } from '../components/
 import { Popover } from '@base-ui/react/popover'
 import { Checkbox } from '../components/ui/checkbox'
 import type { ReactElement } from 'react'
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   CalendarDays,
   Check,
@@ -29,6 +29,7 @@ import {
   type DashboardResponse,
   type EvidenceRef,
   type RefreshMode,
+  type SourceLimit,
   type Interval,
 } from '../lib/dashboard'
 import { useIndexEvent } from '../lib/sse'
@@ -100,14 +101,16 @@ function stamp(t: number, local: boolean) {
 function SourceChoices({
   sources,
   chosen,
+  limit,
   apply,
 }: {
   sources: DashboardResponse['sources']
+  limit?: number
   chosen: string[]
   apply: (ids?: string[]) => void
 }) {
   const all = sources.map((s) => s.id)
-  const [selected, setSelected] = useState(chosen.length ? chosen : all)
+  const [selected, setSelected] = useState(chosen.length || limit ? chosen.filter((id) => all.includes(id)) : all)
   if (!sources.length) return <p>No sources available</p>
   if (sources.length === 1)
     return (
@@ -118,11 +121,17 @@ function SourceChoices({
     )
   return (
     <>
+      {limit && (
+        <span>
+          {selected.length} of {limit} sources selected
+        </span>
+      )}
       <div className="db-source-list">
         {sources.map(({ id, name }) => (
           <label key={id} className="db-source-row">
             <Checkbox
               checked={selected.includes(id)}
+              disabled={!!limit && selected.length >= limit && !selected.includes(id)}
               onCheckedChange={(checked) =>
                 setSelected(checked ? [...selected, id] : selected.filter((value) => value !== id))
               }
@@ -132,11 +141,11 @@ function SourceChoices({
         ))}
       </div>
       <footer>
-        <Button variant="ghost" onClick={() => setSelected(all)}>
-          Select all
+        <Button variant="ghost" onClick={() => setSelected(limit ? [] : all)}>
+          {limit ? 'Clear selection' : 'Select all'}
         </Button>
         <Button
-          disabled={!selected.length}
+          disabled={!selected.length || (!!limit && selected.length > limit)}
           onClick={() => apply(all.every((id) => selected.includes(id)) ? undefined : selected)}
         >
           Apply
@@ -149,6 +158,7 @@ function SourceChoices({
 export default function DashboardView({ timezone, connection, header, onInspect, session, guard }: Props) {
   const [view, setView] = useState(session?.current)
   const [definition, setDefinition] = useState(view?.definition ?? defaults)
+  const [sourceLimit, setSourceLimit] = useState<SourceLimit>()
   const [hasUpdates, setHasUpdates] = useState(false)
   const [notice, setNotice] = useState('')
   const [menu, setMenu] = useState('')
@@ -193,6 +203,7 @@ export default function DashboardView({ timezone, connection, header, onInspect,
         data: result,
         top: area.current?.scrollTop ?? 0,
       }
+      setSourceLimit(undefined)
       setView(next)
       setHasUpdates(false)
       setNotice('')
@@ -201,7 +212,10 @@ export default function DashboardView({ timezone, connection, header, onInspect,
     } catch (error) {
       if (!controller.signal.aborted) {
         if ((error as { status?: number }).status === 409) setHasUpdates(true)
-        else setNotice('Could not load dashboard. ' + (error as Error).message)
+        else {
+          setSourceLimit((error as { sourceLimit?: SourceLimit }).sourceLimit)
+          setNotice('Could not load dashboard. ' + (error as Error).message)
+        }
       }
     } finally {
       if (pending.current === controller) pending.current = null
@@ -212,7 +226,8 @@ export default function DashboardView({ timezone, connection, header, onInspect,
     setMenu('')
     void load(def, scope(def))
   }
-  const editor = useDashboardEditor({ definition, defaults, sources: data?.sources ?? [], onChange: change, guard })
+  const sources = sourceLimit?.sources ?? data?.sources ?? []
+  const editor = useDashboardEditor({ definition, defaults, sources, onChange: change, guard })
   useEffect(() => {
     if (!view || editor.editing || view.definition !== definition) return
     if (session) session.current = view
@@ -240,23 +255,26 @@ export default function DashboardView({ timezone, connection, header, onInspect,
     } else if (area.current) area.current.scrollTop = view.top
     return () => pending.current?.abort()
   }, [])
+  const check = useEffectEvent(() => {
+    if (!document.hidden) void refresh(true)
+  })
+  const interval = pin ? 0 : delay[mode]
   useEffect(() => {
-    if (!data || editor.editing) return
-    const check = () => {
-      if (!document.hidden) void refresh(true)
-    }
-    const timer = delay[mode] && !pin ? window.setInterval(check, delay[mode]) : undefined
+    if (!data || editor.editing || !interval) return
+    const timer = window.setInterval(check, interval)
+    return () => clearInterval(timer)
+  }, [interval, editor.editing, !!data])
+  useEffect(() => {
+    if (!data || editor.editing || interval) return
     document.addEventListener('visibilitychange', check)
     const hint = window.setTimeout(check, 350)
     return () => {
       clearTimeout(hint)
-      clearInterval(timer)
       document.removeEventListener('visibilitychange', check)
     }
-  }, [signal?.seq, connection, definition, editor.editing, !!data, pin])
+  }, [signal?.seq, connection, definition, editor.editing, !!data, pin, interval])
   const selectPin = (value?: Interval) => {
-    if (view)
-      void load(definition, !value && definition.relative_seconds ? scope(definition) : { ...view.request, pin: value })
+    if (view) void load(definition, value ? { ...view.request, pin: value } : scope(definition))
   }
   const format = (value: Interval, seconds = false) =>
     [value.start, value.end].map((t) => stamp(t, local).slice(11, seconds ? 19 : 16)).join(' – ')
@@ -275,7 +293,6 @@ export default function DashboardView({ timezone, connection, header, onInspect,
       </Popover.Portal>
     </Popover.Root>
   )
-  const sources = data?.sources ?? []
   const chosen = definition.sources ?? []
   return (
     <>
@@ -313,17 +330,20 @@ export default function DashboardView({ timezone, connection, header, onInspect,
                 <Button className="db-sources" variant="outline" data-labeled>
                   <Database />
                   <span className="truncate">
-                    {chosen.length === 1
-                      ? (sources.find((s) => s.id === chosen[0])?.name ?? 'Unavailable')
-                      : chosen.length
-                        ? chosen.length + ' sources'
-                        : 'All sources (' + sources.length + ')'}
+                    {sourceLimit
+                      ? 'Select sources'
+                      : chosen.length === 1
+                        ? (sources.find((s) => s.id === chosen[0])?.name ?? 'Unavailable')
+                        : chosen.length
+                          ? chosen.length + ' sources'
+                          : 'All sources (' + sources.length + ')'}
                   </span>
                   <ChevronDown />
                 </Button>,
                 <SourceChoices
                   sources={sources}
                   chosen={chosen}
+                  limit={sourceLimit?.limit ?? data?.source_limit}
                   apply={(ids) => {
                     if (!ids && !chosen.length) setMenu('')
                     else change({ ...definition, range: undefined, sources: ids })
@@ -531,6 +551,7 @@ export default function DashboardView({ timezone, connection, header, onInspect,
           ) : null}
           <div className="db-grid">
             {view &&
+              !sourceLimit &&
               (!notice || view.definition === definition) &&
               view.request.panels.map((panel, i) => {
                 const result = view.data.panels[i]

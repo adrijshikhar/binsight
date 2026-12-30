@@ -1,6 +1,7 @@
 import { act, waitFor, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SSEContext } from '../lib/sse'
 import DashboardView from './DashboardView'
 
 beforeEach(() => history.replaceState(null, '', '/?view=dashboard'))
@@ -68,6 +69,12 @@ it('retains the displayed snapshot after a stale first pin and loads new evidenc
     await screen.findByTitle('new')
     expect(refresh.dataset.updates).toBeUndefined()
     expect(screen.queryByTitle('old')).toBeNull()
+    fireEvent.keyDown(plot, { key: 'Enter' })
+    const clear = await screen.findByLabelText(/Clear pin/)
+    current = 'latest'
+    fireEvent.click(clear)
+    await screen.findByTitle('latest')
+    expect(screen.queryByLabelText(/Clear pin/)).toBeNull()
   } finally {
     vi.unstubAllGlobals()
   }
@@ -166,6 +173,63 @@ it('advances a relative window on refresh and freezes the matching custom range'
     expect(ranges[ranges.length - 1]).toEqual(shifted)
   } finally {
     clock.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps the timed refresh deadline across index events', async () => {
+  history.replaceState({ dashboardScope: { refresh: '2m' } }, '')
+  vi.useFakeTimers()
+  const fetch = vi.fn(async () =>
+    Response.json({ snapshot: 'one', range: { start: 1, end: 2 }, panels: [], sources: [] }),
+  )
+  vi.stubGlobal('fetch', fetch)
+  const ui = (seq: number) => (
+    <SSEContext.Provider value={{ seq, type: 'index_done', file_id: 1 }}>
+      <DashboardView files={[]} timezone="utc" onInspect={vi.fn()} />
+    </SSEContext.Provider>
+  )
+  try {
+    const { rerender } = render(ui(0))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    for (let i = 1; i <= 3; i++) {
+      rerender(ui(i))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(39000)
+      })
+    }
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('lets users narrow an oversized source list before loading panels', async () => {
+  const user = userEvent.setup()
+  const sources = Array.from({ length: 65 }, (_, i) => ({ id: String(i), name: 'file-' + i }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const q = JSON.parse(new URL(url, 'http://localhost').searchParams.get('request')!)
+      return q.sources?.length === 1
+        ? Response.json({ snapshot: 'one', range: { start: 1, end: 2 }, panels: [], sources })
+        : Response.json({ error: 'select at most 64 sources', limit: 64, sources }, { status: 400 })
+    }),
+  )
+  try {
+    render(<DashboardView files={[]} timezone="utc" onInspect={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: 'Select sources' }))
+    await user.click(await screen.findByRole('checkbox', { name: 'file-64' }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(await screen.findByRole('button', { name: 'file-64' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  } finally {
     vi.unstubAllGlobals()
   }
 })

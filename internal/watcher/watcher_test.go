@@ -13,7 +13,7 @@ import (
 func TestWatcherDebouncesBurst(t *testing.T) {
 	dir := t.TempDir()
 	var n int32
-	w, err := New(dir, 80*time.Millisecond, func() { atomic.AddInt32(&n, 1) })
+	w, err := New(dir, 80*time.Millisecond, func(string) { atomic.AddInt32(&n, 1) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestWatcherDebouncesBurst(t *testing.T) {
 
 // New on a non-existent directory returns an error (caller falls back to no tail).
 func TestWatcherNewBadDir(t *testing.T) {
-	_, err := New(filepath.Join(t.TempDir(), "does-not-exist"), 10*time.Millisecond, func() {})
+	_, err := New(filepath.Join(t.TempDir(), "does-not-exist"), 10*time.Millisecond, func(string) {})
 	if err == nil {
 		t.Fatal("expected error adding a non-existent directory")
 	}
@@ -45,7 +45,7 @@ func TestWatcherNewBadDir(t *testing.T) {
 // Close is idempotent: a second call returns nil, not fsnotify's "already closed".
 func TestWatcherCloseIdempotent(t *testing.T) {
 	dir := t.TempDir()
-	w, err := New(dir, 10*time.Millisecond, func() {})
+	w, err := New(dir, 10*time.Millisecond, func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestWatcherCloseIdempotent(t *testing.T) {
 func TestWatcherCloseStopsLoop(t *testing.T) {
 	dir := t.TempDir()
 	var n int32
-	w, err := New(dir, 30*time.Millisecond, func() { atomic.AddInt32(&n, 1) })
+	w, err := New(dir, 30*time.Millisecond, func(string) { atomic.AddInt32(&n, 1) })
 	if err != nil {
 		t.Fatal(err)
 	}

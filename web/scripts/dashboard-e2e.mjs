@@ -232,7 +232,32 @@ try {
   await live.locator('.db-right button[data-updates]').waitFor({ state: 'hidden' })
   await button('All sources (3)').waitFor()
   assert.ok(await live.locator('.db-pin').isVisible())
-  console.log('Passed live indexing, source selection and pinned refresh')
+  await copyFile('../samples/' + sample, join(dir, 'files', 'fourth.binlog'))
+  await live.locator('.db-right button[data-updates]').waitFor()
+  await live.locator('.db-pin').click()
+  await live.locator('.db-pin').waitFor({ state: 'detached' })
+  await button('All sources (4)').waitFor()
+  console.log('Passed live indexing, source selection, pinned refresh and stale pin removal')
+  await Promise.all(
+    Array.from({ length: 61 }, (_, i) =>
+      copyFile('../samples/' + sample, join(dir, 'files', 'extra-' + i + '.binlog')),
+    ),
+  )
+  await button('Select sources').waitFor({ timeout: 30000 })
+  await live.reload()
+  await button('Select sources').click()
+  await picker.getByText('fourth.binlog').click()
+  await button('Apply').click()
+  await button('fourth.binlog').waitFor()
+  await live
+    .locator('.db-grid article')
+    .first()
+    .getByText(/43 events/)
+    .waitFor()
+  await button('fourth.binlog').click()
+  assert.equal(await picker.getByRole('checkbox').count(), 65)
+  assert.ok(await button('Clear selection').isVisible())
+  console.log('Passed recovery with 65 sources')
 } finally {
   await browser?.close()
   if (server?.pid && server.exitCode === null) {

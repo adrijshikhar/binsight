@@ -25,7 +25,7 @@ type layout struct {
 	Panels          []store.DashboardPanelSpec `json:"panels"`
 }
 
-func (srv *Server) validateLayout(d *layout) error {
+func (srv *Server) validateLayout(ctx context.Context, d *layout) error {
 	d.Name = strings.TrimSpace(d.Name)
 	if d.Name == "" || utf8.RuneCountInString(d.Name) > 80 || (d.ID == "") != (d.Revision == 0) || d.Revision < 0 {
 		return errors.New("invalid dashboard name or revision")
@@ -45,17 +45,25 @@ func (srv *Server) validateLayout(d *layout) error {
 	default:
 		return errors.New("invalid refresh mode")
 	}
-	if err := store.ValidateDashboard(store.DashboardRequest{DashboardScope: d.DashboardScope, Panels: d.Panels}); err != nil {
+	q := store.DashboardRequest{DashboardScope: d.DashboardScope, Panels: d.Panels, Check: true}
+	if len(q.Panels) == 0 {
+		return errors.New("expected at least one panel")
+	}
+	if d.RelativeSeconds != 0 {
+		// Starting one second before an hour maximizes buckets for every supported step.
+		q.Range = &store.DashboardInterval{Start: 3599, End: 3599 + int64(d.RelativeSeconds)}
+	}
+	data, err := srv.store.ReadDashboard(ctx, q)
+	if errors.Is(err, store.ErrDashboardInvalid) {
 		return err
 	}
-	files, err := srv.store.ListFiles()
 	if err != nil {
 		return errors.New("cannot verify source availability")
 	}
 	available := map[string]bool{}
-	for _, f := range files {
+	for _, f := range data.Sources {
 		if f.State == store.FileStateReady {
-			available[store.DashboardSourceID(f.Path, f.FileIdentity)] = true
+			available[f.ID] = true
 		}
 	}
 	ids := append([]string{}, d.Sources...)
@@ -139,7 +147,7 @@ func (srv *Server) handleLayouts(w http.ResponseWriter, r *http.Request) {
 			respondError(w, 400, "invalid dashboard definition")
 			return
 		}
-		if err := srv.validateLayout(&d); err != nil {
+		if err := srv.validateLayout(r.Context(), &d); err != nil {
 			respondError(w, 400, err.Error())
 			return
 		}
@@ -151,7 +159,7 @@ func (srv *Server) handleLayouts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer db.Close()
-	if r.Method == http.MethodGet {
+	if r.Method != http.MethodPut {
 		list, err := listLayouts(ctx, db)
 		if err != nil {
 			respondError(w, 500, "cannot load saved dashboards")

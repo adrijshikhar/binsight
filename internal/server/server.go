@@ -87,7 +87,11 @@ func New(s *store.Store, reg *adapter.Registry, cfg *config.Config) *Server {
 // goroutine for background startup indexing.
 // scanMu serialises concurrent invocations so two goroutines never race on
 // the same binlog file.
-func (srv *Server) ScanAndIndex() (scanErr error) {
+func (srv *Server) ScanAndIndex() error {
+	return srv.scanAndIndex("")
+}
+
+func (srv *Server) scanAndIndex(writePath string) (scanErr error) {
 	srv.scanMu.Lock()
 	defer srv.scanMu.Unlock()
 	srv.cfgMu.RLock()
@@ -151,6 +155,12 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 			found = append(found, spoolFound...)
 		}
 	}
+	// For a single write, verify that file and its aliases. Startup, manual
+	// scans, rotations and ambiguous watcher events still verify every file.
+	var written os.FileInfo
+	if writePath != "" && !strings.HasSuffix(writePath, ".index") {
+		written, _ = os.Stat(writePath)
+	}
 	defaultIndexer := srv.reg.ForRole(adapter.RoleIndexer)
 	if defaultIndexer == nil {
 		return fmt.Errorf("no indexer adapter configured")
@@ -172,8 +182,8 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 		}
 		requestedDecoder, explicit := pending[f.ID]
 		// Equal length alone does not establish identity. Growing files are
-		// checked in IndexAppend before the decoder touches the new bytes.
-		if !explicit && !shrank && f.State == store.FileStateReady && f.LastIndexedOffset == d.Size && f.VerifyPrefix() == nil {
+		// checked in IndexAppend before publishing the new boundary.
+		if !explicit && !shrank && f.State == store.FileStateReady && f.LastIndexedOffset == d.Size && (f.UnaffectedByWrite(written) || f.VerifyPrefix() == nil) {
 			// An interrupted schema/detection pass can leave a published event
 			// index. Recover those phases without rebuilding its event IDs.
 			if err := srv.detectIfMissing(f.ID); err != nil {
@@ -399,14 +409,25 @@ func (srv *Server) triggerDetectAll() {
 // triggerDetectAll, including the reclaim that closes the race between the dirty
 // check and clearing the pending flag.
 func (srv *Server) triggerScan() {
-	srv.scanDirty.Store(true)
+	srv.triggerWatchScan("")
+}
+
+func (srv *Server) triggerWatchScan(path string) {
+	if path == "" {
+		srv.scanDirty.Store(true)
+	}
 	if !srv.scanPending.CompareAndSwap(false, true) {
+		if path != "" {
+			srv.triggerScan() // overlapping requests need a full pass
+		}
 		return
 	}
 	go func() {
 		for {
-			srv.scanDirty.Store(false)
-			if err := srv.ScanAndIndex(); err != nil {
+			if srv.scanDirty.Swap(false) {
+				path = ""
+			}
+			if err := srv.scanAndIndex(path); err != nil {
 				log.Printf("scan: %v", err)
 			}
 			if srv.scanDirty.Load() {
@@ -436,7 +457,7 @@ func (srv *Server) StartWatch(ctx context.Context) {
 		return
 	}
 	srv.watchOnce.Do(func() {
-		w, err := watcher.New(dir, watchDebounce, srv.triggerScan)
+		w, err := watcher.New(dir, watchDebounce, srv.triggerWatchScan)
 		if err != nil {
 			log.Printf("live-tail watcher disabled: %v", err)
 			return
@@ -513,7 +534,7 @@ func (srv *Server) restartStreamer() {
 // recreating.
 func (srv *Server) startSpoolWatch(ctx context.Context, dir string) {
 	srv.spoolWatchOnce.Do(func() {
-		w, err := watcher.New(dir, watchDebounce, srv.triggerScan)
+		w, err := watcher.New(dir, watchDebounce, srv.triggerWatchScan)
 		if err != nil {
 			log.Printf("spool watcher disabled (manual rescans still work): %v", err)
 			return
