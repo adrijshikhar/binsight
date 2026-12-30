@@ -53,6 +53,25 @@ try {
       const chart = page.locator('.db-grid article').first()
       await button('Pin interval').waitFor()
       await page.evaluate(() => document.fonts.ready)
+      const nav = page.getByRole('navigation', { name: 'Views' })
+      const layout = () =>
+        page.locator('.workspace-views a,.workspace-file-entry').evaluateAll((items) =>
+          items.map((item) => {
+            const { x, y, width, height } = item.getBoundingClientRect()
+            return [item.getAttribute('aria-label'), x, y, width, height]
+          }),
+        )
+      const original = await layout()
+      assert.equal(original.length, 8)
+      await page.locator('.workspace-file-entry').first().click()
+      await nav.getByRole('link', { name: 'Overview', current: 'page' }).waitFor()
+      assert.deepEqual(await layout(), original)
+      for (const name of ['Events', 'Transactions', 'Tables', 'Anomalies', 'Schema / DDL', 'Dashboards']) {
+        await nav.getByRole('link', { name, exact: true }).click()
+        await nav.getByRole('link', { name, exact: true, current: 'page' }).waitFor()
+        assert.deepEqual(await layout(), original)
+      }
+      await button('Pin interval').waitFor()
       const initial = await chart.boundingBox()
       const source = button('All sources (1)'),
         filters = button('Filters'),
@@ -132,6 +151,7 @@ try {
       assert.equal(await page.getByLabel('Dashboard name').inputValue(), 'Investigation')
       const name = theme + ' ' + density
       await page.getByLabel('Dashboard name').fill(name)
+      assert.equal(await page.getByLabel('Dashboard name').inputValue(), name)
       await button('Save dashboard').click()
       await page.getByText('Dashboard saved.').first().waitFor()
       await page.reload()

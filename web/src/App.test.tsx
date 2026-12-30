@@ -721,8 +721,8 @@ describe('App - AppShell + tab routing', () => {
       fireEvent.click(tab)
       expect(nav.getAllByRole('link', { current: 'page' })).toEqual([tab])
     }
-    expect(nav.queryByRole('link', { name: 'Overview' })).toBeNull()
-    fireEvent.click(within(screen.getByLabelText('Binlog files')).getAllByRole('button')[0])
+    expect(nav.getByRole('link', { name: 'Overview' }).getAttribute('aria-current')).toBeNull()
+    fireEvent.click(within(screen.getByRole('group', { name: 'Sources' })).getAllByRole('button')[0])
     expect(nav.getByRole('link', { current: 'page' }).textContent).toContain('Overview')
   })
 

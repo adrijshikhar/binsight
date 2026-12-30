@@ -269,12 +269,3 @@
   color: var(--brand-foreground);
   outline: none;
 }
-.workspace-files[data-sources='true'] .workspace-file-name {
-  font-weight: 500;
-}
-.workspace-files[data-sources='true'] .workspace-file-metadata {
-  color: var(--muted-foreground);
-}
-.workspace-rail[data-collapsed='false'] .workspace-files[data-sources='true'] .workspace-file-entry {
-  min-height: 60px;
-}

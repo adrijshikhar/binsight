@@ -57,11 +57,11 @@ describe('Sidebar - expanded', () => {
     expect(props.onSelect).toHaveBeenCalledWith(1)
   })
 
-  it('shows the "Files" header label', async () => {
+  it('shows the "Sources" header label', async () => {
     await act(async () => {
       wrap(<Sidebar {...defaultProps()} />)
     })
-    expect(screen.getByText('Files')).toBeTruthy()
+    expect(screen.getByText('Sources')).toBeTruthy()
   })
 
   it('does not render duplicate Architecture and Settings links in files sidebar', async () => {

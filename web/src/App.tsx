@@ -268,20 +268,15 @@ export default function App() {
   const [live, setLive] = useState(false)
   const [sidebar, setSidebar] = useState(loadPrefs)
   const [splitRailExpanded, setSplitRailExpanded] = useState(false)
-  const narrowWindow = useMediaQuery('(max-width: 1319px)')
-  const dashboardNarrow = useMediaQuery('(max-width: 1199px)')
-  const autoCollapseRail =
-    ((tab === 'events' && narrowWindow) || (tab === 'dashboard' && dashboardNarrow)) && !sidebar.collapsed
+  const narrowWindow = useMediaQuery('(max-width: 1199px)')
+  const autoCollapseRail = narrowWindow && !sidebar.collapsed
   const railCollapsed = sidebar.collapsed || (autoCollapseRail && !splitRailExpanded)
   const [drawerWidth, setDrawerWidth] = useState(loadDrawerWidth)
   const [workspaceWidth, setWorkspaceWidth] = useState(() => window.innerWidth)
-  const sidebarMax =
-    tab === 'events'
-      ? Math.min(
-          SIDEBAR_MAX_WIDTH,
-          Math.max(SIDEBAR_MIN_WIDTH, workspaceWidth - MIN_EVENT_LIST_WIDTH - DRAWER_MIN_WIDTH),
-        )
-      : SIDEBAR_MAX_WIDTH
+  const sidebarMax = Math.min(
+    SIDEBAR_MAX_WIDTH,
+    Math.max(SIDEBAR_MIN_WIDTH, workspaceWidth - MIN_EVENT_LIST_WIDTH - DRAWER_MIN_WIDTH),
+  )
   const expandedSidebarWidth = Math.min(sidebar.width, sidebarMax)
   const displayedSidebarWidth = railCollapsed ? SIDEBAR_RAIL_WIDTH : expandedSidebarWidth
   const drawerMax = Math.min(
@@ -1123,7 +1118,7 @@ export default function App() {
               setSidebarMoving(pointer && !reducedMotion)
               if (autoCollapseRail) setSplitRailExpanded((value) => !value)
               else {
-                if (tab === 'events' && narrowWindow && sidebar.collapsed) setSplitRailExpanded(true)
+                if (narrowWindow && sidebar.collapsed) setSplitRailExpanded(true)
                 setSidebar((value) => ({ ...value, collapsed: !value.collapsed }))
               }
             }}

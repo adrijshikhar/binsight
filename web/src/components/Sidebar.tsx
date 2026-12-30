@@ -1,7 +1,6 @@
 import {
   Braces,
   Database,
-  FileText,
   LayoutDashboard,
   ChartNoAxesCombined,
   Layers,
@@ -125,7 +124,6 @@ export default function Sidebar({
       {onViewChange && (
         <nav className="workspace-views" aria-label="Views">
           {VIEWS.map(({ id, label, icon: Icon }) => {
-            if (dashboard && id === 'overview') return null
             const link = (
               <a
                 href={viewHref?.(id) ?? '?tab=' + id}
@@ -149,25 +147,32 @@ export default function Sidebar({
                 )}
               </a>
             )
-            return collapsed ? (
-              <Tooltip key={id}>
-                <TooltipTrigger render={link} />
-                <TooltipPopup side="right">{label}</TooltipPopup>
-              </Tooltip>
-            ) : (
-              <div key={id}>{link}</div>
+            return (
+              <div key={id}>
+                {collapsed ? (
+                  <Tooltip>
+                    <TooltipTrigger render={link} />
+                    <TooltipPopup side="right">{label}</TooltipPopup>
+                  </Tooltip>
+                ) : (
+                  link
+                )}
+              </div>
             )
           })}
         </nav>
       )}
-      <div className="workspace-files" data-sources={dashboard} aria-label="Binlog files">
+      <div className="workspace-files" role="group" aria-label="Sources">
         <div className="workspace-files-heading" aria-hidden={targetCollapsed}>
-          {dashboard ? 'Sources' : 'Files'}
+          Sources
         </div>
         {files.map((file) => {
           const name = file.path.split('/').pop() ?? file.path
           const description = file.error ? name + ' - error: ' + file.error : name + ' - ' + file.state
-          const tooltip = (file.error ? description : file.path) + (file.remote ? ' · remote' : '')
+          const tooltip =
+            (file.error ? description : file.path) +
+            (file.server_version ? ' · ' + file.server_version : '') +
+            (file.remote ? ' · remote' : '')
           return (
             <Tooltip key={file.id}>
               <TooltipTrigger
@@ -182,10 +187,8 @@ export default function Sidebar({
                   >
                     {file.state === 'error' ? (
                       <TriangleAlert className="workspace-file-error" aria-hidden="true" />
-                    ) : dashboard ? (
-                      <Database aria-hidden="true" />
                     ) : (
-                      <FileText aria-hidden="true" />
+                      <Database aria-hidden="true" />
                     )}
                     {!collapsed && (
                       <span className="workspace-file-entry-content">
@@ -200,11 +203,7 @@ export default function Sidebar({
                               {findingsLabel(file.findings_status, file.anomaly_count)}
                             </span>
                           )}
-                          {dashboard && file.server_version ? (
-                            <span>· {file.server_version}</span>
-                          ) : (
-                            <span className="workspace-file-size">{fmtBytes(file.size)}</span>
-                          )}
+                          <span className="workspace-file-size">{fmtBytes(file.size)}</span>
                         </span>
                       </span>
                     )}
