@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import {
   Braces,
   Database,
@@ -54,6 +55,36 @@ function findingsLabel(status?: FindingsStatus['status'], count?: number) {
   return count || null
 }
 
+function FindingsCount({
+  status,
+  count,
+  updated,
+}: {
+  status?: FindingsStatus['status']
+  count?: number
+  updated?: string
+}) {
+  const [confirmed, setConfirmed] = useState<number>()
+  useEffect(() => {
+    if (status === 'loading') {
+      const timer = window.setTimeout(() => setConfirmed(undefined), 1000)
+      return () => window.clearTimeout(timer)
+    }
+    setConfirmed(status === 'ready' ? count : undefined)
+  }, [status, count])
+  const checking = status === 'loading' && confirmed !== undefined
+  const label = checking ? confirmed || null : findingsLabel(status, count)
+  return label ? (
+    <span
+      className="workspace-view-count"
+      aria-busy={checking}
+      title={checking ? 'Checking for new findings…' : updated}
+    >
+      {label}
+    </span>
+  ) : null
+}
+
 export interface SidebarProps {
   files: BinlogFile[]
   activeId: number
@@ -89,9 +120,6 @@ export default function Sidebar({
   findingsCount,
 }: SidebarProps) {
   const activeFile = files.find((file) => file.id === activeId)
-  const labelForFindings = findingsState
-    ? findingsLabel(findingsState.status, findingsCount)
-    : findingsLabel(activeFile?.findings_status, activeFile?.anomaly_count)
   const collapsed = targetCollapsed && !moving
   const dashboard = activeView === 'dashboard'
   const toggleLabel = targetCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
@@ -137,13 +165,13 @@ export default function Sidebar({
               >
                 <Icon size={16} aria-hidden="true" />
                 {!collapsed && <span>{label}</span>}
-                {!collapsed && id === 'anomalies' && labelForFindings && (
-                  <span
-                    className="workspace-view-count"
-                    title={findingsState?.updated_at ?? activeFile?.findings_updated_at}
-                  >
-                    {labelForFindings}
-                  </span>
+                {!collapsed && id === 'anomalies' && (
+                  <FindingsCount
+                    key={activeId + ':' + activeFile?.index_revision}
+                    status={findingsState?.status ?? activeFile?.findings_status}
+                    count={findingsState ? findingsCount : activeFile?.anomaly_count}
+                    updated={findingsState?.updated_at ?? activeFile?.findings_updated_at}
+                  />
                 )}
               </a>
             )

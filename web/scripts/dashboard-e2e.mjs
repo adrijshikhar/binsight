@@ -84,6 +84,15 @@ try {
       }
       await button('Pin interval').waitFor()
       const initial = await chart.boundingBox()
+      const switchable = page.locator('.dashboard-chart').first()
+      const bounds = await switchable.boundingBox()
+      for (const name of ['View data', 'Plot']) {
+        const toggle = switchable.getByRole('button', { name, exact: true })
+        await toggle.hover()
+        assert.equal(await toggle.evaluate((el) => getComputedStyle(el).textDecorationLine), 'none')
+        await toggle.click()
+        assert.deepEqual(await switchable.boundingBox(), bounds)
+      }
       const source = button('All sources (1)'),
         filters = button('Filters'),
         range = page.locator('.db-right button').first(),

@@ -1,4 +1,5 @@
 import { memo, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useMediaQuery } from '../lib/useMediaQuery'
 import { Menu } from '@base-ui/react/menu'
 import {
   Ellipsis,
@@ -229,8 +230,9 @@ function BucketTable({
   onIndex: (i: number) => void
   onClose: () => void
 }) {
-  const first = Math.max(0, Math.min(index - 1, buckets.length - 3))
-  const last = Math.min(first + 3, buckets.length)
+  const pageSize = useMediaQuery('(max-height: 800px)') ? 2 : 3
+  const first = Math.max(0, Math.min(index - Math.floor((pageSize - 1) / 2), buckets.length - pageSize))
+  const last = Math.min(first + pageSize, buckets.length)
   const current = useRef<HTMLButtonElement>(null)
   const moveFocus = useRef(true)
   useLayoutEffect(() => {
@@ -320,13 +322,13 @@ function BucketTable({
         <span>
           {first + 1}-{last} of {buckets.length} intervals{pin ? ' · Pinned ' + rangeText(pin, local) : ''}
         </span>
-        <ChartAction name="Previous intervals" disabled={!first} onClick={() => go(Math.max(index - 3, 0))}>
+        <ChartAction name="Previous intervals" disabled={!first} onClick={() => go(Math.max(index - pageSize, 0))}>
           <ChevronLeft />
         </ChartAction>
         <ChartAction
           name="Next intervals"
           disabled={last === buckets.length}
-          onClick={() => go(Math.min(index + 3, buckets.length - 1))}
+          onClick={() => go(Math.min(index + pageSize, buckets.length - 1))}
         >
           <ChevronRight />
         </ChartAction>
@@ -483,11 +485,15 @@ export default function DashboardChart({
     )
   }
   return (
-    <div className="dashboard-chart" data-editing={editing}>
+    <div
+      className="dashboard-chart"
+      data-editing={editing}
+      data-distribution={(!rate && !!result.ordered?.length) || undefined}
+    >
       <div className="dashboard-chart-actions">
         {children}
         <span className="dashboard-chart-unit">{rate ? 'KiB/s' : 'Events / ' + nominal + ' sec'}</span>
-        {rate && markers && !table && (
+        {rate && markers && (
           <div className="dashboard-chart-keys">
             <span>
               <Braces aria-hidden="true" className="dashboard-chart-ddl" /> DDL
@@ -500,7 +506,7 @@ export default function DashboardChart({
         {!editing && (
           <>
             <Button
-              variant="link"
+              variant="ghost"
               ref={toggle}
               data-labeled
               onClick={() => {

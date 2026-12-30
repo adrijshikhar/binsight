@@ -118,6 +118,28 @@ describe('Sidebar - expanded', () => {
     expect(screen.getByText('Partial')).toBeTruthy()
   })
 
+  it('keeps a confirmed count through brief checks only for the same file', () => {
+    vi.useFakeTimers()
+    try {
+      const props = { ...defaultProps(), activeId: 1, onViewChange: vi.fn(), findingsCount: 5 }
+      const { rerender } = wrap(<Sidebar {...props} findingsState={{ status: 'ready' }} />)
+      const checking = <Sidebar {...props} findingsCount={0} findingsState={{ status: 'loading' }} />
+      rerender(checking)
+      act(() => vi.advanceTimersByTime(500))
+      expect(screen.getByText('5').getAttribute('aria-busy')).toBe('true')
+      rerender(<Sidebar {...props} findingsCount={6} findingsState={{ status: 'ready' }} />)
+      expect(screen.getByText('6')).toBeTruthy()
+      rerender(checking)
+      act(() => vi.advanceTimersByTime(1000))
+      expect(screen.getByText('Checking…')).toBeTruthy()
+      rerender(<Sidebar {...props} findingsState={{ status: 'ready' }} />)
+      rerender(<Sidebar {...props} activeId={2} findingsState={{ status: 'loading' }} />)
+      expect(screen.getByText('Checking…')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows remote badge for a remote file', async () => {
     const props = defaultProps()
     props.files = [{ ...baseFile, remote: true }]

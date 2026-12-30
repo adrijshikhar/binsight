@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import DashboardChart from './DashboardChart'
 import type { Bucket, DashboardPanel, Source } from '../lib/dashboard'
 
+vi.mock('../lib/useMediaQuery', () => ({ useMediaQuery: () => false }))
+
 const sources: Source[] = ['orders', 'billing', 'warehouse'].map((id) => ({
   id,
   name: id,

@@ -24,6 +24,9 @@
 .dashboard-chart-paging span {
   color: var(--brand-foreground);
 }
+.dashboard-chart-actions > [data-labeled] {
+  min-width: 96px;
+}
 .dashboard-chart-unit {
   margin-right: auto;
   color: var(--muted-foreground);
@@ -36,11 +39,17 @@
   width: 14px;
   height: 14px;
 }
+.dashboard-chart-body,
+.dashboard-chart-table {
+  flex: 1 0 152px;
+  min-height: 0;
+}
+.dashboard-chart[data-distribution] .dashboard-chart-table {
+  flex-basis: 130px;
+}
 .dashboard-chart-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 193px;
-  flex: 1 1 auto;
-  min-height: 150px;
   padding: 0 16px 10px;
 }
 .dashboard-chart-plot {
@@ -173,12 +182,19 @@
   margin-right: 7px;
 }
 .dashboard-chart-table {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
+.dashboard-chart-table [data-slot='table-container'] {
+  flex: 1;
+  min-height: 0;
+}
+
 .dashboard-chart-table :is(th, td) {
   text-align: end;
   padding-block: 0;
-  height: 32px;
+  height: 27px;
 }
 .dashboard-chart-table :is(th, td):first-child {
   text-align: start;
@@ -187,6 +203,7 @@
   background-color: var(--selection);
 }
 .dashboard-chart-table td button {
+  height: 24px;
   color: var(--brand-foreground);
   font-family: inherit;
 }
@@ -195,7 +212,7 @@
   outline-offset: -2px;
 }
 .dashboard-chart-paging {
-  padding: 4px 12px 4px 16px;
+  padding: 2px 12px 2px 16px;
 }
 .dashboard-chart-paging span {
   margin-right: auto;
@@ -217,8 +234,14 @@
   }
 }
 @media (max-height: 800px) {
+  .dashboard-chart-body,
+  .dashboard-chart-table {
+    flex-basis: 116px;
+  }
+  .dashboard-chart-table :is(th, td) {
+    height: 26px;
+  }
   .dashboard-chart-body {
-    min-height: 116px;
     padding-bottom: 8px;
   }
   .dashboard-chart-summary {
