@@ -3,6 +3,18 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0](https://github.com/adrijshikhar/binsight/compare/v0.3.0...v0.4.0) (2027-01-01)
+
+
+### Features
+
+* investigate binlog activity with pinned dashboards and guarded evidence ([#57](https://github.com/adrijshikhar/binsight/issues/57)) ([cc23ae4](https://github.com/adrijshikhar/binsight/commit/cc23ae4a16860f2c8a8ff0cee3cda37d8b230e7d))
+
+
+### Bug Fixes
+
+* **release:** audit the generated Homebrew cask and support isolated retries ([#53](https://github.com/adrijshikhar/binsight/issues/53)) ([64e3fb6](https://github.com/adrijshikhar/binsight/commit/64e3fb683227047aad99143e319c1f02f2ff48cd))
+
 ## [0.3.0](https://github.com/adrijshikhar/binsight/compare/v0.2.1...v0.3.0) (2026-12-28)
 
 
