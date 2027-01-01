@@ -52,6 +52,8 @@ export default function EventsTable<G, E>({
   const internalScrollRef = useRef<HTMLDivElement>(null)
 
   const rowVirtualizer = useVirtualizer({
+    // Defer virtual row layout until WebKit finishes delivering viewport changes.
+    useAnimationFrameWithResizeObserver: true,
     count: loading ? 0 : visualRows.length,
     getScrollElement: () => internalScrollRef.current,
     estimateSize: () => estimateSize,

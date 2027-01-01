@@ -115,10 +115,16 @@ function PagingExample({ ranges }: { ranges: string[] }) {
       <output className="data-text" aria-live="polite">
         {ranges[position]}
       </output>
-      <Button variant="outline" ref={previous} disabled={position === 0} onClick={() => move(-1)}>
+      <Button data-labeled variant="outline" ref={previous} disabled={position === 0} onClick={() => move(-1)}>
         Previous
       </Button>
-      <Button variant="outline" ref={next} disabled={position === ranges.length - 1} onClick={() => move(1)}>
+      <Button
+        data-labeled
+        variant="outline"
+        ref={next}
+        disabled={position === ranges.length - 1}
+        onClick={() => move(1)}
+      >
         Next
       </Button>
     </div>
@@ -261,13 +267,19 @@ export default function HelpView({
                 </p>
                 {results.length ? (
                   results.map((item) => (
-                    <Button key={item.id} variant="ghost" className="help-search-result" onClick={() => jump(item)}>
+                    <Button
+                      data-labeled
+                      key={item.id}
+                      variant="ghost"
+                      className="help-search-result"
+                      onClick={() => jump(item)}
+                    >
                       {item.label}
                       <span>{TOPICS[item.topic]}</span>
                     </Button>
                   ))
                 ) : (
-                  <Button variant="outline" onClick={clear}>
+                  <Button data-labeled variant="outline" onClick={clear}>
                     Clear search
                   </Button>
                 )}
@@ -323,6 +335,7 @@ export default function HelpView({
         </Tabs>
         <DialogFooter className="help-footer">
           <Button
+            data-labeled
             variant="link"
             onClick={() => {
               savedScroll.current = panel.current?.scrollTop ?? 0

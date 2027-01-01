@@ -1,3 +1,4 @@
+import type { EvidenceRef } from '../lib/dashboard'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -11,6 +12,7 @@ import type { HexResult } from '../lib/types'
 const HEX_WINDOW = 4096 // must match hexsvc.WindowBytes
 
 interface Props {
+  evidence?: EvidenceRef
   fileId: number
   pos: number
   sql?: string
@@ -25,7 +27,7 @@ interface Props {
  * absolute offset, hex and ASCII rows. Tooltips expose field annotations.
  * A prev/next pager navigates large events.
  */
-export default function HexView({ fileId, pos, sql, initialOffset, onOffsetChange }: Props) {
+export default function HexView({ evidence, fileId, pos, sql, initialOffset, onOffsetChange }: Props) {
   const [hex, setHex] = useState<HexResult | null>(null)
   const initialStart =
     initialOffset !== undefined && initialOffset >= pos
@@ -91,7 +93,7 @@ export default function HexView({ fileId, pos, sql, initialOffset, onOffsetChang
     setHex(null)
     setErr('')
     api
-      .hex(fileId, pos, winStart, HEX_WINDOW)
+      .hex(fileId, pos, winStart, HEX_WINDOW, ...(evidence ? ([evidence] as const) : ([] as const)))
       .then((h) => {
         if (!cancelled) {
           setHex(h)
@@ -134,7 +136,7 @@ export default function HexView({ fileId, pos, sql, initialOffset, onOffsetChang
     return (
       <Alert variant="error" role="alert" className="flex items-center justify-between">
         <span>{err}</span>
-        <Button variant="outline" onClick={() => setRetry((value) => value + 1)}>
+        <Button data-labeled variant="outline" onClick={() => setRetry((value) => value + 1)}>
           Retry
         </Button>
       </Alert>
@@ -257,6 +259,7 @@ export default function HexView({ fileId, pos, sql, initialOffset, onOffsetChang
         {(hasPrev || hasMore) && (
           <span className="ml-3 inline-flex gap-2">
             <Button
+              data-labeled
               ref={previousRef}
               variant="ghost"
               disabled={!hasPrev}
@@ -268,6 +271,7 @@ export default function HexView({ fileId, pos, sql, initialOffset, onOffsetChang
               Previous
             </Button>
             <Button
+              data-labeled
               ref={nextRef}
               variant="ghost"
               disabled={!hasMore}

@@ -128,6 +128,7 @@ export default function FilterBar(props: FilterBarProps) {
           }}
         />
         <Button
+          data-labeled
           type="button"
           onClick={handleJump}
           disabled={jump.trim() === ''}
@@ -178,6 +179,7 @@ export default function FilterBar(props: FilterBarProps) {
           )}
         </div>
         <Button
+          data-labeled
           ref={filtersTrigger}
           variant="outline"
           aria-expanded={panel === 'filters'}
@@ -187,6 +189,7 @@ export default function FilterBar(props: FilterBarProps) {
           <ListFilter /> Filters
         </Button>
         <Button
+          data-labeled
           ref={jumpTrigger}
           variant="outline"
           aria-expanded={panel === 'jump'}
@@ -287,6 +290,7 @@ export default function FilterBar(props: FilterBarProps) {
           <div className="events-filter-chips" role="group" aria-label="Active filters">
             {filters.types.map((t) => (
               <Button
+                data-labeled
                 variant="outline"
                 data-filter-remove
                 key={`type-${t}`}
@@ -301,6 +305,7 @@ export default function FilterBar(props: FilterBarProps) {
             ))}
             {filters.dbs.map((db) => (
               <Button
+                data-labeled
                 variant="outline"
                 data-filter-remove
                 key={`db-${db}`}
@@ -315,6 +320,7 @@ export default function FilterBar(props: FilterBarProps) {
             ))}
             {filters.tables.map((tbl) => (
               <Button
+                data-labeled
                 variant="outline"
                 data-filter-remove
                 key={`tbl-${tbl}`}
@@ -333,6 +339,7 @@ export default function FilterBar(props: FilterBarProps) {
             {/* Active transaction badges */}
             {txnIds.map((id) => (
               <Button
+                data-labeled
                 variant="outline"
                 data-filter-remove
                 key={`tx-${id}`}
@@ -347,6 +354,7 @@ export default function FilterBar(props: FilterBarProps) {
             {/* Clear all filters */}
             {hasActiveFilters && (
               <Button
+                data-labeled
                 variant="ghost"
                 type="button"
                 onClick={() => {

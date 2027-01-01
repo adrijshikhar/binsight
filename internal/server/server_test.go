@@ -390,4 +390,43 @@ func TestAnomaliesAPI(t *testing.T) {
 	if len(files) != 1 || files[0].AnomalyCount != 2 || files[0].AnomalyMaxSeverity != "high" {
 		t.Fatalf("file badge enrichment wrong: %+v", files)
 	}
+
+	read := func(extra string, code int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, loopback(httptest.NewRequest("GET", "/api/anomalies?file="+itoa(f.ID)+extra, nil)))
+		if w.Code != code || w.Header().Get("Content-Type") != "application/json" {
+			t.Fatalf("findings %s: %d", extra, w.Code)
+		}
+		return w.Body.String()
+	}
+	cached := srv.lastFindings.Load()
+	if cached == nil || read("&severity=high", 200) != rec.Body.String() || srv.lastFindings.Load() != cached {
+		t.Fatal("ready response was not reused")
+	}
+	if body := read("&severity=low", 200); !strings.Contains(body, "long_txn") || strings.Contains(body, "huge_txn_bytes") {
+		t.Fatal("severity leaked across reads")
+	}
+	const status = "&severity=low&include_status=1"
+	if body := read(status, 200); !strings.Contains(body, `"status":"ready"`) || read(status, 200) != body {
+		t.Fatal("missing status on repeated read")
+	}
+	if err := s.ClearAnomalies(f.ID); err != nil {
+		t.Fatal(err)
+	}
+	if body := read(status, 200); strings.Contains(body, "long_txn") || !strings.Contains(body, `"status":"loading"`) {
+		t.Fatal("cached response survived invalidation")
+	}
+	read("&severity=low", 503)
+	if err := s.InsertAnomalies([]*store.Anomaly{{FileID: f.ID, Detector: "oversized", Severity: "low", Message: strings.Repeat("x", 257<<10)}}); err != nil {
+		t.Fatal(err)
+	}
+	if body := read(status, 200); !strings.Contains(body, "oversized") || srv.lastFindings.Load() != nil {
+		t.Fatal("large response retained or truncated")
+	}
+	if err := s.DeleteFile(f.ID); err != nil {
+		t.Fatal(err)
+	}
+	read(status, 404)
+
 }

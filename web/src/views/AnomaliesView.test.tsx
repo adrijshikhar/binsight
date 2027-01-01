@@ -45,7 +45,7 @@ function makeProps(overrides = {}) {
 }
 
 beforeEach(() => {
-  vi.spyOn(apiModule.api, 'anomalies').mockResolvedValue(MOCK_ANOMALIES)
+  vi.spyOn(apiModule.api, 'findings').mockResolvedValue({ status: 'ready', version: 'v1', values: MOCK_ANOMALIES })
 })
 
 describe('AnomaliesView', () => {
@@ -105,9 +105,11 @@ describe('AnomaliesView', () => {
 
   it('reveals the untouched finding, table and applicable metric on first focus', async () => {
     const message = '  Long evidence\n  with preserved trailing space  '
-    vi.spyOn(apiModule.api, 'anomalies').mockResolvedValue([
-      { ...MOCK_ANOMALIES[0], message, db_name: 'archive', table_name: 'orders' },
-    ])
+    vi.spyOn(apiModule.api, 'findings').mockResolvedValue({
+      status: 'ready',
+      version: 'v1',
+      values: [{ ...MOCK_ANOMALIES[0], message, db_name: 'archive', table_name: 'orders' }],
+    })
     wrap(<AnomaliesView {...makeProps()} />)
     const cell = await screen.findByRole('cell', { name: /long evidence/i })
     await act(async () => cell.focus())
@@ -135,8 +137,18 @@ describe('AnomaliesView', () => {
     expect(onOpenEvent).toHaveBeenCalledWith(100, true)
   })
 
+  it('labels partial findings without reporting a clean file when no rows remain', () => {
+    const props = { ...makeProps(), findingsState: { status: 'partial' as const, error: 'One rule failed' } }
+    const { rerender } = wrap(<AnomaliesView {...props} findings={MOCK_ANOMALIES} />)
+    expect(screen.getByText('Partial results · 2')).toBeTruthy()
+    expect(screen.getByText(/One rule failed/)).toBeTruthy()
+    rerender(<AnomaliesView {...props} findings={[]} />)
+    expect(screen.getByText('Partial results')).toBeTruthy()
+    expect(screen.queryByText(/No anomalies detected|0 findings/)).toBeNull()
+  })
+
   it('shows empty state when no anomalies', async () => {
-    vi.spyOn(apiModule.api, 'anomalies').mockResolvedValue([])
+    vi.spyOn(apiModule.api, 'findings').mockResolvedValue({ status: 'ready', version: 'v1', values: [] })
     wrap(<AnomaliesView {...makeProps()} />)
     await waitFor(() => {
       expect(screen.getByText(/No anomalies detected/i)).toBeTruthy()
@@ -144,16 +156,55 @@ describe('AnomaliesView', () => {
   })
 
   it('shows error alert on API failure', async () => {
-    vi.spyOn(apiModule.api, 'anomalies').mockRejectedValue(new Error('fail'))
+    vi.spyOn(apiModule.api, 'findings').mockRejectedValue(new Error('fail'))
     wrap(<AnomaliesView {...makeProps()} />)
     await waitFor(() => {
       expect(screen.getByRole('alert')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Retry findings' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Run detection' })).toBeTruthy()
     })
   })
 
   it('shows severity filter select', () => {
     wrap(<AnomaliesView {...makeProps()} />)
     expect(screen.getByRole('combobox').textContent).toContain('All severities')
+  })
+
+  it.each([false, true])('restores lost detection focus and respects a move to Severity (%s)', async (moved) => {
+    const user = userEvent.setup()
+    let fail!: (error: Error) => void
+    const detect = vi
+      .spyOn(apiModule.api, 'detect')
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject
+        }),
+      )
+      .mockResolvedValue(undefined)
+    wrap(<AnomaliesView {...makeProps()} />)
+    const run = screen.getByRole<HTMLButtonElement>('button', { name: 'Run detection' })
+    run.focus()
+    // jsdom keeps focus when a button becomes disabled.
+    run.addEventListener('click', () => run.blur(), { once: true })
+    await user.keyboard('{Enter}')
+    expect(run.disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Detecting...', busy: true })).toBe(run)
+    expect(detect).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(document.body)
+    const severity = screen.getByRole('combobox', { name: 'Severity' })
+    if (moved) severity.focus()
+    await act(async () => fail(new Error('Offline')))
+    expect(screen.getByRole('button', { name: 'Retry detection', busy: false, description: /Offline/ })).toBe(run)
+    expect(screen.getByRole('alert').textContent).toContain('Showing previous results.')
+    expect(screen.queryByRole('button', { name: /^(Run detection|Retry)$/ })).toBeNull()
+    expect(document.activeElement).toBe(moved ? severity : run)
+    if (!moved) {
+      await user.keyboard('{Enter}')
+      expect(detect).toHaveBeenCalledTimes(2)
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(run.disabled).toBe(false)
+      expect(screen.getByRole('button', { name: 'Run detection' })).toBe(run)
+    }
   })
 
   it('shows re-run detection button', () => {

@@ -1,12 +1,12 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Info, TriangleAlert } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ArrowRight, Info, TriangleAlert } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, XAxis, YAxis } from 'recharts'
 import { Button } from './ui/button'
 import { Skeleton } from './ui/skeleton'
 import { api } from '../lib/api'
 import type { EventPage, Severity, Txn } from '../lib/types'
 import { transactionOrdinals } from '../lib/format'
-import { colorFor } from './MetricsCharts'
+import { colorFor, EventBar } from './MetricsCharts'
 
 const NO_FINDINGS: ReadonlyMap<number, Severity> = new Map()
 
@@ -64,9 +64,9 @@ const SequenceChart = memo(function SequenceChart({
             axisLine={false}
             stroke="var(--muted-foreground)"
           />
-          <Bar dataKey="size" maxBarSize={14} minPointSize={1} isAnimationActive={false}>
+          <Bar dataKey="size" shape={EventBar} maxBarSize={14} minPointSize={1} isAnimationActive={false}>
             {events.map((event) => (
-              <Cell key={event.id} fill={colorFor(event.type_name)} />
+              <Cell key={event.id} fill={colorFor(event.type_name)} stroke={colorFor(event.type_name, 'edge')} />
             ))}
           </Bar>
         </BarChart>
@@ -126,7 +126,6 @@ export interface SequenceSelection {
 export function EventSequence({
   fileId,
   indexRevision = 0,
-  indexedAt,
   onOpenEvent,
   onOpenTxn,
   onTransactions,
@@ -135,7 +134,6 @@ export function EventSequence({
 }: {
   fileId: number
   indexRevision?: number
-  indexedAt?: string
   onOpenEvent: (position: number, selection: SequenceSelection) => void
   onOpenTxn?: (id: number) => void
   onTransactions?: (transactions: Txn[]) => void
@@ -157,12 +155,10 @@ export function EventSequence({
   const retryRef = useRef<HTMLButtonElement>(null)
   const pagingFocus = useRef(false)
   const inspection = useRef(restore)
-  const previousFile = useRef({ fileId, indexRevision, indexedAt })
+  const loadedCursor = useRef<number | undefined>(undefined)
   const cursor = cursors[cursors.length - 1]
   useEffect(() => {
     let cancelled = false
-    setTransactions([])
-    onTransactions?.([])
     api
       .txns(fileId)
       .then((value) => {
@@ -174,22 +170,15 @@ export function EventSequence({
     return () => {
       cancelled = true
     }
-  }, [fileId, indexRevision, indexedAt, onTransactions])
-  useEffect(() => {
-    const previous = previousFile.current
-    previousFile.current = { fileId, indexRevision, indexedAt }
-    if (previous.fileId === fileId && previous.indexRevision === indexRevision && previous.indexedAt === indexedAt)
-      return
-    inspection.current = undefined
-    setCursors([0])
-    setIndex(0)
-  }, [fileId, indexRevision, indexedAt])
+  }, [fileId, indexRevision, onTransactions])
   useEffect(() => {
     let cancelled = false
-    setPage(null)
+    if (loadedCursor.current !== cursor) {
+      setPage(null)
+      setPinned(false)
+      setShowHint(true)
+    }
     setError('')
-    setPinned(false)
-    setShowHint(true)
     api
       .events({ file: fileId, limit: 500, cursor })
       .then((result) => {
@@ -210,7 +199,9 @@ export function EventSequence({
             pagingFocus.current = true
           }
           setPage(result)
-          setIndex(Math.max(0, restoredIndex))
+          if (loadedCursor.current !== cursor) setIndex(Math.max(0, restoredIndex))
+          else setIndex((i) => Math.min(i, Math.max(0, result.events.length - 1)))
+          loadedCursor.current = cursor
         }
       })
       .catch((reason: unknown) => {
@@ -219,7 +210,7 @@ export function EventSequence({
     return () => {
       cancelled = true
     }
-  }, [fileId, cursor, retry, indexRevision, indexedAt])
+  }, [fileId, cursor, retry, indexRevision])
   useLayoutEffect(() => {
     const chart = chartRef.current
     if (!chart) return
@@ -274,6 +265,7 @@ export function EventSequence({
       <div role="alert">
         Could not load event sequence: {error}{' '}
         <Button
+          data-labeled
           ref={retryRef}
           variant="outline"
           onClick={() => {
@@ -310,9 +302,8 @@ export function EventSequence({
       dataExpanded,
     })
   const labels = offsetTicks(offsets, plotWidth, digits, showHint ? index : undefined)
-  const hasNext = Boolean(
-    page.next_cursor && page.next_cursor !== cursor && page.total > (cursors.length - 1) * 500 + events.length,
-  )
+  const start = (cursors.length - 1) * 500
+  const hasNext = Boolean(page.next_cursor && page.next_cursor !== cursor && page.total > start + events.length)
   const hasPages = cursors.length > 1 || hasNext
   return (
     <section className="event-sequence">
@@ -411,39 +402,49 @@ export function EventSequence({
             </>
           )}
         </span>
-        <Button variant="outline" onClick={() => inspect(selected.pos)}>
-          Open event {selected.pos}
+        <Button
+          data-labeled
+          variant="ghost"
+          className="text-brand-foreground"
+          aria-label={`Open event ${selected.pos}`}
+          onClick={() => inspect(selected.pos)}
+        >
+          Open event <ArrowRight aria-hidden="true" />
         </Button>
-      </div>
-      {hasPages && (
-        <div className="event-sequence-heading">
-          <span>
-            {page.total.toLocaleString()} {page.total === 1 ? 'event' : 'events'} total
-          </span>
-          <span>
+        {hasPages && (
+          <nav className="event-paging" aria-label="Event pages">
+            <span>
+              {(start + 1).toLocaleString()}–{(start + events.length).toLocaleString()} of {page.total.toLocaleString()}
+            </span>
             <Button
-              variant="outline"
+              size="icon"
+              variant="ghost"
+              aria-label="Previous page"
+              title="Previous page"
               disabled={cursors.length === 1}
               onClick={() => {
                 pagingFocus.current = true
                 setCursors((old) => old.slice(0, -1))
               }}
             >
-              Previous
-            </Button>{' '}
+              <ChevronLeft aria-hidden="true" />
+            </Button>
             <Button
-              variant="outline"
+              size="icon"
+              variant="ghost"
+              aria-label="Next page"
+              title="Next page"
               disabled={!hasNext}
               onClick={() => {
                 pagingFocus.current = true
                 setCursors((old) => [...old, page.next_cursor])
               }}
             >
-              Next
+              <ChevronRight aria-hidden="true" />
             </Button>
-          </span>
-        </div>
-      )}
+          </nav>
+        )}
+      </div>
       <details open={dataExpanded} onToggle={(event) => setDataExpanded(event.currentTarget.open)}>
         <summary>View event data</summary>
         {dataExpanded && (

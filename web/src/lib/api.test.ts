@@ -209,5 +209,7 @@ describe('api.anomalies', () => {
     expect(calls[0]).toBe('/api/anomalies?file=5&severity=high')
     await api.anomalies(5)
     expect(calls[1]).toBe('/api/anomalies?file=5')
+    await api.findings(5)
+    expect(calls[2]).toBe('/api/anomalies?file=5&include_status=1')
   })
 })

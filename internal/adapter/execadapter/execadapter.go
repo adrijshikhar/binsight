@@ -106,8 +106,12 @@ func (s *stream) Close() error {
 
 // Decode spawns the subprocess with protocol flags and streams its stdout.
 func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.DecodeOpts) (adapter.EventStream, error) {
+	path, extraFiles, err := src.CommandFile()
+	if err != nil {
+		return nil, err
+	}
 	args := append([]string{}, a.cmd[1:]...)
-	args = append(args, "--file", src.Path, "--format", "json-lines")
+	args = append(args, "--file", path, "--format", "json-lines")
 	if src.Offset > 0 {
 		args = append(args, "--offset", strconv.FormatUint(src.Offset, 10))
 	}
@@ -118,6 +122,7 @@ func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.D
 		args = append(args, "--at-pos", strconv.FormatUint(opts.AtPos, 10))
 	}
 	cmd := exec.CommandContext(ctx, a.cmd[0], args...)
+	cmd.ExtraFiles = extraFiles
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()

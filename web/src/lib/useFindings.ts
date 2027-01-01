@@ -1,51 +1,57 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from './api'
 import type { Anomaly, FindingsStatus } from './types'
 
 type Data = { file: number; revision: number; indexRevision: number; values: Anomaly[] } & FindingsStatus
+const empty: Anomaly[] = []
 
-export function useFindings(file: number, indexRevision = 0, revision = 0, enabled = true) {
+export function useFindings(
+  file: number,
+  indexRevision = 0,
+  revision = 0,
+  enabled = true,
+  version?: string,
+  detecting = false,
+) {
   const [data, setData] = useState<Data | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (!enabled || !file) return
+    if (!enabled || !file || detecting) return
     let active = true
-    setData((previous) =>
-      previous?.file === file &&
-      previous.revision === revision &&
-      (previous.status === 'ready' || previous.status === 'stale')
-        ? { ...previous, indexRevision, status: 'stale', error: undefined }
-        : { file, revision, indexRevision, values: [], status: 'loading' },
-    )
+    const request = { file, revision, indexRevision, version }
     api
-      .anomalies(file)
-      .then((values) => {
-        if (active) setData({ file, revision, indexRevision, values, status: 'ready' })
+      .findings(file)
+      .then((result) => {
+        if (!active) return
+        if (result.status === 'loading') return
+        if (version && result.version !== version) {
+          throw new Error('Findings changed while loading. Refreshing the file list…')
+        }
+        if (!Array.isArray(result.values)) throw new Error('Missing findings data.')
+        setData({
+          ...request,
+          ...result,
+          values: result.status === 'error' ? empty : result.values,
+        })
       })
       .catch((error: unknown) => {
-        if (active)
-          setData((previous) => ({
-            file,
-            revision,
-            indexRevision,
-            values: previous?.file === file && previous.revision === revision ? previous.values : [],
-            status:
-              previous?.file === file && previous.revision === revision && previous.status === 'stale'
-                ? 'stale'
-                : 'error',
-            error: error instanceof Error ? error.message : String(error),
-          }))
+        if (!active) return
+        const message = error instanceof Error ? error.message : String(error)
+        setData((previous) =>
+          previous?.file === file && previous.revision === revision && previous.values.length
+            ? { ...previous, status: 'stale', error: message }
+            : { ...request, values: empty, status: 'error', error: message },
+        )
       })
     return () => {
       active = false
     }
-  }, [enabled, file, indexRevision, revision, attempt])
-  const current = data?.file === file && data.revision === revision
-  const findings = useMemo(() => (current ? data!.values : []), [current, data])
-  const state: FindingsStatus = current
-    ? data.indexRevision === indexRevision
-      ? data
-      : { status: 'stale' }
-    : { status: 'loading' }
-  return { findings, state, retry: () => setAttempt((value) => value + 1) }
+  }, [enabled, file, indexRevision, revision, attempt, version, detecting])
+  const current =
+    enabled &&
+    data?.file === file &&
+    data.revision === revision &&
+    (data.status !== 'error' || (data.indexRevision === indexRevision && (!version || data.version === version)))
+  const state: FindingsStatus = current ? data : { status: 'loading' }
+  return { findings: current ? data.values : empty, state, retry: () => setAttempt((value) => value + 1) }
 }

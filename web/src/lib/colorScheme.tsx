@@ -1,11 +1,12 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react'
 
-export type ThemePreference = 'dark' | 'light' | 'auto'
+type Theme = 'dark' | 'midnight' | 'light'
+export type ThemePreference = Theme | 'auto'
 export type DensityPreference = 'standard' | 'compact'
 
 export interface ColorSchemeContextValue {
   preference: ThemePreference
-  resolved: 'dark' | 'light'
+  resolved: Theme
   setPreference: (val: ThemePreference) => void
   setThemePreview: (val: ThemePreference | null) => void
   densityPreference: DensityPreference
@@ -28,7 +29,7 @@ export function getSystemScheme(): 'dark' | 'light' {
 export function getStoredPreference(): ThemePreference {
   try {
     const val = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY)
-    if (val === 'dark' || val === 'light' || val === 'auto') return val
+    if (val === 'dark' || val === 'midnight' || val === 'light' || val === 'auto') return val
   } catch {
     // blocked or unavailable storage
   }
@@ -44,28 +45,24 @@ function getStoredDensity(): DensityPreference {
   return 'standard'
 }
 
-export function resolveScheme(pref: ThemePreference): 'dark' | 'light' {
+export function resolveScheme(pref: ThemePreference): Theme {
   if (pref === 'auto') return getSystemScheme()
   return pref
 }
 
-export function applySchemeToDOM(resolved: 'dark' | 'light') {
+export function applySchemeToDOM(resolved: Theme) {
   if (typeof document === 'undefined') return
   const root = document.documentElement
   root.setAttribute('data-theme', resolved)
-  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', resolved)
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', resolved === 'light' ? 'light' : 'dark')
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', resolved === 'dark' ? '#141516' : '#ffffff')
-  if (resolved === 'dark') {
-    root.classList.add('dark')
-  } else {
-    root.classList.remove('dark')
-  }
+    ?.setAttribute('content', resolved === 'midnight' ? '#010102' : resolved === 'dark' ? '#141516' : '#f5f7fb')
+  root.classList.toggle('dark', resolved !== 'light')
 }
 
 // Initial script application before React mounts to prevent flash
-export function applyInitialScheme(): { preference: ThemePreference; resolved: 'dark' | 'light' } {
+export function applyInitialScheme(): { preference: ThemePreference; resolved: Theme } {
   const preference = getStoredPreference()
   const resolved = resolveScheme(preference)
   applySchemeToDOM(resolved)
@@ -94,7 +91,7 @@ export function ColorSchemeProvider({ children }: { children: React.ReactNode })
     setPrefState(newPref)
     try {
       localStorage.setItem(STORAGE_KEY, newPref)
-      localStorage.setItem(LEGACY_STORAGE_KEY, newPref)
+      localStorage.setItem(LEGACY_STORAGE_KEY, newPref === 'midnight' ? 'dark' : newPref)
     } catch {
       // ignore
     }

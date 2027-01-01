@@ -30,7 +30,7 @@ export function parseUrlState(search: string): UrlState {
     const n = parseInt(file, 10)
     if (!Number.isNaN(n) && n > 0) state.file = n
   }
-  const tab = p.get('tab')
+  const tab = p.get('view') === 'dashboard' ? 'dashboard' : p.get('tab')
   if (tab) state.tab = tab
   const severity = p.get('severity')
   if (severity === 'critical' || severity === 'high' || severity === 'medium' || severity === 'low')
@@ -64,7 +64,7 @@ export function parseUrlState(search: string): UrlState {
 export function buildUrlState(state: UrlState): string {
   const p = new URLSearchParams()
   if (state.file && state.file > 0) p.set('file', String(state.file))
-  if (state.tab) p.set('tab', state.tab)
+  if (state.tab) p.set(state.tab === 'dashboard' ? 'view' : 'tab', state.tab)
   if (state.severity) p.set('severity', state.severity)
   if (state.type) p.set('type', state.type)
   if (state.db) p.set('db', state.db)

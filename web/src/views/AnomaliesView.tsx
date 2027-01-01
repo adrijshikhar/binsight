@@ -1,5 +1,7 @@
+import { FindingsAlert } from '../components/FindingsAlert'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
+import { useRetryFocus } from '../lib/a11y'
 import { useFindings } from '../lib/useFindings'
 import type { Anomaly, FindingsStatus, Severity } from '../lib/types'
 import { Alert } from '@/components/ui/alert'
@@ -19,6 +21,7 @@ interface AnomaliesViewProps {
   findings?: Anomaly[]
   findingsState?: FindingsStatus
   onRetryFindings?: () => void
+  onDetectionFinished?: () => void
   severity?: Severity | ''
   onSeverityChange?: (severity: Severity | '') => void
 }
@@ -83,6 +86,7 @@ export default function AnomaliesView({
   findings,
   findingsState,
   onRetryFindings,
+  onDetectionFinished,
   severity,
   onSeverityChange,
 }: AnomaliesViewProps) {
@@ -94,11 +98,13 @@ export default function AnomaliesView({
   const setSev = (next: Severity | '') => (onSeverityChange ? onSeverityChange(next) : setLocalSeverity(next))
   const [err, setErr] = useState('')
   const [detecting, setDetecting] = useState(false)
+  const retryDetection = useRetryFocus(detecting, err)
   const detectRequest = useRef(0)
   const anomalies = (findingsState ? (findings ?? []) : fallback.findings).filter((a) => !sev || a.severity === sev)
 
   useEffect(() => {
     detectRequest.current++
+    setErr('')
     setDetecting(false)
     return () => {
       detectRequest.current++
@@ -112,18 +118,16 @@ export default function AnomaliesView({
     const request = ++detectRequest.current
     api
       .detect(fileId)
-      .then(() => {
-        if (request === detectRequest.current) {
-          retryFindings()
-        }
-      })
       .catch((e: unknown) => {
         if (request === detectRequest.current) {
           setErr(e instanceof Error ? e.message : String(e))
         }
       })
       .finally(() => {
-        if (request === detectRequest.current) setDetecting(false)
+        if (request === detectRequest.current) {
+          setDetecting(false)
+          ;(onDetectionFinished ?? retryFindings)()
+        }
       })
   }
 
@@ -132,7 +136,7 @@ export default function AnomaliesView({
       <div className="investigation-heading anomaly-heading">
         <div>
           <h1 className="view-heading">Anomalies</h1>
-          {currentFindings.status === 'ready' && !err && (
+          {currentFindings.status === 'ready' && !err && !detecting && (
             <p>
               {anomalies.length} finding{anomalies.length === 1 ? '' : 's'}
               {(['critical', 'high', 'medium', 'low'] as const).map((level) => {
@@ -158,47 +162,40 @@ export default function AnomaliesView({
               <SelectItem value="low">low</SelectItem>
             </SelectPopup>
           </Select>
-          <Button variant="outline" onClick={rerunDetection} disabled={detecting}>
-            {detecting ? 'Detecting...' : 'Run detection'}
+          <Button
+            data-labeled
+            variant="outline"
+            ref={retryDetection}
+            onClick={rerunDetection}
+            disabled={detecting}
+            aria-busy={detecting}
+            aria-describedby={err ? 'detection-error' : undefined}
+          >
+            <span data-width-label="Retry detection">
+              <span>{detecting ? 'Detecting...' : err ? 'Retry detection' : 'Run detection'}</span>
+            </span>
           </Button>
         </div>
       </div>
       {err && (
-        <Alert variant="error" role="alert" className="flex items-center justify-between mb-0">
+        <Alert id="detection-error" variant="error" role="alert" className="mb-0">
           <span>{err}</span>
-          <Button variant="outline" className="ml-2" onClick={rerunDetection}>
-            Retry
-          </Button>
+          {currentFindings.status === 'ready' && <span>Showing previous results.</span>}
         </Alert>
       )}
-      {currentFindings.status !== 'ready' && (
-        <Alert
-          variant={currentFindings.status === 'error' || currentFindings.error ? 'error' : 'default'}
-          role={currentFindings.error ? 'alert' : 'status'}
-          className="flex items-center justify-between gap-2"
-        >
-          <span>
-            {currentFindings.status === 'error'
-              ? 'Findings unavailable'
-              : currentFindings.status === 'stale'
-                ? 'Previously loaded findings may be out of date.'
-                : 'Loading findings...'}
-            {currentFindings.status === 'error' && currentFindings.error && <span>: {currentFindings.error}</span>}
-          </span>
-          {currentFindings.error && (
-            <Button variant="outline" onClick={retryFindings}>
-              Retry findings
-            </Button>
-          )}
-        </Alert>
-      )}
-      {anomalies.length === 0 && !err && currentFindings.status === 'ready' ? (
+      <FindingsAlert
+        state={currentFindings}
+        count={anomalies.length}
+        onRetry={retryFindings}
+        className="flex items-center justify-between gap-2"
+      />
+      {anomalies.length === 0 && !detecting && !err && currentFindings.status === 'ready' ? (
         <Empty role="status">
           <EmptyHeader>
             <EmptyTitle>{sev ? 'No matching findings.' : 'No anomalies detected for this file.'}</EmptyTitle>
           </EmptyHeader>
           {sev && (
-            <Button variant="outline" onClick={() => setSev('')}>
+            <Button data-labeled variant="outline" onClick={() => setSev('')}>
               Clear filters
             </Button>
           )}
@@ -215,8 +212,8 @@ export default function AnomaliesView({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {anomalies.map((a) => (
-                <TableRow key={a.id} data-severity={a.severity}>
+              {anomalies.map((a, index) => (
+                <TableRow key={`${a.detector}:${a.event_pos}:${a.txn_id}:${index}`} data-severity={a.severity}>
                   <TableCell>
                     <Badge variant={severityToBadgeVariant(a.severity)} size="sm" data-severity={a.severity}>
                       {a.severity === 'low' ? <CircleAlert /> : <TriangleAlert />}

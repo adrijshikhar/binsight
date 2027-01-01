@@ -1,7 +1,10 @@
+import { createStreamStore } from '../lib/sse'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   Braces,
-  FileText,
+  Database,
   LayoutDashboard,
+  ChartNoAxesCombined,
   Layers,
   List,
   PanelLeft,
@@ -14,10 +17,11 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipTrigger, TooltipPopup } from '@/components/ui/tooltip'
 import { fmtBytes } from '../lib/format'
-import type { BinlogFile, StreamStatus } from '../lib/types'
+import type { BinlogFile, FindingsStatus } from '../lib/types'
 
 const VIEWS = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Dashboards', icon: LayoutDashboard },
+  { id: 'overview', label: 'Overview', icon: ChartNoAxesCombined },
   { id: 'events', label: 'Events', icon: List },
   { id: 'txns', label: 'Transactions', icon: Layers },
   { id: 'tables', label: 'Tables', icon: Table2 },
@@ -44,6 +48,44 @@ function BrandMark() {
   )
 }
 
+function findingsLabel(status?: FindingsStatus['status'], count?: number) {
+  if (status === 'error') return 'Unavailable'
+  if (status === 'stale') return 'Out of date'
+  if (status === 'loading') return 'Checking…'
+  if (status === 'partial') return count ? `Partial · ${count}` : 'Partial'
+  return count || null
+}
+
+function FindingsCount({
+  status,
+  count,
+  updated,
+}: {
+  status?: FindingsStatus['status']
+  count?: number
+  updated?: string
+}) {
+  const [confirmed, setConfirmed] = useState<number>()
+  useEffect(() => {
+    if (status === 'loading') {
+      const timer = window.setTimeout(() => setConfirmed(undefined), 1000)
+      return () => window.clearTimeout(timer)
+    }
+    setConfirmed(status === 'ready' ? count : undefined)
+  }, [status, count])
+  const checking = status === 'loading' && confirmed !== undefined
+  const label = checking ? confirmed || null : findingsLabel(status, count)
+  return label ? (
+    <span
+      className="workspace-view-count"
+      aria-busy={checking}
+      title={checking ? 'Checking for new findings…' : updated}
+    >
+      {label}
+    </span>
+  ) : null
+}
+
 export interface SidebarProps {
   files: BinlogFile[]
   activeId: number
@@ -56,9 +98,9 @@ export interface SidebarProps {
   onSelect: (id: number) => void
   onSettings?: () => void
   onArchitecture?: () => void
-  streamStatus?: StreamStatus
+  stream: ReturnType<typeof createStreamStore>
   indexConnection?: 'connecting' | 'connected' | 'reconnecting'
-  findingsState?: import('../lib/types').FindingsStatus
+  findingsState?: FindingsStatus
   findingsCount?: number
 }
 
@@ -73,15 +115,14 @@ export default function Sidebar({
   onToggle,
   onSelect,
   onSettings,
-  streamStatus,
+  stream,
   indexConnection,
   findingsState,
   findingsCount,
 }: SidebarProps) {
-  const anomalyCount = findingsState
-    ? (findingsCount ?? 0)
-    : (files.find((file) => file.id === activeId)?.anomaly_count ?? 0)
+  const activeFile = files.find((file) => file.id === activeId)
   const collapsed = targetCollapsed && !moving
+  const dashboard = activeView === 'dashboard'
   const toggleLabel = targetCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
   return (
     <div className="workspace-rail" data-collapsed={collapsed}>
@@ -125,36 +166,42 @@ export default function Sidebar({
               >
                 <Icon size={16} aria-hidden="true" />
                 {!collapsed && <span>{label}</span>}
-                {!collapsed &&
-                  id === 'anomalies' &&
-                  (findingsState?.status === 'error' || findingsState?.status === 'stale' ? (
-                    <span className="workspace-view-count">
-                      {findingsState.status === 'error' ? 'Unavailable' : 'Out of date'}
-                    </span>
-                  ) : findingsState?.status !== 'loading' && anomalyCount > 0 ? (
-                    <span className="workspace-view-count">{anomalyCount}</span>
-                  ) : null)}
+                {!collapsed && id === 'anomalies' && (
+                  <FindingsCount
+                    key={activeId + ':' + activeFile?.index_revision}
+                    status={findingsState?.status ?? activeFile?.findings_status}
+                    count={findingsState ? findingsCount : activeFile?.anomaly_count}
+                    updated={findingsState?.updated_at ?? activeFile?.findings_updated_at}
+                  />
+                )}
               </a>
             )
-            return collapsed ? (
-              <Tooltip key={id}>
-                <TooltipTrigger render={link} />
-                <TooltipPopup side="right">{label}</TooltipPopup>
-              </Tooltip>
-            ) : (
-              <div key={id}>{link}</div>
+            return (
+              <div key={id}>
+                {collapsed ? (
+                  <Tooltip>
+                    <TooltipTrigger render={link} />
+                    <TooltipPopup side="right">{label}</TooltipPopup>
+                  </Tooltip>
+                ) : (
+                  link
+                )}
+              </div>
             )
           })}
         </nav>
       )}
-      <div className="workspace-files" aria-label="Binlog files">
+      <div className="workspace-files" role="group" aria-label="Sources">
         <div className="workspace-files-heading" aria-hidden={targetCollapsed}>
-          Files
+          Sources
         </div>
         {files.map((file) => {
           const name = file.path.split('/').pop() ?? file.path
           const description = file.error ? name + ' - error: ' + file.error : name + ' - ' + file.state
-          const tooltip = (file.error ? description : file.path) + (file.remote ? ' · remote' : '')
+          const tooltip =
+            (file.error ? description : file.path) +
+            (file.server_version ? ' · ' + file.server_version : '') +
+            (file.remote ? ' · remote' : '')
           return (
             <Tooltip key={file.id}>
               <TooltipTrigger
@@ -162,7 +209,7 @@ export default function Sidebar({
                   <Button
                     variant="ghost"
                     size={collapsed ? 'icon' : 'default'}
-                    aria-pressed={file.id === activeId}
+                    aria-pressed={dashboard ? undefined : file.id === activeId}
                     aria-label={description}
                     className="workspace-file-entry"
                     onClick={() => onSelect(file.id)}
@@ -170,7 +217,7 @@ export default function Sidebar({
                     {file.state === 'error' ? (
                       <TriangleAlert className="workspace-file-error" aria-hidden="true" />
                     ) : (
-                      <FileText aria-hidden="true" />
+                      <Database aria-hidden="true" />
                     )}
                     {!collapsed && (
                       <span className="workspace-file-entry-content">
@@ -180,7 +227,11 @@ export default function Sidebar({
                             {file.state}
                           </span>
                           {file.remote && <span>remote</span>}
-                          {!!file.anomaly_count && !onViewChange && <span>{file.anomaly_count}</span>}
+                          {!onViewChange && (
+                            <span title={file.findings_updated_at}>
+                              {findingsLabel(file.findings_status, file.anomaly_count)}
+                            </span>
+                          )}
                           <span className="workspace-file-size">{fmtBytes(file.size)}</span>
                         </span>
                       </span>
@@ -193,26 +244,7 @@ export default function Sidebar({
           )
         })}
       </div>
-      {streamStatus && streamStatus.state !== 'disabled' && (
-        <div className="workspace-stream-status">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Badge
-                  variant={streamStatus.state === 'error' ? 'error' : 'secondary'}
-                  role="status"
-                  aria-label={'Stream: ' + streamStatus.state}
-                />
-              }
-            >
-              {collapsed ? <Radio size={14} /> : streamStatus.state}
-            </TooltipTrigger>
-            <TooltipPopup side="right">
-              {'Stream: ' + streamStatus.state + ' (' + (streamStatus.file || 'no file') + ':' + streamStatus.pos + ')'}
-            </TooltipPopup>
-          </Tooltip>
-        </div>
-      )}
+      <StreamIndicator stream={stream} collapsed={collapsed} />
       {onSettings && (
         <div className="workspace-rail-footer">
           <Tooltip disabled={!collapsed}>
@@ -239,6 +271,31 @@ export default function Sidebar({
           <span className={collapsed ? 'sr-only' : undefined}>{'Index updates ' + indexConnection}</span>
         </div>
       )}
+    </div>
+  )
+}
+
+function StreamIndicator({ stream, collapsed }: Pick<SidebarProps, 'stream' | 'collapsed'>) {
+  const streamStatus = useSyncExternalStore(stream.subscribe, stream.getSnapshot)
+  if (!streamStatus || streamStatus.state === 'disabled') return null
+  return (
+    <div className="workspace-stream-status">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Badge
+              variant={streamStatus.state === 'error' ? 'error' : 'secondary'}
+              role="status"
+              aria-label={'Stream: ' + streamStatus.state}
+            />
+          }
+        >
+          {collapsed ? <Radio size={14} /> : streamStatus.state}
+        </TooltipTrigger>
+        <TooltipPopup side="right">
+          {'Stream: ' + streamStatus.state + ' (' + (streamStatus.file || 'no file') + ':' + streamStatus.pos + ')'}
+        </TooltipPopup>
+      </Tooltip>
     </div>
   )
 }

@@ -4,6 +4,7 @@
 package gomysql
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -112,7 +113,7 @@ func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.D
 		// offset > 4. (src.Offset > 4 takes the true-seek decodeResume path.)
 		count := 0
 		var runPos uint64 = 4 // running stream offset; the first event (FDE) is at 4
-		err := p.ParseFile(src.Path, 4, func(be *replication.BinlogEvent) error {
+		onEvent := func(be *replication.BinlogEvent) error {
 			select {
 			case <-ctx.Done():
 				return errStop
@@ -138,7 +139,7 @@ func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.D
 				}
 				return nil
 			}
-			ev := convert(be, pos, endPos)
+			ev := convert(be, pos, endPos, opts.CountsOnly)
 			select {
 			case st.ch <- ev:
 			case <-ctx.Done():
@@ -149,7 +150,28 @@ func (a *Adapter) Decode(ctx context.Context, src adapter.Source, opts adapter.D
 				return errStop
 			}
 			return nil
-		})
+		}
+		var err error
+		if src.File != nil {
+			// The verified prefix already includes the four magic bytes.
+			err = p.ParseReader(io.NewSectionReader(src.File, adapter.BinlogHeaderEnd, 1<<63-1-adapter.BinlogHeaderEnd), onEvent)
+		} else {
+			f, openErr := os.Open(src.Path)
+			if openErr != nil {
+				st.errCh <- openErr
+				return
+			}
+			defer f.Close()
+			r := bufio.NewReaderSize(f, 128<<10)
+			var magic [4]byte
+			if _, err = io.ReadFull(r, magic[:]); err == nil {
+				if !bytes.Equal(magic[:], binlogMagic) {
+					err = fmt.Errorf("%s is not a valid binlog file", src.Path)
+				} else {
+					err = p.ParseReader(r, onEvent)
+				}
+			}
+		}
 		if err != nil && !isStop(err) {
 			st.errCh <- err
 			return
@@ -202,7 +224,7 @@ func (a *Adapter) decodeResume(ctx context.Context, src adapter.Source, opts ada
 		// main decode path). The accumulator stays
 		// correct past 4 GiB and handles MariaDB LogPos=0 inline events.
 		runPos := src.Offset
-		err := p.ParseReader(f, func(be *replication.BinlogEvent) error {
+		err := p.ParseReader(bufio.NewReaderSize(f, 128<<10), func(be *replication.BinlogEvent) error {
 			select {
 			case <-ctx.Done():
 				return errStop
@@ -212,7 +234,7 @@ func (a *Adapter) decodeResume(ctx context.Context, src adapter.Source, opts ada
 			pos := runPos
 			endPos := pos + size
 			runPos = endPos
-			ev := convert(be, pos, endPos)
+			ev := convert(be, pos, endPos, opts.CountsOnly)
 			select {
 			case st.ch <- ev:
 			case <-ctx.Done():
@@ -238,7 +260,7 @@ var staticNativeGoMySQL = json.RawMessage(`{"adapter":"go-mysql"}`)
 // convert maps a go-mysql event into the normalized schema. nextPos is the
 // computed end offset (pos+size) — used instead of the raw LogPos so MariaDB
 // inline events with LogPos=0 still chain contiguously.
-func convert(be *replication.BinlogEvent, pos, nextPos uint64) *schema.Event {
+func convert(be *replication.BinlogEvent, pos, nextPos uint64, countsOnly bool) *schema.Event {
 	h := schema.Header{
 		Pos:       pos,
 		Timestamp: be.Header.Timestamp,
@@ -303,7 +325,12 @@ func convert(be *replication.BinlogEvent, pos, nextPos uint64) *schema.Event {
 		}
 		isUpdate := h.TypeName == "UPDATE_ROWS_V2" || h.TypeName == "UPDATE_ROWS_V1" || h.TypeName == "PARTIAL_UPDATE_ROWS"
 		isDelete := h.TypeName == "DELETE_ROWS_V2" || h.TypeName == "DELETE_ROWS_V1"
-		if isUpdate {
+		if countsOnly {
+			d.IndexedRows = len(e.Rows)
+			if isUpdate {
+				d.IndexedRows /= 2
+			}
+		} else if isUpdate {
 			// go-mysql emits update rows as [before, after, before, after, ...]
 			d.Rows = make([]schema.RowImage, 0, len(e.Rows)/2)
 			for i := 0; i+1 < len(e.Rows); i += 2 {

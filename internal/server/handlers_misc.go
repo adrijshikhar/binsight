@@ -198,9 +198,18 @@ func (srv *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	snapshot.Anomaly.TxnSeconds = updateThreshold(snapshot.Anomaly.TxnSeconds, req.Anomaly.TxnSeconds, defaults.TxnSeconds)
 	snapshot.Anomaly.EventRows = updateThreshold(snapshot.Anomaly.EventRows, req.Anomaly.EventRows, defaults.EventRows)
 	streamChanged := snapshot.Stream != srv.cfg.Stream
+	thresholdsChanged := snapshot.Anomaly != srv.cfg.Anomaly
 	var saveErr error
 	err := srv.reg.UpdateRoles(req.Roles.Indexer, req.Roles.Detail, req.Roles.Diff, func() error {
-		saveErr = config.Save(srv.store, &snapshot)
+		if thresholdsChanged {
+			var encoded []byte
+			encoded, saveErr = json.Marshal(&snapshot)
+			if saveErr == nil {
+				saveErr = srv.store.SaveDetectionConfig(string(encoded), snapshot.Anomaly.Key())
+			}
+		} else {
+			saveErr = config.Save(srv.store, &snapshot)
+		}
 		return saveErr
 	})
 	if err == nil {
@@ -216,7 +225,9 @@ func (srv *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	srv.triggerDetectAll()
+	if thresholdsChanged {
+		srv.triggerDetectAll()
+	}
 	if streamChanged {
 		go srv.restartStreamer() // may dial out; never block the settings response
 	}

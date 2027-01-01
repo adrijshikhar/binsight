@@ -3,7 +3,8 @@ import React from 'react'
 import { render, screen, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import Sidebar from './Sidebar'
-import type { BinlogFile, StreamStatus } from '../lib/types'
+import { createStreamStore } from '../lib/sse'
+import type { BinlogFile } from '../lib/types'
 
 // Mock the api module so TypeBreakdown's fetch doesn't fire real requests.
 vi.mock('../lib/api', () => ({
@@ -43,7 +44,7 @@ function defaultProps() {
     onArchitecture: vi.fn(),
     collapsed: false,
     onToggle: vi.fn(),
-    streamStatus: undefined as StreamStatus | undefined,
+    stream: createStreamStore(),
   }
 }
 
@@ -57,11 +58,11 @@ describe('Sidebar - expanded', () => {
     expect(props.onSelect).toHaveBeenCalledWith(1)
   })
 
-  it('shows the "Files" header label', async () => {
+  it('shows the "Sources" header label', async () => {
     await act(async () => {
       wrap(<Sidebar {...defaultProps()} />)
     })
-    expect(screen.getByText('Files')).toBeTruthy()
+    expect(screen.getByText('Sources')).toBeTruthy()
   })
 
   it('does not render duplicate Architecture and Settings links in files sidebar', async () => {
@@ -101,6 +102,45 @@ describe('Sidebar - expanded', () => {
     expect(screen.getByText('3')).toBeTruthy()
   })
 
+  it('labels partial counts and suppresses stale or unavailable counts', () => {
+    const props = { ...defaultProps(), activeId: 1, onViewChange: vi.fn(), findingsCount: 3 }
+    const { rerender } = wrap(<Sidebar {...props} findingsState={{ status: 'partial' }} />)
+    expect(screen.getByText('Partial · 3')).toBeTruthy()
+    for (const [status, label] of [
+      ['stale', 'Out of date'],
+      ['error', 'Unavailable'],
+      ['loading', 'Checking…'],
+    ] as const) {
+      rerender(<Sidebar {...props} findingsState={{ status }} />)
+      expect(screen.getByText(label)).toBeTruthy()
+      expect(screen.queryByText(/3/)).toBeNull()
+    }
+    rerender(<Sidebar {...props} findingsState={{ status: 'partial' }} findingsCount={0} />)
+    expect(screen.getByText('Partial')).toBeTruthy()
+  })
+
+  it('keeps a confirmed count through brief checks only for the same file', () => {
+    vi.useFakeTimers()
+    try {
+      const props = { ...defaultProps(), activeId: 1, onViewChange: vi.fn(), findingsCount: 5 }
+      const { rerender } = wrap(<Sidebar {...props} findingsState={{ status: 'ready' }} />)
+      const checking = <Sidebar {...props} findingsCount={0} findingsState={{ status: 'loading' }} />
+      rerender(checking)
+      act(() => vi.advanceTimersByTime(500))
+      expect(screen.getByText('5').getAttribute('aria-busy')).toBe('true')
+      rerender(<Sidebar {...props} findingsCount={6} findingsState={{ status: 'ready' }} />)
+      expect(screen.getByText('6')).toBeTruthy()
+      rerender(checking)
+      act(() => vi.advanceTimersByTime(1000))
+      expect(screen.getByText('Checking…')).toBeTruthy()
+      rerender(<Sidebar {...props} findingsState={{ status: 'ready' }} />)
+      rerender(<Sidebar {...props} activeId={2} findingsState={{ status: 'loading' }} />)
+      expect(screen.getByText('Checking…')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows remote badge for a remote file', async () => {
     const props = defaultProps()
     props.files = [{ ...baseFile, remote: true }]
@@ -112,13 +152,13 @@ describe('Sidebar - expanded', () => {
 
   it('shows stream chip for a non-disabled stream status', async () => {
     const props = defaultProps()
-    props.streamStatus = {
+    props.stream.publish({
       state: 'streaming',
       file: 'mysql-bin.000001',
       pos: 1234,
       last_event_ts: 0,
       skipped_events: 0,
-    }
+    })
     await act(async () => {
       wrap(<Sidebar {...props} />)
     })
@@ -127,13 +167,13 @@ describe('Sidebar - expanded', () => {
 
   it('does NOT show stream chip when status is disabled', async () => {
     const props = defaultProps()
-    props.streamStatus = {
+    props.stream.publish({
       state: 'disabled',
       file: '',
       pos: 0,
       last_event_ts: 0,
       skipped_events: 0,
-    }
+    })
     await act(async () => {
       wrap(<Sidebar {...props} />)
     })

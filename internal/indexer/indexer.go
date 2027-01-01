@@ -27,6 +27,8 @@ type Progress func(fileID int64, eventsIndexed int64, bytePos uint64)
 type Indexer struct {
 	store   *store.Store
 	decoder adapter.Decoder
+	// OnDDL receives statements during decoding. Publish the fold only after IndexFile succeeds.
+	OnDDL func(db, sql string)
 }
 
 // New returns an Indexer writing to s using decoder d.
@@ -59,6 +61,14 @@ func (ix *Indexer) IndexFile(ctx context.Context, f *store.File, progress Progre
 	if err := ix.store.ClearFileIndex(f.ID); err != nil {
 		return ix.fail(f, err)
 	}
+	f.State = store.FileStateIndexing
+	f.LastIndexedOffset, f.SchemaReady = 0, false
+	f.PrefixSHA256, f.FileIdentity = "", ""
+	f.FormatVersion, f.ServerVersion, f.ChecksumAlgo = 0, "", ""
+	source, err := f.InspectSource(false)
+	if err != nil {
+		return ix.fail(f, err)
+	}
 	res, err := ix.run(ctx, f, 0, progress)
 	if err != nil {
 		return ix.fail(f, err)
@@ -74,12 +84,14 @@ func (ix *Indexer) IndexFile(ctx context.Context, f *store.File, progress Progre
 			return ix.fail(f, err)
 		}
 	}
-	f.State = store.FileStateReady
-	f.Error = ""
 	f.IndexedByAdapter = ix.decoder.Name()
 	f.LastIndexedOffset = int64(res.boundary)
 	if progress != nil {
 		progress(f.ID, res.nIndexed, res.boundary)
+	}
+	if err := f.CapturePrefix(source); err != nil {
+		f.LastIndexedOffset = 0
+		return ix.fail(f, err)
 	}
 	return ix.store.FinishFullIndex(f)
 }
@@ -101,10 +113,14 @@ func (ix *Indexer) IndexFile(ctx context.Context, f *store.File, progress Progre
 // reclaims — never from a single all-encompassing transaction.
 func (ix *Indexer) IndexAppend(ctx context.Context, f *store.File, progress Progress) (bool, error) {
 	resume := f.LastIndexedOffset
-	if resume <= adapter.BinlogHeaderEnd {
+	if resume < adapter.BinlogHeaderEnd {
 		return false, fmt.Errorf("append: no resume boundary for file %d", f.ID)
 	}
-	if err := ix.store.DeleteIndexedFrom(f.ID, resume); err != nil {
+	if err := ix.store.BeginAppend(f); err != nil {
+		return false, err
+	}
+	source, err := f.InspectSource(true)
+	if err != nil {
 		return false, err
 	}
 	res, err := ix.run(ctx, f, uint64(resume), progress)
@@ -133,12 +149,19 @@ func (ix *Indexer) IndexAppend(ctx context.Context, f *store.File, progress Prog
 		}
 		deltas = append(deltas, agg)
 	}
-	f.State = store.FileStateReady
-	f.IndexedByAdapter = ix.decoder.Name()
-	f.LastIndexedOffset = int64(res.boundary)
-	if err := ix.store.FinalizeAppend(f, deltas); err != nil {
+	// Do not expose the new offset to a retrying caller until the statistics
+	// and the boundary have committed together.
+	next := *f
+	next.IndexedByAdapter = ix.decoder.Name()
+	next.LastIndexedOffset = int64(res.boundary)
+	next.SchemaReady = f.SchemaReady && !res.sawDDL
+	if err := next.CapturePrefix(source); err != nil {
 		return false, err
 	}
+	if err := ix.store.FinalizeAppend(&next, deltas); err != nil {
+		return false, err
+	}
+	*f = next
 	if progress != nil {
 		progress(f.ID, res.nIndexed, res.boundary)
 	}
@@ -150,7 +173,7 @@ func (ix *Indexer) IndexAppend(ctx context.Context, f *store.File, progress Prog
 // transaction. The returned passResult is valid even when err is a
 // *streamError (partial tail). Store errors return res=nil.
 func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progress Progress) (*passResult, error) {
-	stream, err := ix.decoder.Decode(ctx, adapter.Source{Path: f.Path, Offset: resume}, adapter.DecodeOpts{})
+	stream, err := ix.decoder.Decode(ctx, adapter.Source{Path: f.Path, Offset: resume}, adapter.DecodeOpts{CountsOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -162,9 +185,10 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 		boundary: resume,
 	}
 	var (
-		batch   []*store.EventRow
-		openTxn *store.Txn
-		lastPos = resume
+		batch       []*store.EventRow
+		openTxn     *store.Txn
+		explicitTxn bool // BEGIN or a non-standalone MariaDB GTID
+		lastPos     = resume
 		// scratch holds the OPEN txn's aggregates; merged into res.deltas on
 		// commit, dropped on incomplete close. Standalone events (no open txn)
 		// aggregate straight into res — they are committed by construction.
@@ -219,13 +243,14 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 		if status == "committed" {
 			mergeScratch()
 		} else {
-			resetScratch() // incomplete: its aggregates never count
+			resetScratch() // incomplete or rolled back: no committed deltas
 		}
 		openTxn.Status = status
 		openTxn.EndPos = endPos
 		openTxn.CommitTS = commitTS
 		err := ix.store.UpdateTxn(openTxn)
 		openTxn = nil
+		explicitTxn = false
 		return err
 	}
 
@@ -284,13 +309,14 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 					return err
 				}
 				openTxn = t
+				explicitTxn = true
 			}
-		case "QUERY":
+		case "QUERY", "XID":
 			sql := ""
-			if ev.Decoded != nil {
-				sql = strings.TrimSpace(ev.Decoded.SQL)
+			if ev.Header.TypeName == "QUERY" && ev.Decoded != nil {
+				sql = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(ev.Decoded.SQL), ";"))
 			}
-			if strings.EqualFold(sql, "BEGIN") {
+			if strings.EqualFold(sql, "BEGIN") || strings.EqualFold(sql, "BEGIN WORK") || strings.EqualFold(sql, "START TRANSACTION") {
 				if openTxn == nil {
 					t := &store.Txn{FileID: f.ID, GTID: "ANONYMOUS", StartPos: row.Pos,
 						StartTS: row.TS, Status: "incomplete"}
@@ -299,25 +325,31 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 					}
 					openTxn = t
 				}
-			} else {
-				if sqlkw.IsDDL(sql) {
-					res.sawDDL = true
-				}
-				if openTxn != nil {
-					openTxn.EventCount++
-					row.TxnID = openTxn.ID
-					if err := closeTxn("committed", row.EndPos, row.TS); err != nil {
-						return err
-					}
+				explicitTxn = true
+				break
+			}
+			if sqlkw.IsDDL(sql) {
+				res.sawDDL = true
+				if ix.OnDDL != nil {
+					ix.OnDDL(ev.Decoded.DB, strings.TrimSpace(ev.Decoded.SQL))
 				}
 			}
-		case "XID":
-			if openTxn != nil {
-				openTxn.EventCount++
-				row.TxnID = openTxn.ID
-				if err := closeTxn("committed", row.EndPos, row.TS); err != nil {
-					return err
-				}
+			if openTxn == nil {
+				break
+			}
+			status, commitTS := "committed", row.TS
+			if strings.EqualFold(sql, "ROLLBACK") || strings.EqualFold(sql, "ROLLBACK WORK") {
+				status, commitTS = "rolled_back", 0
+			} else if explicitTxn && ev.Header.TypeName != "XID" && !strings.EqualFold(sql, "COMMIT") && !strings.EqualFold(sql, "COMMIT WORK") {
+				// Ordinary statements (including ROLLBACK TO SAVEPOINT) remain
+				// members of an explicit txn. A bare MySQL GTID, by contrast,
+				// can introduce a single autocommit statement.
+				break
+			}
+			openTxn.EventCount++
+			row.TxnID = openTxn.ID
+			if err := closeTxn(status, row.EndPos, commitTS); err != nil {
+				return err
 			}
 		case "DECODE_ERROR":
 			var raw []byte
@@ -354,8 +386,8 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 		if openTxn != nil {
 			aggTarget, ctTarget = scratchAgg, scratchCT
 		}
-		if ev.Decoded != nil && len(ev.Decoded.Rows) > 0 {
-			n := int64(len(ev.Decoded.Rows))
+		if ev.Decoded != nil && ev.Decoded.RowCount() > 0 {
+			n := int64(ev.Decoded.RowCount())
 			key := ev.Decoded.DB + "." + ev.Decoded.Table
 			agg := aggFor(key, ev.Decoded.DB, ev.Decoded.Table, aggTarget)
 			switch ev.Header.TypeName {
@@ -364,7 +396,7 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 				if openTxn != nil {
 					openTxn.RowsInserted += n
 				}
-			case "UPDATE_ROWS_V2", "UPDATE_ROWS_V1":
+			case "UPDATE_ROWS_V2", "UPDATE_ROWS_V1", "PARTIAL_UPDATE_ROWS":
 				agg.Updates += n
 				if openTxn != nil {
 					openTxn.RowsUpdated += n
@@ -391,18 +423,21 @@ func (ix *Indexer) run(ctx context.Context, f *store.File, resume uint64, progre
 
 	for {
 		ev, err := stream.Next()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			if ferr := flush(); ferr != nil {
-				log.Printf("indexer: file %d: flush on stream error failed: %v", f.ID, ferr)
+				return nil, ferr
 			}
 			if openTxn != nil {
 				res.boundary = uint64(openTxn.StartPos)
 			}
 			if cerr := closeTxn("incomplete", int64(lastPos), 0); cerr != nil {
-				log.Printf("indexer: file %d: close open txn on stream error failed: %v", f.ID, cerr)
+				return nil, cerr
 			}
 			return res, &streamError{err}
 		}
@@ -481,7 +516,7 @@ func toRow(fileID int64, ev *schema.Event) *store.EventRow {
 		row.TableID = int64(d.TableID)
 		row.DBName = d.DB
 		row.TableName = d.Table
-		row.RowsCount = int64(len(d.Rows))
+		row.RowsCount = int64(d.RowCount())
 	}
 	return row
 }

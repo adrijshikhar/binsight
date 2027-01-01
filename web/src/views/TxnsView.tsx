@@ -1,3 +1,4 @@
+import { FindingsAlert } from '../components/FindingsAlert'
 import { useMemo, useRef, useState } from 'react'
 import {
   getCoreRowModel,
@@ -118,34 +119,24 @@ export default function TxnsView(props: {
           )}
         </div>
         {txns.length > 0 && (
-          <Button variant="outline" onClick={() => afterTransactions.current?.focus()}>
+          <Button data-labeled variant="outline" onClick={() => afterTransactions.current?.focus()}>
             Skip transactions
           </Button>
         )}
       </div>
-      {props.findingsState && props.findingsState.status !== 'ready' && (
-        <Alert role="status" className="flex items-center justify-between gap-2">
-          <span>
-            {props.findingsState.status === 'loading'
-              ? 'Loading findings...'
-              : props.findingsState.status === 'stale'
-                ? 'Previously loaded findings may be out of date.'
-                : 'Findings unavailable. Transaction warnings cannot be verified.'}
-          </span>
-          {props.findingsState.error && (
-            <Button variant="outline" onClick={props.onRetryFindings}>
-              Retry findings
-            </Button>
-          )}
-        </Alert>
-      )}
+      <FindingsAlert
+        state={props.findingsState}
+        onRetry={props.onRetryFindings}
+        unavailable="Findings unavailable. Transaction warnings cannot be verified."
+        className="flex items-center justify-between gap-2"
+      />
       {err && (
         <Alert variant="error" role="alert" className="flex items-center justify-between mb-0">
           <span>
             {txns.length > 0 && 'Transaction data may be out of date. '}
             {err}
           </span>
-          <Button variant="outline" className="ml-2" onClick={retry}>
+          <Button data-labeled variant="outline" className="ml-2" onClick={retry}>
             Retry
           </Button>
         </Alert>
@@ -157,7 +148,7 @@ export default function TxnsView(props: {
             <EmptyTitle>No transactions in this file.</EmptyTitle>
           </EmptyHeader>
           {props.onViewEvents && (
-            <Button variant="outline" onClick={props.onViewEvents}>
+            <Button data-labeled variant="outline" onClick={props.onViewEvents}>
               View events
             </Button>
           )}

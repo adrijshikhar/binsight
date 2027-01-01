@@ -4,27 +4,21 @@ import MetricsCharts, { colorFor, ChartTooltip } from './MetricsCharts'
 import type { Bucket, TypeBytes } from '../lib/types'
 
 describe('MetricsCharts color mapping', () => {
-  it('maps event types to semantic theme variables', () => {
-    // Write events must be data-insert
-    expect(colorFor('WRITE_ROWS_V1')).toBe('var(--data-insert)')
-    expect(colorFor('WRITE_ROWS_V2')).toBe('var(--data-insert)')
-
-    // Update events must be data-update
-    expect(colorFor('UPDATE_ROWS_V1')).toBe('var(--data-update)')
-    expect(colorFor('UPDATE_ROWS_V2')).toBe('var(--data-update)')
-
-    // Delete events must be data-delete
-    expect(colorFor('DELETE_ROWS_V1')).toBe('var(--data-delete)')
-    expect(colorFor('DELETE_ROWS_V2')).toBe('var(--data-delete)')
-
-    // Query events must be data-query
-    expect(colorFor('QUERY')).toBe('var(--data-query)')
-
-    // Others fall back to neutral muted-foreground
-    expect(colorFor('ROTATE')).toBe('var(--muted-foreground)')
-    expect(colorFor('FORMAT_DESCRIPTION')).toBe('var(--muted-foreground)')
-    expect(colorFor('TABLE_MAP')).toBe('var(--muted-foreground)')
-    expect(colorFor('UNKNOWN_TYPE')).toBe('var(--muted-foreground)')
+  it.each([
+    ['WRITE_ROWS_V1', 'insert'],
+    ['WRITE_ROWS_V2', 'insert'],
+    ['UPDATE_ROWS_V1', 'update'],
+    ['UPDATE_ROWS_V2', 'update'],
+    ['DELETE_ROWS_V1', 'delete'],
+    ['DELETE_ROWS_V2', 'delete'],
+    ['QUERY', 'query'],
+    ['ROTATE', 'other'],
+    ['FORMAT_DESCRIPTION', 'other'],
+    ['TABLE_MAP', 'other'],
+    ['UNKNOWN_TYPE', 'other'],
+  ])('uses the chart fill and matching inside edge for %s', (type, role) => {
+    expect(colorFor(type)).toBe(`var(--chart-${role})`)
+    expect(colorFor(type, 'edge')).toBe(`var(--chart-${role}-edge, none)`)
   })
 })
 
@@ -55,7 +49,9 @@ describe('MetricsCharts rendering', () => {
     )
     const toggle = screen.getByRole('button', { name: 'QUERY series' })
     expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(toggle.querySelector('[data-kind="QUERY"]')).toBeTruthy()
     fireEvent.click(toggle)
+    expect(toggle.querySelector('[data-kind="QUERY"]')).toBeNull()
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
   })
 

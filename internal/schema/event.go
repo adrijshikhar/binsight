@@ -47,7 +47,15 @@ type Decoded struct {
 	// (MySQL 8.0+ binlog_row_metadata=FULL); otherwise nil and callers fall back
 	// to positional @1..@n. When present, len == len(ColumnTypes).
 	ColumnNames []string   `json:"column_names,omitempty"`
+	IndexedRows int        `json:"-"` // Counts-only decoders omit the row images.
 	Rows        []RowImage `json:"rows,omitempty"`
+}
+
+func (d *Decoded) RowCount() int {
+	if d.IndexedRows > 0 {
+		return d.IndexedRows
+	}
+	return len(d.Rows)
 }
 
 // Event is the normalized event envelope: exact header layer, best-effort
@@ -93,8 +101,8 @@ func (e *Event) Summary() string {
 		return "GTID " + d.GTID
 	case d.XID != 0:
 		return "Xid commit"
-	case len(d.Rows) > 0:
-		return itoa(len(d.Rows)) + " row(s)"
+	case d.RowCount() > 0:
+		return itoa(d.RowCount()) + " row(s)"
 	case d.Table != "":
 		return d.DB + "." + d.Table
 	}

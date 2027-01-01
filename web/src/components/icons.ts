@@ -29,7 +29,7 @@ export type EventBadgeVariant = 'success' | 'warning' | 'error' | 'info' | 'outl
 /** Event-kind -> semantic Badge variant following strict green quarantine and data roles. */
 export function kindToBadgeVariant(typeName: string): EventBadgeVariant {
   if (typeName.startsWith('WRITE_ROWS')) return 'success'
-  if (typeName.startsWith('UPDATE_ROWS')) return 'warning'
+  if (typeName.startsWith('UPDATE_ROWS') || typeName === 'PARTIAL_UPDATE_ROWS') return 'warning'
   if (typeName.startsWith('DELETE_ROWS')) return 'error'
   if (typeName === 'QUERY' || typeName === 'CREATE' || typeName === 'ALTER') return 'info'
   if (typeName === 'DROP') return 'error'

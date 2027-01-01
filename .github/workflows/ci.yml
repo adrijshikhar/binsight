@@ -41,3 +41,8 @@ jobs:
             echo 'Unexpected standalone API origin in embedded UI'
             exit 1
           fi
+      - name: Exercise the packaged investigation dashboard in Chrome
+        run: |
+          go build -o bin/binsight ./cmd/binsight
+          cd web
+          bun run test:e2e

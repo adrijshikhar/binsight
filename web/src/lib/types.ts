@@ -1,4 +1,11 @@
-export type FindingsStatus = { status: 'loading' | 'ready' | 'error' | 'stale'; error?: string }
+export type FindingsStatus = {
+  status: 'loading' | 'ready' | 'error' | 'stale' | 'partial'
+  error?: string
+  updated_at?: string
+  version?: string
+}
+
+export type FindingsResult = FindingsStatus & { version: string; values: Anomaly[] }
 
 export interface BinlogFile {
   id: number
@@ -15,6 +22,10 @@ export interface BinlogFile {
   index_revision?: number
   state: 'indexing' | 'ready' | 'error' | 'growing' | 'stale'
   error: string
+  findings_version?: string
+  findings_status?: FindingsStatus['status']
+  findings_error?: string
+  findings_updated_at?: string
   anomaly_count?: number
   anomaly_max_severity?: Severity
   remote?: boolean

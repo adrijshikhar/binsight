@@ -11,7 +11,7 @@
         let density = 'standard'
         try {
           const saved = localStorage.getItem('binsight-theme') ?? localStorage.getItem('mantine-color-scheme-value')
-          if (saved === 'dark' || saved === 'light' || saved === 'auto') preference = saved
+          if (saved === 'dark' || saved === 'midnight' || saved === 'light' || saved === 'auto') preference = saved
         } catch {}
         try {
           if (localStorage.getItem('binsight-density') === 'compact') density = 'compact'
@@ -31,15 +31,15 @@
         const root = document.documentElement
         root.dataset.theme = resolved
         root.dataset.workspaceDensity = density
-        root.classList.toggle('dark', resolved === 'dark')
-        document.querySelector('meta[name="color-scheme"]').content = resolved
-        document.querySelector('meta[name="theme-color"]').content = resolved === 'dark' ? '#141516' : '#ffffff'
+        root.classList.toggle('dark', resolved !== 'light')
+        document.querySelector('meta[name="color-scheme"]').content = resolved === 'light' ? 'light' : 'dark'
+        document.querySelector('meta[name="theme-color"]').content = resolved === 'midnight' ? '#010102' : resolved === 'dark' ? '#141516' : '#f5f7fb'
       })()
     </script>
     <link rel="icon" href="data:," />
     <title>binsight</title>
-    <script type="module" crossorigin src="/assets/index-ChJP2Z43.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-_njeHodZ.css">
+    <script type="module" crossorigin src="/assets/index-DyH-f4cU.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DKLOmYam.css">
   </head>
   <body class="relative bg-background font-sans text-foreground">
     <div id="root" class="isolate"></div>

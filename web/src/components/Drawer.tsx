@@ -1,6 +1,7 @@
+import type { EvidenceRef } from '../lib/dashboard'
 import { useEffect, useRef, useState } from 'react'
 import type React from 'react'
-import { ChevronUp, ChevronDown, XIcon } from 'lucide-react'
+import { ChevronUp, ChevronDown, XIcon, Maximize2 } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTab, TabsPanel } from '@/components/ui/tabs'
@@ -22,6 +23,11 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableCap
 type Tab = 'details' | 'diff' | 'hex' | 'json'
 
 export interface DrawerProps {
+  inspection?: { time: string; counter: string }
+  expanded?: boolean
+  onToggleExpand?: () => void
+  evidence?: EvidenceRef
+  initialDetail?: EventDetail
   fileId: number
   event: EventRow
   width?: number | string
@@ -46,6 +52,11 @@ export interface DrawerProps {
  * Retains Binsight resizing and lazy-loaded forensic views.
  */
 export default function Drawer({
+  inspection,
+  expanded,
+  onToggleExpand,
+  evidence,
+  initialDetail,
   fileId,
   event,
   width,
@@ -103,7 +114,7 @@ export default function Drawer({
         cancelled = true
       }
     }
-    if (count)
+    if (count && !evidence)
       lookupColumnNames(fileId, event, count)
         .then((result) => {
           if (!cancelled) setColumnNames(result?.names ?? [])
@@ -126,7 +137,7 @@ export default function Drawer({
     setDetail(null)
     clearErr('details')
     api
-      .detail(fileId, event.pos)
+      .detail(fileId, event.pos, ...(evidence ? ([evidence] as const) : ([] as const)))
       .then((d) => {
         if (request === detailRequest.current) setDetail({ fileId, pos: event.pos, value: d })
       })
@@ -143,7 +154,7 @@ export default function Drawer({
     diffPending.current = true
     clearErr('diff')
     api
-      .diff(fileId, event.pos)
+      .diff(fileId, event.pos, ...(evidence ? ([evidence] as const) : ([] as const)))
       .then((d) => {
         if (request === diffRequest.current) setDiff({ fileId, pos: event.pos, value: d })
       })
@@ -168,13 +179,17 @@ export default function Drawer({
     diffPending.current = false
     setDiff(null)
     setTabErr({})
+    if (initialDetail && evidence) {
+      setDetail({ fileId, pos: event.pos, value: initialDetail })
+      return
+    }
     const cleanup = fetchDetail()
     return () => {
       cleanup()
       diffRequest.current++
       diffPending.current = false
     }
-  }, [fileId, event.pos]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fileId, event.pos, initialDetail, evidence]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Lazy-fetch the diff pane the first time it is opened.
   useEffect(() => {
@@ -198,6 +213,30 @@ export default function Drawer({
 
   const tabs: Tab[] = ['details', 'diff', 'hex', 'json']
   const tabLabel = (t: Tab) => (t === 'details' ? 'Details' : t === 'diff' ? 'Diff' : t === 'hex' ? 'Hex' : 'Raw JSON')
+
+  const navigation = inspection && (
+    <div className="di-navigation">
+      <Button
+        variant="outline"
+        disabled={!previous}
+        onClick={previous?.onSelect}
+        aria-label={previous ? `Previous event: ${previous.label}` : 'Previous event'}
+      >
+        <ChevronUp /> Previous
+      </Button>
+      <Button
+        variant="outline"
+        disabled={!next}
+        onClick={next?.onSelect}
+        aria-label={next ? `Next event: ${next.label}` : 'Next event'}
+      >
+        Next <ChevronDown />
+      </Button>
+    </div>
+  )
+  const decoded = detail?.decoded
+  const table = [event.db_name ?? decoded?.db, event.table_name ?? decoded?.table].filter(Boolean).join('.')
+  const tableID = event.table_id ?? decoded?.table_id
 
   return (
     <aside
@@ -235,89 +274,115 @@ export default function Drawer({
         </Tooltip>
       )}
 
-      {/* Header */}
-      <div className="shrink-0 border-b p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="inspector-title">
-              <span>Event {event.pos}</span>
-              <KindBadge typeName={event.type_name} size="sm" />
-              {wrapped && (
-                <span className="ml-2 text-warning-foreground">
-                  <WrapArrow size={13} /> 4 GiB wrap
-                </span>
-              )}
-            </div>
-            <div className="mt-1 data-text">
-              {event.pos} &rarr; {event.end_pos} &middot;{' '}
-              <span className="whitespace-nowrap">{fmtBytes(event.size)}</span>
-              {event.ts > 0 && (
-                <span className="whitespace-nowrap">
-                  {' '}
-                  &middot;{' '}
-                  {timezone === 'local'
-                    ? new Date(event.ts * 1000).toLocaleTimeString(undefined, { hour12: false })
-                    : new Date(event.ts * 1000).toISOString().slice(11, 19)}{' '}
-                  {timezone === 'local' ? 'Local' : 'UTC'}
-                </span>
-              )}
-              {transactionOrdinal != null && <> &middot; Txn {transactionOrdinal}</>}
-            </div>
-            {fileName && (
-              <div className="data-text inspector-file" translate="no">
-                {fileName}
-              </div>
+      {inspection ? (
+        <header>
+          <div className="di-head">
+            <h2 aria-live="polite">Event {evidence?.offset}</h2>
+            {expanded ? (
+              navigation
+            ) : (
+              <>
+                <code className="truncate">{event.type_name}</code>
+                <Button variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label="Close drawer">
+                  <XIcon />
+                </Button>
+              </>
             )}
           </div>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={previous ? `Previous event: ${previous.label}` : 'Previous event'}
-                  disabled={!previous}
-                  onClick={previous?.onSelect}
-                >
-                  <ChevronUp strokeWidth={1.8} />
-                </Button>
-              }
-            />
-            <TooltipPopup>Previous event</TooltipPopup>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={next ? `Next event: ${next.label}` : 'Next event'}
-                  disabled={!next}
-                  onClick={next?.onSelect}
-                >
-                  <ChevronDown strokeWidth={1.8} />
-                </Button>
-              }
-            />
-            <TooltipPopup>Next event</TooltipPopup>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button variant="ghost" size="icon" aria-label="Close drawer" onClick={onClose}>
-                  <XIcon strokeWidth={1.8} />
-                </Button>
-              }
-            />
-            <TooltipPopup>Close inspector</TooltipPopup>
-          </Tooltip>
+          {!expanded && (
+            <div className="di-context">
+              <span className="truncate">{fileName}</span>
+              <span>
+                {fmtBytes(event.size)}
+                {inspection.time && ' · ' + inspection.time}
+              </span>
+            </div>
+          )}
+        </header>
+      ) : (
+        <div className="shrink-0 border-b p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="inspector-title">
+                <span>Event {event.pos}</span>
+                <KindBadge typeName={event.type_name} size="sm" />
+                {wrapped && (
+                  <span className="ml-2 text-warning-foreground">
+                    <WrapArrow size={13} /> 4 GiB wrap
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 data-text">
+                {event.pos} &rarr; {event.end_pos} &middot;{' '}
+                <span className="whitespace-nowrap">{fmtBytes(event.size)}</span>
+                {event.ts > 0 && (
+                  <span className="whitespace-nowrap">
+                    {' '}
+                    &middot;{' '}
+                    {timezone === 'local'
+                      ? new Date(event.ts * 1000).toLocaleTimeString(undefined, { hour12: false })
+                      : new Date(event.ts * 1000).toISOString().slice(11, 19)}{' '}
+                    {timezone === 'local' ? 'Local' : 'UTC'}
+                  </span>
+                )}
+                {transactionOrdinal != null && <> &middot; Txn {transactionOrdinal}</>}
+              </div>
+              {fileName && (
+                <div className="data-text inspector-file" translate="no">
+                  {fileName}
+                </div>
+              )}
+            </div>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={previous ? `Previous event: ${previous.label}` : 'Previous event'}
+                    disabled={!previous}
+                    onClick={previous?.onSelect}
+                  >
+                    <ChevronUp strokeWidth={1.8} />
+                  </Button>
+                }
+              />
+              <TooltipPopup>Previous event</TooltipPopup>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={next ? `Next event: ${next.label}` : 'Next event'}
+                    disabled={!next}
+                    onClick={next?.onSelect}
+                  >
+                    <ChevronDown strokeWidth={1.8} />
+                  </Button>
+                }
+              />
+              <TooltipPopup>Next event</TooltipPopup>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button variant="ghost" size="icon" aria-label="Close drawer" onClick={onClose}>
+                    <XIcon strokeWidth={1.8} />
+                  </Button>
+                }
+              />
+              <TooltipPopup>Close inspector</TooltipPopup>
+            </Tooltip>
+          </div>
         </div>
-      </div>
-
+      )}
       {err && (
         <Alert variant="error" className="flex items-center justify-between">
           <span>{err}</span>
           <Button
+            data-labeled
             variant="outline"
             onClick={() => {
               inspectorRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
@@ -382,26 +447,76 @@ export default function Drawer({
               <div>{finding.message || finding.detector}</div>
             </div>
           ))}
-          {!tabErr.details && <DetailsTab detail={detail} columnNames={columnNames} onViewHex={() => openTab('hex')} />}
+          {inspection && (
+            <>
+              <div className="di-fields">
+                {expanded && (
+                  <div>
+                    Event type<code>{event.type_name}</code>
+                  </div>
+                )}
+                <div>
+                  Position
+                  <code>
+                    {evidence?.offset} →{' '}
+                    {evidence ? String(BigInt(evidence.offset) + BigInt(event.size)) : event.end_pos}
+                  </code>
+                </div>
+                {event.txn_id != null && (
+                  <div>
+                    Transaction<code>{event.txn_id}</code>
+                  </div>
+                )}
+                {table && (
+                  <div>
+                    Table<code>{table}</code>
+                  </div>
+                )}
+                {tableID != null && (
+                  <div>
+                    Table ID<code>{String(tableID)}</code>
+                  </div>
+                )}
+              </div>
+              {event.type_name === 'TABLE_MAP' && !!decoded?.column_types?.length && (
+                <>
+                  <h3>Columns · {decoded.column_types.length}</h3>
+                  {decoded.column_types.map((type, i) => (
+                    <div className="di-column" key={i}>
+                      <span>{decoded.column_names?.[i] || '@' + (i + 1)}</span>
+                      <code>{type}</code>
+                    </div>
+                  ))}
+                </>
+              )}
+            </>
+          )}
+          {!tabErr.details && !(inspection && event.type_name === 'TABLE_MAP') && (
+            <DetailsTab detail={detail} columnNames={columnNames} onViewHex={() => openTab('hex')} />
+          )}
           {diff && diff.disagreement_count > 0 && (
-            <Button variant="outline" onClick={() => openTab('diff')}>
+            <Button data-labeled variant="outline" onClick={() => openTab('diff')}>
               {diff.disagreement_count} difference{diff.disagreement_count === 1 ? '' : 's'} · View diff
             </Button>
           )}
-          <div className="inspector-metadata">
-            <KV
-              pairs={[
-                ...(transactionOrdinal != null
-                  ? [['Transaction', `Txn ${transactionOrdinal}`] as [string, string]]
-                  : []),
-                ...(event.txn_id != null ? [['Indexed transaction ID', String(event.txn_id)] as [string, string]] : []),
-                ['Database', event.db_name ?? detail?.decoded?.db ?? ''],
-                ['Server ID', String(event.server_id)],
-                ['Position', String(event.pos)],
-                ['End position', String(event.end_pos)],
-              ]}
-            />
-          </div>
+          {!inspection && (
+            <div className="inspector-metadata">
+              <KV
+                pairs={[
+                  ...(transactionOrdinal != null
+                    ? [['Transaction', `Txn ${transactionOrdinal}`] as [string, string]]
+                    : []),
+                  ...(event.txn_id != null
+                    ? [['Indexed transaction ID', String(event.txn_id)] as [string, string]]
+                    : []),
+                  ['Database', event.db_name ?? detail?.decoded?.db ?? ''],
+                  ['Server ID', String(event.server_id)],
+                  ['Position', String(event.pos)],
+                  ['End position', String(event.end_pos)],
+                ]}
+              />
+            </div>
+          )}
         </TabsPanel>
 
         <TabsPanel value="diff" className="min-h-0 flex-1 overflow-auto p-4">
@@ -410,6 +525,7 @@ export default function Drawer({
 
         <TabsPanel value="hex" className="min-h-0 flex-1 overflow-hidden p-4">
           <HexView
+            evidence={evidence}
             fileId={fileId}
             pos={event.pos}
             initialOffset={
@@ -444,6 +560,15 @@ export default function Drawer({
           ) : null}
         </TabsPanel>
       </Tabs>
+      {inspection && !expanded && (
+        <footer>
+          {navigation}
+          <span>{inspection.counter}</span>
+          <Button aria-label="Expand inspector" className="ml-auto" onClick={onToggleExpand}>
+            <Maximize2 /> Expand
+          </Button>
+        </footer>
+      )}
     </aside>
   )
 }
@@ -503,7 +628,7 @@ function DetailsTab({
       ) : (
         <div>
           No decoded query.{' '}
-          <Button variant="outline" onClick={onViewHex}>
+          <Button data-labeled variant="outline" onClick={onViewHex}>
             View Hex
           </Button>
         </div>
@@ -520,7 +645,7 @@ function DetailsTab({
       ) : (
         <div>
           No decoded payload.{' '}
-          <Button variant="outline" onClick={onViewHex}>
+          <Button data-labeled variant="outline" onClick={onViewHex}>
             View Hex
           </Button>
         </div>
@@ -529,7 +654,7 @@ function DetailsTab({
       return (
         <div>
           No decoded payload for {type}.{' '}
-          <Button variant="outline" onClick={onViewHex}>
+          <Button data-labeled variant="outline" onClick={onViewHex}>
             View Hex
           </Button>
         </div>

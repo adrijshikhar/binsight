@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -35,6 +36,8 @@ type Server struct {
 	cfgMu    sync.RWMutex // guards all reads/writes of cfg fields
 	scanMu   sync.Mutex   // serialises concurrent ScanAndIndex calls
 	detectMu sync.Mutex   // serialises detect() so concurrent runs cannot interleave clear+insert
+
+	lastFindings atomic.Pointer[findingsResponse]
 
 	scanPending   atomic.Bool // coalesces concurrent triggerScan requests
 	scanDirty     atomic.Bool // a trigger arrived mid-scan; run one more pass
@@ -86,7 +89,11 @@ func New(s *store.Store, reg *adapter.Registry, cfg *config.Config) *Server {
 // goroutine for background startup indexing.
 // scanMu serialises concurrent invocations so two goroutines never race on
 // the same binlog file.
-func (srv *Server) ScanAndIndex() (scanErr error) {
+func (srv *Server) ScanAndIndex() error {
+	return srv.scanAndIndex("")
+}
+
+func (srv *Server) scanAndIndex(writePath string) (scanErr error) {
 	srv.scanMu.Lock()
 	defer srv.scanMu.Unlock()
 	srv.cfgMu.RLock()
@@ -150,6 +157,12 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 			found = append(found, spoolFound...)
 		}
 	}
+	// For a single write, verify that file and its aliases. Startup, manual
+	// scans, rotations and ambiguous watcher events still verify every file.
+	var written os.FileInfo
+	if writePath != "" && !strings.HasSuffix(writePath, ".index") {
+		written, _ = os.Stat(writePath)
+	}
 	defaultIndexer := srv.reg.ForRole(adapter.RoleIndexer)
 	if defaultIndexer == nil {
 		return fmt.Errorf("no indexer adapter configured")
@@ -159,6 +172,7 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 		if err != nil { // not seen before
 			f = &store.File{Path: d.Path}
 		}
+		shrank := d.Size < f.Size
 		f.Size = d.Size
 		f.MagicOK = d.MagicOK
 		if !d.MagicOK {
@@ -168,12 +182,16 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 			failRequest(f.ID, "File is not a valid binlog")
 			continue
 		}
-		// Size-equality is the change signal: a file REPLACED with different
-		// content of the exact same size is not detected (acceptable — binlogs
-		// are append-only in practice; a manual re-index covers the edge).
 		requestedDecoder, explicit := pending[f.ID]
-		if !explicit && f.State == store.FileStateReady && f.LastIndexedOffset == d.Size {
-			continue // A new default applies to new files and explicit rebuilds.
+		// Equal length alone does not establish identity. Growing files are
+		// checked in IndexAppend before publishing the new boundary.
+		if !explicit && !shrank && f.State == store.FileStateReady && f.LastIndexedOffset == d.Size && (f.UnaffectedByWrite(written) || f.VerifyPrefix() == nil) {
+			// An interrupted schema/detection pass can leave a published event
+			// index. Recover those phases without rebuilding its event IDs.
+			if err := srv.detectIfMissing(f.ID); err != nil {
+				log.Printf("recover detection for file %d: %v", f.ID, err)
+			}
+			continue
 		}
 		// Preserve the existing prefix with its original decoder when a ready
 		// file grows, even if the configured default has since changed.
@@ -186,7 +204,7 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 			}
 		}
 		canAppend := false
-		if !explicit && f.State == store.FileStateReady && f.LastIndexedOffset > adapter.BinlogHeaderEnd && d.Size > f.LastIndexedOffset {
+		if !explicit && !shrank && f.State == store.FileStateReady && f.LastIndexedOffset > adapter.BinlogHeaderEnd && d.Size > f.LastIndexedOffset {
 			if previous := srv.reg.Get(f.IndexedByAdapter); previous != nil && previous.Capabilities().ResumeDecode {
 				dec = previous
 				canAppend = true
@@ -197,7 +215,7 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 		if err := srv.store.UpsertFile(f); err != nil {
 			return err
 		}
-		srv.broadcast(fmt.Sprintf(`{"type":"index_start","file_id":%d}`, f.ID))
+		srv.broadcast(fmt.Sprintf(`{"type":"index_start","file_id":%d,"append":%t}`, f.ID, canAppend))
 		ix := indexer.New(srv.store, dec)
 		cb := func(fileID, n int64, pos uint64) {
 			srv.broadcast(fmt.Sprintf(`{"type":"index_progress","file_id":%d,"events":%d,"pos":%d}`, fileID, n, pos))
@@ -210,7 +228,15 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 				appended, sawDDL = true, sd
 			}
 		}
+		var fold *schemaFold
 		if !appended {
+			if dec.Name() == defaultIndexer.Name() {
+				fold = newSchemaFold()
+				ix.OnDDL = fold.apply
+			}
+			if canAppend {
+				srv.broadcast(fmt.Sprintf(`{"type":"index_start","file_id":%d}`, f.ID))
+			}
 			if err := ix.IndexFile(context.Background(), f, cb); err != nil {
 				log.Printf("index %s failed: %v", f.Path, err)
 				if explicit {
@@ -234,7 +260,13 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 		srv.broadcast(fmt.Sprintf(`{"type":"index_done","file_id":%d}`, f.ID))
 		// Schema folds DDL; an appended tail without DDL cannot change it.
 		if !appended || sawDDL {
-			if err := srv.buildSchema(f.ID, f.Path); err != nil {
+			var err error
+			if fold != nil {
+				err = srv.saveSchema(f.ID, fold)
+			} else {
+				err = srv.buildSchema(f.ID, f.Path)
+			}
+			if err != nil {
 				log.Printf("schema build for file %d: %v", f.ID, err)
 			}
 		}
@@ -280,22 +312,54 @@ func (srv *Server) ScanAndIndex() (scanErr error) {
 func (srv *Server) detect(fileID int64) error {
 	srv.detectMu.Lock()
 	defer srv.detectMu.Unlock()
-	// The cascade_risk detector reads the parsed FK graph. ScanAndIndex builds it,
-	// but a manual/settings-triggered detect (or a file indexed before the schema
-	// pass existed) may not have it yet — build it once so cascade isn't a silent
-	// false negative. SchemaBuilt gates this so later detects don't re-decode DDL.
+	return srv.detectLocked(fileID)
+}
+
+func (srv *Server) detectIfMissing(fileID int64) error {
+	srv.detectMu.Lock()
+	defer srv.detectMu.Unlock()
+	srv.cfgMu.RLock()
+	key := srv.cfg.Anomaly.Key()
+	srv.cfgMu.RUnlock()
+	missing, err := srv.store.DetectionMissing(fileID, key)
+	if err != nil || !missing {
+		return err
+	}
+	return srv.detectLocked(fileID)
+}
+
+func (srv *Server) detectLocked(fileID int64) error {
+	// A missing schema makes cascade detection unreliable. Report the
+	// failure through the same versioned channel as a failed rule.
+	var schemaErr error
+	f, err := srv.store.GetFile(fileID)
+	if err != nil {
+		return err
+	}
+	if f.State != store.FileStateReady {
+		return store.ErrDetectionSuperseded
+	}
 	if !srv.store.SchemaBuilt(fileID) {
-		if f, err := srv.store.GetFile(fileID); err == nil && f != nil {
-			if berr := srv.buildSchema(fileID, f.Path); berr != nil {
-				log.Printf("detect: schema build for file %d: %v", fileID, berr)
-			}
-		}
+		schemaErr = srv.buildSchema(fileID, f.Path)
 	}
 	srv.cfgMu.RLock()
 	thr := srv.cfg.Anomaly
+	run, err := anomaly.Start(srv.store, fileID, thr)
 	srv.cfgMu.RUnlock()
-	if err := srv.eng.Run(srv.store, fileID, thr); err != nil {
-		log.Printf("detect file %d: %v", fileID, err)
+	if err != nil {
+		return err
+	}
+	srv.broadcast(fmt.Sprintf(`{"type":"anomalies_loading","file_id":%d}`, fileID))
+	if schemaErr != nil {
+		err = errors.Join(schemaErr, srv.store.PublishDetection(run, nil, store.FindingsError, "Could not read the schema for detection."))
+	} else {
+		err = srv.eng.RunPrepared(srv.store, run, thr)
+	}
+	if err != nil {
+		if !errors.Is(err, store.ErrDetectionSuperseded) {
+			log.Printf("detect file %d: %v", fileID, err)
+			srv.broadcast(fmt.Sprintf(`{"type":"anomalies_error","file_id":%d}`, fileID))
+		}
 		return err
 	}
 	srv.broadcast(fmt.Sprintf(`{"type":"anomalies_done","file_id":%d}`, fileID))
@@ -361,14 +425,25 @@ func (srv *Server) triggerDetectAll() {
 // triggerDetectAll, including the reclaim that closes the race between the dirty
 // check and clearing the pending flag.
 func (srv *Server) triggerScan() {
-	srv.scanDirty.Store(true)
+	srv.triggerWatchScan("")
+}
+
+func (srv *Server) triggerWatchScan(path string) {
+	if path == "" {
+		srv.scanDirty.Store(true)
+	}
 	if !srv.scanPending.CompareAndSwap(false, true) {
+		if path != "" {
+			srv.triggerScan() // overlapping requests need a full pass
+		}
 		return
 	}
 	go func() {
 		for {
-			srv.scanDirty.Store(false)
-			if err := srv.ScanAndIndex(); err != nil {
+			if srv.scanDirty.Swap(false) {
+				path = ""
+			}
+			if err := srv.scanAndIndex(path); err != nil {
 				log.Printf("scan: %v", err)
 			}
 			if srv.scanDirty.Load() {
@@ -398,7 +473,7 @@ func (srv *Server) StartWatch(ctx context.Context) {
 		return
 	}
 	srv.watchOnce.Do(func() {
-		w, err := watcher.New(dir, watchDebounce, srv.triggerScan)
+		w, err := watcher.New(dir, watchDebounce, srv.triggerWatchScan)
 		if err != nil {
 			log.Printf("live-tail watcher disabled: %v", err)
 			return
@@ -475,7 +550,7 @@ func (srv *Server) restartStreamer() {
 // recreating.
 func (srv *Server) startSpoolWatch(ctx context.Context, dir string) {
 	srv.spoolWatchOnce.Do(func() {
-		w, err := watcher.New(dir, watchDebounce, srv.triggerScan)
+		w, err := watcher.New(dir, watchDebounce, srv.triggerWatchScan)
 		if err != nil {
 			log.Printf("spool watcher disabled (manual rescans still work): %v", err)
 			return
@@ -527,6 +602,9 @@ func (srv *Server) HandlerWithOptions(opts Options) (http.Handler, error) {
 			UIMode  string `json:"ui_mode"`
 		}{Status: "ok", Version: opts.Version, UIMode: uiMode})
 	})
+	mux.HandleFunc("GET /api/dashboard", srv.handleDashboard)
+	mux.HandleFunc("GET /api/dashboards", srv.handleLayouts)
+	mux.HandleFunc("PUT /api/dashboards", srv.handleLayouts)
 	mux.HandleFunc("GET /api/files", srv.handleListFiles)
 	mux.HandleFunc("POST /api/files/{id}/reindex", srv.handleReindex)
 	mux.HandleFunc("POST /api/files/{id}/detect", srv.handleDetect)
@@ -597,6 +675,6 @@ func logRequests(next http.Handler) http.Handler {
 		if rec.status == 0 {
 			rec.status = http.StatusOK
 		}
-		log.Printf("%s %s %d %dB %s", req.Method, req.URL.RequestURI(), rec.status, rec.bytes, time.Since(start).Round(time.Millisecond))
+		log.Printf("%s %s %d %dB %s", req.Method, req.URL.EscapedPath(), rec.status, rec.bytes, time.Since(start).Round(time.Millisecond))
 	})
 }

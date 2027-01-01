@@ -102,13 +102,21 @@ describe('SettingsView', () => {
       )
       .mockResolvedValue(undefined)
     wrap(<SettingsView initialSection="watch" onClose={() => {}} />)
-    const schedule = await screen.findByRole('button', { name: 'Rescan now' })
-    fireEvent.click(schedule)
+    const user = userEvent.setup()
+    const schedule = await screen.findByRole<HTMLButtonElement>('button', { name: 'Rescan now' })
+    schedule.focus()
+    // jsdom keeps focus when a button becomes disabled.
+    schedule.addEventListener('click', () => schedule.blur(), { once: true })
+    await user.keyboard('{Enter}')
+    expect(schedule.disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Scheduling rescan...', busy: true })).toBe(schedule)
+    expect(document.activeElement).toBe(document.body)
     fireEvent.click(schedule)
     expect(scan).toHaveBeenCalledOnce()
     await act(async () => reject(new Error('Scanner unavailable')))
     expect((await screen.findByRole('alert')).textContent).toContain('Scanner unavailable')
-    fireEvent.click(screen.getByRole('button', { name: 'Retry rescan' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retry rescan' }))
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(scan).toHaveBeenCalledTimes(2))
   })
 
@@ -117,6 +125,9 @@ describe('SettingsView', () => {
     const view = wrap(<SettingsView initialSection="display" onClose={onClose} />)
     await waitForLoad()
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Midnight' }))
+    expect(document.documentElement.dataset.theme).toBe('midnight')
+    expect(localStorage.getItem('binsight-theme')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Light' }))
     fireEvent.click(screen.getByRole('radio', { name: 'Compact' }))
     expect(document.documentElement.dataset.theme).toBe('light')
@@ -172,7 +183,7 @@ describe('SettingsView', () => {
     await user.click(screen.getByRole('button', { name: 'Re-index' }))
     expect((await screen.findByRole('alert')).textContent).toContain('Could not write settings')
     expect(reindex).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await user.click(screen.getByRole('button', { name: 'Retry save' }))
     await user.click(screen.getByRole('button', { name: 'Re-index' }))
     expect((await screen.findByRole('alert')).textContent).toContain('Settings saved. Re-index could not start.')
     expect(save).toHaveBeenCalledTimes(2)
@@ -223,7 +234,12 @@ describe('SettingsView', () => {
   })
 
   it('keeps appearance edits after failed save and persists them after success', async () => {
-    const saveSpy = vi.spyOn(apiModule.api, 'saveSettings').mockRejectedValueOnce(new Error('Offline'))
+    let fail!: (error: Error) => void
+    const saveSpy = vi.spyOn(apiModule.api, 'saveSettings').mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject
+      }),
+    )
     const user = userEvent.setup()
     wrap(<SettingsView initialSection="display" onClose={() => {}} />)
     await waitForLoad()
@@ -233,13 +249,25 @@ describe('SettingsView', () => {
     const field = screen.getByRole('textbox', { name: 'Page size' })
     await user.clear(field)
     await user.type(field, '250')
-    fireEvent.click(screen.getByRole('button', { name: /save all changes/i }))
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Offline'))
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save all changes' })
+    save.focus()
+    // jsdom keeps focus when a button becomes disabled.
+    save.addEventListener('click', () => save.blur(), { once: true })
+    await user.keyboard('{Enter}')
+    expect(save.disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Saving...', busy: true })).toBe(save)
+    expect(screen.getByRole('button', { name: 'Cancel' }).getAttribute('aria-busy')).toBeNull()
+    expect(saveSpy).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(document.body)
+    await act(async () => fail(new Error('Offline')))
+    expect(screen.getByRole('alert').textContent).toContain('Offline')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retry save' }))
+    expect((field as HTMLInputElement).value).toBe('250')
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(localStorage.getItem('binsight-theme')).toBeNull()
     expect(localStorage.getItem('binsight-density')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(2))
     expect(localStorage.getItem('binsight-theme')).toBe('light')
     expect(localStorage.getItem('binsight-density')).toBe('compact')

@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { api } from '../lib/api'
+import { useRetryFocus } from '../lib/a11y'
 import type { AdapterInfo, BinlogFile, Settings } from '../lib/types'
 import { useColorScheme, type DensityPreference, type ThemePreference } from '../lib/colorScheme'
 import { ActionButton, ActionFooter } from '@/components/ActionFooter'
@@ -218,6 +219,8 @@ export default function SettingsView(props: SettingsViewProps) {
   const [scheduleError, setScheduleError] = useState<{ file: BinlogFile; message: string } | null>(null)
   const [pending, setPending] = useState<'save' | 'reindex' | 'restart' | 'rescan' | null>(null)
   const busy = pending !== null
+  const retrySave = useRetryFocus(pending === 'save', saveError)
+  const retryRescan = useRetryFocus(pending === 'rescan', rescanError)
   const [active, setActive] = useState<SettingsSectionId>(props.initialSection ?? 'decoding')
   const validationFocus = useRef<string>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
@@ -671,6 +674,7 @@ export default function SettingsView(props: SettingsViewProps) {
               </TabsList>
               {props.onOpenArchitecture && (
                 <Button
+                  data-labeled
                   ref={architectureInvoker}
                   variant="ghost"
                   className="settings-architecture-link"
@@ -732,7 +736,7 @@ export default function SettingsView(props: SettingsViewProps) {
                                       <TooltipTrigger
                                         render={
                                           <span tabIndex={0} className="settings-capability inline-flex">
-                                            <Badge variant="outline" size="sm" className="cursor-help">
+                                            <Badge variant="secondary" size="lg" className="cursor-help">
                                               {CAP_LABEL[k] ?? k}
                                             </Badge>
                                           </span>
@@ -863,6 +867,7 @@ export default function SettingsView(props: SettingsViewProps) {
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="section-heading">Appearance</h3>
                     <Button
+                      data-labeled
                       variant="outline"
                       disabled={busy}
                       onClick={() => {
@@ -886,6 +891,9 @@ export default function SettingsView(props: SettingsViewProps) {
                         <TabsList aria-labelledby="display-theme">
                           <TabsTab value="dark" disabled={busy}>
                             Dark
+                          </TabsTab>
+                          <TabsTab value="midnight" disabled={busy}>
+                            Midnight
                           </TabsTab>
                           <TabsTab value="light" disabled={busy}>
                             Light
@@ -1133,6 +1141,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       <div className="settings-stream-restart">
                         <p>Restarting discards the local spool.</p>
                         <Button
+                          data-labeled
                           variant="outline"
                           disabled={busy || !!streamChanged}
                           onClick={() => confirm({ kind: 'restart' })}
@@ -1166,8 +1175,19 @@ export default function SettingsView(props: SettingsViewProps) {
                     <AlertDescription>{rescanError}</AlertDescription>
                   </Alert>
                 )}
-                <Button variant="outline" disabled={busy} onClick={rescan}>
-                  {pending === 'rescan' ? 'Scheduling rescan...' : rescanError ? 'Retry rescan' : 'Rescan now'}
+                <Button
+                  data-labeled
+                  variant="outline"
+                  ref={retryRescan}
+                  disabled={busy}
+                  aria-busy={pending === 'rescan'}
+                  onClick={rescan}
+                >
+                  <span data-width-label="Scheduling rescan...">
+                    <span>
+                      {pending === 'rescan' ? 'Scheduling rescan...' : rescanError ? 'Retry rescan' : 'Rescan now'}
+                    </span>
+                  </span>
                 </Button>
                 {props.files && (
                   <section className="settings-watch-files">
@@ -1203,6 +1223,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       <p>Download binsight-settings.json without the password.</p>
                     </div>
                     <Button
+                      data-labeled
                       variant="outline"
                       render={
                         <a
@@ -1220,7 +1241,7 @@ export default function SettingsView(props: SettingsViewProps) {
                       <h4 className="panel-heading">Import settings</h4>
                       <p>Choose a JSON backup. Existing edits take precedence over imported values.</p>
                     </div>
-                    <Button variant="outline" onClick={() => importInputRef.current?.click()}>
+                    <Button data-labeled variant="outline" onClick={() => importInputRef.current?.click()}>
                       <Upload aria-hidden="true" />
                       Import JSON
                     </Button>
@@ -1326,6 +1347,7 @@ export default function SettingsView(props: SettingsViewProps) {
             )}
             {hiddenIssue ? (
               <Button
+                data-labeled
                 variant="link"
                 disabled={busy}
                 onClick={() => {
@@ -1344,11 +1366,13 @@ export default function SettingsView(props: SettingsViewProps) {
                 Cancel
               </ActionButton>
               <ActionButton
+                ref={retrySave}
+                aria-busy={pending === 'save'}
                 action={saveError ? 'retry' : 'save'}
                 onClick={requestSave}
                 disabled={busy || !canSave || (!serverDirty && !localDirty)}
               >
-                {pending === 'save' ? 'Saving...' : saveError ? 'Retry' : 'Save all changes'}
+                {pending === 'save' ? 'Saving...' : saveError ? 'Retry save' : 'Save all changes'}
               </ActionButton>
             </ActionFooter>
           </div>
